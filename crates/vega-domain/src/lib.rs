@@ -6,22 +6,26 @@
 //!
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
+mod chain;
 mod error;
 mod money;
 mod occ;
 mod quantity;
+mod quote;
 mod stat;
 mod strategy;
 mod symbol;
 mod terms;
 
-pub use chrono::NaiveDate;
+pub use chrono::{NaiveDate, TimeDelta};
 pub use rust_decimal::Decimal;
 
+pub use chain::{ChainEntry, ChainError, ChainRow, ChainSide, ChainSnapshot, ExpirySlice};
 pub use error::DomainError;
 pub use money::{Money, Multiplier, Price};
 pub use occ::{OccError, OccSymbol};
 pub use quantity::Quantity;
+pub use quote::{Quote, QuoteQuality, Timestamp};
 pub use stat::{Reason, Stat};
 pub use strategy::{Contract, Deliverable, Instrument, Leg, Strategy, StrategyError};
 pub use symbol::Symbol;
