@@ -1,0 +1,21 @@
+# Vega
+
+Desktop options risk-profile and trading platform. Rust engine, Tauri 2 shell, React UI.
+
+## Read first
+
+- `docs/PLAN.md` is the single source of truth for what is built and what is next. Take the first unticked unit on its status board whose `Needs` are ticked. Tick a unit only when every numbered check under it passes.
+- `docs/DESIGN.md` explains what is being built and why.
+
+## Commands
+
+- `cargo xtask verify` — the gate: format check, clippy with warnings denied, all tests. Later units add steps to it.
+- `cargo xtask verify --full` — the gate plus golden regeneration and performance budgets, once those exist.
+- `cargo xtask unit M0-08` — run only the checks of one plan unit.
+
+## Rules
+
+- Every check in PLAN.md is a test whose name starts with its unit ID (`m0_08_…`).
+- Dependencies point inward: domain ← quant ← analytics ← app ← adapters and shell. `vega-testkit` is a dev-dependency only.
+- Tests use no network, no wall clock and no unseeded randomness.
+- `.env` holds API keys. Never read it into logs, fixtures, commits or chat. Units labelled "Probe" are run by the account owner.

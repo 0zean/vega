@@ -1,0 +1,277 @@
+//! Developer tasks for the workspace.
+//!
+//! - `cargo xtask verify [--full]` runs the gate described in `docs/PLAN.md`.
+//! - `cargo xtask unit <ID>` runs only the checks of one plan unit, e.g. `M0-08`.
+//! - `cargo xtask check-deps` checks that dependencies point inward.
+
+mod deps;
+
+use std::path::PathBuf;
+use std::process::{Command, ExitCode, Stdio};
+
+const USAGE: &str = "usage: cargo xtask verify [--full] | cargo xtask unit <ID, e.g. M0-08> | cargo xtask check-deps";
+
+fn main() -> ExitCode {
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    let args: Vec<&str> = args.iter().map(String::as_str).collect();
+    let result = match args.as_slice() {
+        ["verify"] => verify(false),
+        ["verify", "--full"] => verify(true),
+        ["unit", id] => unit(id),
+        ["check-deps"] => check_deps(),
+        _ => Err(USAGE.to_string()),
+    };
+    match result {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(message) => {
+            eprintln!("xtask: {message}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+/// The workspace root: the parent of this crate's manifest directory.
+fn workspace_root() -> PathBuf {
+    PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("xtask lives one level below the workspace root")
+        .to_path_buf()
+}
+
+fn cargo() -> Command {
+    let mut command = Command::new(std::env::var("CARGO").unwrap_or_else(|_| "cargo".into()));
+    command.current_dir(workspace_root());
+    command
+}
+
+/// What a step of the gate does.
+enum Action {
+    Cargo(&'static [&'static str]),
+    CheckDeps,
+}
+
+/// One named step of the gate.
+struct Step {
+    name: &'static str,
+    action: Action,
+}
+
+/// Steps of `verify`, in order. Later plan units append to this list
+/// (bindings and UI checks in M0-15).
+const VERIFY_STEPS: &[Step] = &[
+    Step {
+        name: "format",
+        action: Action::Cargo(&["fmt", "--all", "--", "--check"]),
+    },
+    Step {
+        name: "clippy",
+        action: Action::Cargo(&[
+            "clippy",
+            "--workspace",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ]),
+    },
+    Step {
+        name: "test",
+        action: Action::Cargo(&["test", "--workspace"]),
+    },
+    Step {
+        name: "check-deps",
+        action: Action::CheckDeps,
+    },
+];
+
+fn verify(full: bool) -> Result<(), String> {
+    for step in VERIFY_STEPS {
+        eprintln!("xtask: verify › {}", step.name);
+        match step.action {
+            Action::Cargo(args) => {
+                let status = cargo()
+                    .args(args)
+                    .status()
+                    .map_err(|e| format!("could not run cargo for step `{}`: {e}", step.name))?;
+                if !status.success() {
+                    return Err(format!("verify failed at step `{}`", step.name));
+                }
+            }
+            Action::CheckDeps => check_deps()?,
+        }
+    }
+    if full {
+        eprintln!("xtask: verify › no --full steps exist yet (goldens arrive in M0-07)");
+    }
+    eprintln!("xtask: verify passed");
+    Ok(())
+}
+
+/// Raw output of `cargo metadata` for the workspace's own crates.
+fn workspace_metadata() -> Result<String, String> {
+    let output = cargo()
+        .args(["metadata", "--format-version", "1", "--no-deps"])
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("could not run cargo metadata: {e}"))?;
+    if !output.status.success() {
+        return Err("cargo metadata failed".to_string());
+    }
+    String::from_utf8(output.stdout).map_err(|e| format!("cargo metadata is not UTF-8: {e}"))
+}
+
+fn check_deps() -> Result<(), String> {
+    let packages = deps::parse_metadata(&workspace_metadata()?)?;
+    let found = deps::violations(&packages);
+    if found.is_empty() {
+        eprintln!(
+            "xtask: check-deps: {} crates, dependencies point inward",
+            packages.len()
+        );
+        return Ok(());
+    }
+    for violation in &found {
+        eprintln!("xtask: check-deps: {violation}");
+    }
+    Err(format!("check-deps found {} violation(s)", found.len()))
+}
+
+fn unit(id: &str) -> Result<(), String> {
+    let filter = unit_filter(id)?;
+    let output = cargo()
+        .args(["test", "--workspace", "--no-fail-fast", "--", &filter])
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("could not run cargo test: {e}"))?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    print!("{stdout}");
+
+    let counts = count_tests(&stdout);
+    if counts.passed + counts.failed == 0 {
+        return Err(format!("no checks found for {id}"));
+    }
+    if !output.status.success() || counts.failed > 0 {
+        return Err(format!(
+            "{id}: {} passed, {} failed",
+            counts.passed, counts.failed
+        ));
+    }
+    eprintln!("xtask: {id}: {} checks passed", counts.passed);
+    Ok(())
+}
+
+/// Turns a plan unit ID such as `M0-08` into the test-name prefix `m0_08_`.
+fn unit_filter(id: &str) -> Result<String, String> {
+    let bytes = id.as_bytes();
+    let well_formed = bytes.len() == 5
+        && bytes[0] == b'M'
+        && bytes[1].is_ascii_digit()
+        && bytes[2] == b'-'
+        && bytes[3].is_ascii_digit()
+        && bytes[4].is_ascii_digit();
+    if !well_formed {
+        return Err(format!("`{id}` is not a unit ID; expected the form M0-08"));
+    }
+    Ok(format!("m{}_{}_", &id[1..2], &id[3..5]))
+}
+
+#[derive(Debug, Default, PartialEq, Eq)]
+struct TestCounts {
+    passed: u32,
+    failed: u32,
+}
+
+/// Sums the `test result:` lines that `cargo test` prints, one per test binary.
+fn count_tests(cargo_stdout: &str) -> TestCounts {
+    let mut counts = TestCounts::default();
+    for line in cargo_stdout.lines() {
+        let Some(summary) = line.trim().strip_prefix("test result:") else {
+            continue;
+        };
+        for part in summary.split(';') {
+            let mut words = part.split_whitespace().rev();
+            let (Some(label), Some(number)) = (words.next(), words.next()) else {
+                continue;
+            };
+            let Ok(n) = number.parse::<u32>() else {
+                continue;
+            };
+            match label {
+                "passed" => counts.passed += n,
+                "failed" => counts.failed += n,
+                _ => {}
+            }
+        }
+    }
+    counts
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn git_ignores(path: &str) -> bool {
+        Command::new("git")
+            .args(["check-ignore", "--quiet", path])
+            .current_dir(workspace_root())
+            .status()
+            .expect("git is on PATH")
+            .success()
+    }
+
+    #[test]
+    fn m0_01_env_file_is_gitignored() {
+        assert!(git_ignores(".env"));
+    }
+
+    #[test]
+    fn m0_01_build_outputs_and_databases_are_gitignored() {
+        assert!(git_ignores("target/debug/x"));
+        assert!(git_ignores("apps/desktop/ui/node_modules/x"));
+        assert!(git_ignores("vega.sqlite"));
+        assert!(!git_ignores("docs/PLAN.md"));
+    }
+
+    #[test]
+    fn m0_01_unit_id_becomes_test_name_prefix() {
+        assert_eq!(unit_filter("M0-01").unwrap(), "m0_01_");
+        assert_eq!(unit_filter("M9-99").unwrap(), "m9_99_");
+    }
+
+    #[test]
+    fn m0_01_malformed_unit_ids_are_rejected() {
+        for bad in ["", "M0-8", "m0-08", "M0_08", "M10-01", "verify"] {
+            assert!(unit_filter(bad).is_err(), "{bad:?} should be rejected");
+        }
+    }
+
+    #[test]
+    fn m0_01_counts_are_summed_across_test_binaries() {
+        let out = "\
+running 2 tests
+test result: ok. 2 passed; 0 failed; 0 ignored; 0 measured; 5 filtered out; finished in 0.00s
+
+running 3 tests
+test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; finished in 0.01s
+";
+        assert_eq!(
+            count_tests(out),
+            TestCounts {
+                passed: 3,
+                failed: 2
+            }
+        );
+    }
+
+    #[test]
+    fn m0_01_no_matching_tests_counts_as_zero() {
+        let out = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s\n";
+        assert_eq!(count_tests(out), TestCounts::default());
+    }
+
+    #[test]
+    fn m0_01_verify_runs_its_steps_in_the_documented_order() {
+        let names: Vec<&str> = VERIFY_STEPS.iter().map(|s| s.name).collect();
+        assert_eq!(names, ["format", "clippy", "test", "check-deps"]);
+    }
+}

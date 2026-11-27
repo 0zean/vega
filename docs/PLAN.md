@@ -1,0 +1,1046 @@
+# Vega — engineering plan
+
+The single source of truth for what is built, what is next, and how each piece is proven. [DESIGN.md](DESIGN.md) says what and why; this file says in what order and how it is verified.
+
+## How to use this file
+
+1. **Start of a session:** read the status board. Take the first unticked unit whose `Needs` are all ticked.
+2. **One unit at a time.** A unit is done when every numbered check under it passes inside `cargo xtask verify`. Then tick it on the board with the date.
+3. **Checks are the contract.** If a check turns out to be wrong or impossible, change it here in the same commit as the code and add a line to the change log saying why. Never tick a unit with a failing, skipped or weakened check.
+4. **New work gets a new unit** (next free ID in its milestone), not a quiet addition to an existing one.
+5. **Probes** need credentials, the OS or a human. They record a fact in the change log and never gate another unit's checks.
+
+## Status board
+
+Status lives only here. Order is a valid build order.
+
+**M0 — Skeleton (offline)**
+- [x] M0-01 Workspace, toolchain, verify gate — 2026-11-27
+- [x] M0-02 Dependency-direction check — 2026-11-27
+- [ ] M0-03 Domain primitives
+- [ ] M0-04 OCC option symbols
+- [ ] M0-05 Contracts, legs and strategies
+- [ ] M0-06 Quotes and chain snapshots
+- [ ] M0-07 Synthetic fixtures and golden generator
+- [ ] M0-08 Normal distribution, Black-76, Greeks
+- [ ] M0-09 Implied vol (European)
+- [ ] M0-10 Expiry payoff, extrema, breakevens
+- [ ] M0-11 Spot grid and single-expiry risk profile
+- [ ] M0-12 Baseline statistics (L0)
+- [ ] M0-13 Strategy templates
+- [ ] M0-14 `analyze_strategy` use case with fakes
+- [ ] M0-15 Tauri shell and typed IPC
+- [ ] M0-16 Chart renderer
+- [ ] M0-17 Main screen wired to the fixture
+
+**M1 — Live data**
+- [ ] M1-01 Alpaca payload mapping
+- [ ] M1-02 REST client: auth, paging, limits, retries
+- [ ] M1-03 Option quote stream
+- [ ] M1-04 Market state and coalescing
+- [ ] M1-05 Secrets and settings
+- [ ] M1-06 Account balances
+- [ ] M1-07 Live chain and chain drawer
+- [ ] M1-08 Snapshot archive
+- [ ] M1-09 Live baseline statistics
+- [ ] M1-10 Probe: record real payloads
+- [ ] M1-11 Probe: 2:3 calendar order in paper
+
+**M2 — Multi-expiry**
+- [ ] M2-01 Rate curve
+- [ ] M2-02 American pricer
+- [ ] M2-03 American implied vol
+- [ ] M2-04 Implied forward and borrow
+- [ ] M2-05 Arbitrage detection and repair
+- [ ] M2-06 eSSVI slice calibration
+- [ ] M2-07 Vol surface and quality gate
+- [ ] M2-08 Vol dynamics
+- [ ] M2-09 Multi-expiry risk profile and IV band
+- [ ] M2-10 Greeks by expiry
+- [ ] M2-11 UI: model controls, band, ghost curve
+
+**M3 — Distributions**
+- [ ] M3-01 Deterministic path engine
+- [ ] M3-02 Distribution interface and L0
+- [ ] M3-03 L1 market-implied density
+- [ ] M3-04 Split-adjusted underlying history
+- [ ] M3-05 HAR realised-vol forecast
+- [ ] M3-06 L2 filtered historical simulation
+- [ ] M3-07 Price-grid cache
+- [ ] M3-08 Path statistics: POP, EV, CVaR, touch
+- [ ] M3-09 P50 and managed exits
+- [ ] M3-10 Terminal-matched path weights
+- [ ] M3-11 IV history, rank and percentile
+- [ ] M3-12 Scoreboard
+- [ ] M3-13 UI: distribution overlay, comparison, scoreboard
+
+**M4 — Trading**
+- [ ] M4-01 Order typestate and validation
+- [ ] M4-02 Buying-power estimate
+- [ ] M4-03 Alpaca order mapping
+- [ ] M4-04 Order gateway and trade stream
+- [ ] M4-05 Journal and strategy grouping
+- [ ] M4-06 Activity reconciliation
+- [ ] M4-07 P&L
+- [ ] M4-08 Close and roll tickets
+- [ ] M4-09 Review ticket UI and environment guard
+- [ ] M4-10 Probe: paper round trip
+
+**M5 — Hedging**
+- [ ] M5-01 Scenario grid
+- [ ] M5-02 Adjusted delta
+- [ ] M5-03 No-trade band and triggers
+- [ ] M5-04 Adjustment candidates and ranking
+- [ ] M5-05 Policy simulation
+- [ ] M5-06 Lifecycle prompts
+- [ ] M5-07 UI: hedge strip and explorer
+
+**M6 — History and reach**
+- [ ] M6-01 Backtest engine
+- [ ] M6-02 Model-replay source
+- [ ] M6-03 Bar-reconstructed source
+- [ ] M6-04 Journal analytics
+- [ ] M6-05 L3 calibrated and pooled
+- [ ] M6-06 L4 volatility-ETP model
+- [ ] M6-07 Python bindings
+- [ ] M6-08 Probe: macOS build and signing
+
+Parallel tracks: inside M0 the numerics (M0-08, M0-09) are independent of the domain chain (M0-03 → M0-07). M4-01 and M4-02 need only M0 and can be pulled forward.
+
+## Ground rules
+
+### What "deterministic" means
+
+1. **No network.** Adapters are tested against payload files and local mock servers.
+2. **No wall clock.** Time enters through the `Clock` port; tests use `FixedClock`. Async timing runs on Tokio's paused clock.
+3. **No scheduling dependence.** Random draws are keyed by (seed, path, step), so results are bitwise identical for any thread count.
+4. **No judgement.** Every check is an assertion with a stated value and tolerance, a property over generated inputs with a fixed seed and case count, or a byte-for-byte snapshot.
+5. **Statistical checks are still deterministic.** They fix the seed and sample size and assert the estimate lies within 4 standard errors of a closed form ("4 SE").
+
+### The gate
+
+| Command | Runs |
+|---|---|
+| `cargo xtask verify` | `fmt --check`, `clippy -D warnings`, `cargo test --workspace`, `check-deps`, bindings-current check, UI typecheck and Vitest |
+| `cargo xtask verify --full` | The above, plus golden regeneration diff and performance budgets |
+| `cargo xtask unit M0-08` | Only the checks of one unit |
+
+Every check is a test whose name starts with its unit ID (`m0_08_…` in Rust, `M0-16 …` in Vitest), which is what makes `xtask unit` possible and keeps this file and the test suite traceable to each other.
+
+### Conventions
+
+- **Time:** ACT/365 fixed. Year fraction = calendar days / 365. Expiry is 16:00 America/New_York.
+- **Units:** delta in shares; gamma in shares per $1; vega in $ per vol point; theta in $ per calendar day; contract multiplier 100.
+- **Money:** `Decimal` at the boundaries, `f64` inside numerics.
+- **Tolerances:** written as (±x) absolute unless stated. "Exact" means `Decimal` equality or bitwise `f64` equality.
+- **Anchors:** numbers quoted in this file were computed independently of the Rust code (stdlib Python, 27 Nov 2026) and rounded. Full-precision values live in `fixtures/goldens/`. A check passes only if both agree.
+- **Goldens:** produced by `tools/goldens` with pinned dependencies. American-option goldens come from QuantLib, so the Rust pricer is checked against an implementation it shares no code with.
+
+### Repository layout
+
+```
+Cargo.toml                  workspace
+rust-toolchain.toml         pinned
+crates/
+  vega-domain/              types and invariants
+  vega-quant/               pure numerics
+  vega-analytics/           position-level analysis
+  vega-app/                 use cases and ports
+  vega-alpaca/              Alpaca adapter
+  vega-testkit/             fixture loaders and fakes (dev-dependency only)
+apps/desktop/
+  src-tauri/                vega-desktop: shell, IPC, store
+  ui/                       React + TypeScript
+fixtures/
+  chains/                   synthetic and recorded chains
+  goldens/                  generated reference values
+  alpaca/                   payload files
+tools/goldens/              Python generator
+xtask/                      verify, unit, check-deps, goldens
+docs/                       DESIGN.md, PLAN.md
+```
+
+### Working defaults for open decisions
+
+DESIGN.md §14 lists six decisions. The stack is confirmed. The rest proceed on these defaults until changed here:
+
+| Decision | Default | First unit affected |
+|---|---|---|
+| Option history | Alpaca only, behind the `History` port | M3-11 |
+| VIX term structure | ETF price-ratio proxy | M6-06 |
+| Risk-free curve | Hand-maintained config table | M2-01 |
+| Default stats panel | POP, P50, EV, CVaR, max profit and loss, breakevens, debit, buying power, Greeks; the rest behind a details toggle | M0-17 |
+| More than four legs | Sequenced orders with a warning | M4-01 |
+
+## Shared fixtures
+
+Units refer to these by name.
+
+### F1 — iron condor
+
+Underlying `TEST`, spot 100, r = 0, q = 0, flat σ = 0.20. As-of 2026-11-18, expiry 2026-12-18 (30 days). Chain strikes 80 to 120 step 1.
+
+Legs: +1 put 90, −1 put 95, −1 call 105, +1 call 110. Entry credit set to 1.50 per share.
+
+| Quantity | Value |
+|---|---|
+| Max profit / max loss | +$150.00 / −$350.00 |
+| Breakevens | 93.50, 106.50 |
+| POP (L0) | 0.743703 |
+| 15.87th / 50th / 84.13th percentile | 94.2724 / 99.8358 / 105.7275 |
+| Model credit per share | 1.020576 |
+| P&L today at spot | +$47.9424 |
+| Delta / gamma / vega / theta | −0.7360 sh / −6.4534 sh per $ / −$10.6084 per pt / +$3.5361 per day |
+
+### F2 — long straddle
+
+Same market as F1. Legs: +1 call 100, +1 put 100. Entry debit set to 8.00 per share (model value is 4.574301).
+
+| Quantity | Value |
+|---|---|
+| Max profit / max loss | Unbounded / −$800.00 |
+| Breakevens | 92.00, 108.00 |
+| POP (L0) | 0.162204 |
+
+### F3 — synthetic UVXY chain
+
+Spot 23.41, r = 0.04, q = 0, flat σ = 1.00. As-of 2026-11-27 16:00 ET. Expiries 2026-12-18 (21 days) and 2027-01-15 (49 days). Strikes 10 to 50 step 1, calls and puts: 164 contracts.
+
+Mids are European Black-Scholes values. Bid and ask are mid ∓ max(0.01, 2% of mid), with bid floored at 0. All prices rounded to 6 decimals.
+
+| Quantity | Value |
+|---|---|
+| Forward, Dec / Jan | 23.463937 / 23.536047 |
+| Dec 25 call mid / bid / ask | 1.621428 / 1.588999 / 1.653857 |
+| Jan 30 call mid / bid / ask | 1.460465 / 1.431256 / 1.489674 |
+| Dec ATM strike | 23 |
+| ATM straddle / first strangle / second strangle | 4.440626 / 3.514855 / 2.730923 |
+| Expected move (0.6 / 0.3 / 0.1 weights) | 3.991924 |
+| 15.87th / 84.13th percentile at Dec expiry | 17.9364 / 28.9787 |
+
+### F4 — UVXY calendar back ratio
+
+On F3: −2 × Dec-18 25 call, +3 × Jan-15 30 call. Entry is the unrounded model value on F3's parameters (Dec 25 call 1.6214279467, Jan 30 call 1.4604645261), so the net debit is $113.853769. Every anchor below uses that debit and Black-76 pricing.
+
+P&L at the front expiry (Jan leg has 28 days left), sticky strike:
+
+| Spot | σ = 1.00 | σ = 0.85 | σ = 1.15 |
+|---|---|---|---|
+| 15 | −110.2617 | −113.1307 | −103.0906 |
+| 20 | −48.0498 | −83.1290 | +0.1159 |
+| 23.41 | +111.9963 | +29.5577 | +204.6315 |
+| 25 | +238.9385 | +133.5114 | +351.0241 |
+| 30 | −110.2394 | −257.9487 | +37.0484 |
+| 33 | −146.3314 | −290.1824 | −0.0915 |
+| 40 | +129.9830 | +40.6176 | +235.3944 |
+| 50 | +953.2761 | +927.6558 | +996.1487 |
+
+| Quantity | Value |
+|---|---|
+| Breakevens, σ = 1.00 | 21.3700, 27.7409, 37.7674 |
+| Breakevens, σ = 0.85 | 22.8101, 26.1927, 39.4366 |
+| Breakevens, σ = 1.15 | 19.9971, 32.2006, 33.0220 |
+| Valley, σ = 1.00 | −148.2773 at 32.4296 |
+| Valley, σ = 0.85 | −294.7306 at 32.1953 |
+| Valley, σ = 1.15 | −0.8857 at 32.6093 |
+| P&L as spot → 0 | −113.8538 (the debit) |
+| Max profit | Unbounded (net call quantity +1) |
+| Max loss | Base −148.28; `ModelDependent { low: −294.73, high: −113.85 }` |
+| POP (L0) at front expiry | 0.417330 |
+| P&L today at 23.41 / 30 / 40 | 0 / +37.9578 / +361.0939 |
+| Delta / gamma / theta today | +6.2642 sh / −1.6215 sh per $ / +$1.2137 per day |
+| Vega per pt, Dec / Jan / net | −4.4338 / +9.1525 / +4.7187 |
+| Tenor-weighted vega, √(30/days) | +1.8621 |
+
+Note on max loss at σ = 1.15: the valley barely dips below zero, so the worst outcome is the debit lost as spot → 0. The check on `ModelDependent.high` exists to catch code that only looks at the valley.
+
+Because q = 0, an American call equals its European value, so every F4 anchor holds for both pricers.
+
+---
+
+## M0 — Skeleton (offline)
+
+Ends with: the app opens offline, loads a fixture chain, and draws a correct risk profile with baseline statistics for any single-expiry strategy.
+
+### M0-01 Workspace, toolchain, verify gate
+`workspace` · Needs: —
+
+Build: Cargo workspace with the six crates and `xtask`; pinned toolchain; `.gitignore` covering `target/`, `node_modules/`, `.env`, `*.sqlite`; `xtask verify` and `xtask unit`; `CLAUDE.md` holding the commands and a pointer to this file; CI running `verify` on Windows and macOS.
+
+1. `cargo xtask verify` exits 0 on a clean checkout.
+2. `git check-ignore .env` exits 0.
+3. `cargo xtask unit M0-01` runs at least one test and exits 0; `cargo xtask unit M9-99` exits non-zero with "no checks found".
+
+### M0-02 Dependency-direction check
+`xtask` · Needs: M0-01
+
+Build: `xtask check-deps` compares workspace edges from `cargo metadata` with the allow-list in DESIGN.md §4, and bans `tokio`, `reqwest`, `tauri` and `rusqlite` in `vega-domain`, `vega-quant` and `vega-analytics`.
+
+1. The real workspace passes.
+2. Synthetic metadata with `vega-domain → vega-alpaca` fails and the message names that edge.
+3. Synthetic metadata with `vega-quant → tokio` fails.
+4. Synthetic metadata containing every allowed edge passes.
+5. `vega-testkit` as a normal (non-dev) dependency of any crate fails.
+
+### M0-03 Domain primitives
+`vega-domain` · Needs: M0-01
+
+Build: `Symbol`, `Expiry`, `Strike`, `Right`, `ExerciseStyle`, `Quantity`, `Price`, `Money`, `Multiplier`, `Stat<T>`.
+
+1. `Symbol::parse` accepts `UVXY`, `BRK.B`, `UVXY1`; normalises `uvxy` to `UVXY`; rejects `""`, `TOOLONG7`, `UV XY`, `1ABC` with `InvalidSymbol`.
+2. `Quantity::new(0)` is `Err(ZeroQuantity)`. `new(-2)` is short with `abs() == 2`. `new(3)` is long.
+3. `Strike::parse("25") == Strike::parse("25.000")`. `"0"`, `"-1"`, `"25.0001"` are rejected.
+4. `Money`: 0.10 + 0.20 == 0.30 exactly. Price 1.15 × multiplier 100 × quantity 2 == 230.00.
+5. Expiry 2026-12-18 is 21 days from 2026-11-27; 2027-01-15 is 49. Year fraction is exactly `21.0 / 365.0`.
+6. `Stat::Unavailable(reason)` serialises with its reason and never as a number.
+
+### M0-04 OCC option symbols
+`vega-domain` · Needs: M0-03
+
+Build: parse and format, reading from the right (last 15 characters are date, right and strike).
+
+1. `UVXY261218C00025000` ↔ root `UVXY`, 2026-12-18, call, 25.000. Round-trips.
+2. `SPY270115P00412500` → put, 2027-01-15, strike 412.500.
+3. `UVXY1261218C00025000` → root `UVXY1`, `is_adjusted_root() == true`.
+4. Errors: `UVXY261218X00025000` → `BadRight`; `UVXY261318C00025000` → `BadDate`; `UVXY261218C0002500` → `BadLength`; `UVXY261218C00000000` → `ZeroStrike`.
+5. Property: `parse(format(x)) == x` for generated roots, dates 2000–2099, both rights, strikes on a 0.001 grid below 100,000.
+
+### M0-05 Contracts, legs and strategies
+`vega-domain` · Needs: M0-04
+
+Build: `Contract` (with `Deliverable`), `Instrument`, `Leg`, `Strategy`.
+
+1. F4's legs build; `units() == 1`; `ratio() == [−2, +3]`.
+2. Quantities [−4, +6] give `units() == 2` and the same ratio.
+3. [+1 Dec 25 call, −1 Dec 25 call] → `Err(Empty)`. An empty list → `Err(Empty)`.
+4. [+1 Dec 25 call, +2 Dec 25 call] → one leg of +3.
+5. Legs on `UVXY` and `TEST` → `Err(MixedUnderlying)`.
+6. Upside slope in $ per $1: F4 = +100, F1 = 0, covered call (+100 shares, −1 call) = 0, F2 = +100.
+7. A contract with a non-standard deliverable reports `is_standard() == false`.
+8. Property: every strategy that constructs has at least one leg, one underlying, unique contracts and no zero quantity.
+
+### M0-06 Quotes and chain snapshots
+`vega-domain` · Needs: M0-05
+
+Build: `Quote`, `QuoteQuality`, `ChainSnapshot` (struct-of-arrays per expiry, immutable, timestamped).
+
+1. Quote (1.50, 1.70) is `TwoSided` with `mid() == 1.60` exactly.
+2. (1.00, 0.90) → `Crossed`; (0, 0.05) → `OneSided`; (0, 0) → `Empty`; a negative price → `Err`.
+3. With a 30-second threshold, a quote stamped 16:00:00 is `TwoSided` at as-of 16:00:30 and `Stale` at 16:00:31.
+4. `mark()` is `Stat::Value(mid)` only for `TwoSided`; otherwise `Unavailable` with the quality as reason.
+5. Construction rejects duplicate (expiry, strike, right) and stores strikes ascending whatever the input order.
+6. Lookup finds each of F3's 164 contracts; a missing one returns `None`.
+
+### M0-07 Synthetic fixtures and golden generator
+`tools/goldens`, `vega-testkit`, `xtask` · Needs: M0-06
+
+Build: generator for the F1/F2 chain, F3, and closed-form goldens; `xtask goldens --check`; Rust loaders in `vega-testkit`.
+
+1. Running the generator twice produces byte-identical files.
+2. `goldens --check` passes on the committed files and fails when one digit of a copy is altered.
+3. F3 loads into a `ChainSnapshot` with 164 contracts and as-of 2026-11-27 16:00 ET.
+4. Dec 25 call mid/bid/ask and Jan 30 call mid/bid/ask equal the F3 table exactly.
+5. Every contract with mid ≤ 0.01 has bid 0 and loads as `OneSided`.
+
+### M0-08 Normal distribution, Black-76, Greeks
+`vega-quant` · Needs: M0-01
+
+1. `norm_cdf(0) == 0.5`; `norm_cdf(1.96) = 0.9750021048517796`; `norm_cdf(−1) = 0.15865525393145713`; `norm_pdf(0) = 0.3989422804014327` (±1e-14).
+2. `norm_inv_cdf(norm_cdf(x)) = x` (±1e-9) for x from −5 to 5 in steps of 0.25.
+3. S 100, K 100, r 0.05, q 0, σ 0.2, T 1 (±1e-10): call 10.450583572186; put 5.573526022257; call delta 0.636830651176; put delta −0.363169348824; gamma 0.018762017346; vega 37.524034691694 per 1.00 vol; call theta −6.414027546438 per year; put theta −1.657880423935; call rho 53.232481545376; put rho −41.890460904695.
+4. Property, put-call parity: |C − P − DF·(F − K)| < 1e-10·max(1, F) for σ in [0.01, 5], T in [1/365, 3], K/F in [0.2, 5].
+5. Property, bounds and shape: max(DF·(F − K), 0) ≤ C ≤ DF·F; C is non-increasing and convex across a strike ladder.
+6. Analytic Greeks match central finite differences: delta, vega, theta within 1e-6 relative; gamma within 1e-5.
+7. Edges: T = 0 returns intrinsic; σ = 0 returns discounted intrinsic on the forward; K/F of 0.001 and 1000 return finite values.
+
+### M0-09 Implied vol (European)
+`vega-quant` · Needs: M0-08, M0-07
+
+1. Round trip over σ ∈ {0.05, 0.2, 1, 3} × K/F ∈ {0.5, 0.8, 1, 1.25, 2} × T ∈ {1/365, 30/365, 1}: repriced value within 1e-12·F of the input wherever time value ≥ 1e-10·F; recovered σ within 1e-8 wherever vega ≥ 1e-4·F.
+2. Price below intrinsic → `Err(BelowIntrinsic)`. Call price ≥ DF·F → `Err(AboveUpperBound)`.
+3. No solve uses more than 64 pricer evaluations (counted in the test).
+4. Every `TwoSided` F3 quote with vega ≥ 0.05 inverts to 1.00 (±1e-4).
+
+### M0-10 Expiry payoff, extrema, breakevens
+`vega-analytics` · Needs: M0-05
+
+Build: exact piecewise-linear payoff for single-expiry strategies, in `Decimal`. Extrema come from the payoff at 0, at each strike, and the upside slope.
+
+1. F1 → max profit `Bounded(150.00)`, max loss `Bounded(−350.00)`, breakevens [93.50, 106.50].
+2. F2 → max profit `Unbounded`, max loss `Bounded(−800.00)`, breakevens [92.00, 108.00].
+3. Short straddle (−1 call 100, −1 put 100, credit 8.00) → max profit `Bounded(800.00)`, max loss `Unbounded`.
+4. Call back ratio in one expiry (−1 call 100, +2 call 110, credit 0.50) → max loss `Bounded(−950.00)` at 110, max profit `Unbounded`, breakevens [100.50, 119.50].
+5. Long put (strike 50, debit 2.00) → max profit `Bounded(4800.00)` at 0, max loss `Bounded(−200.00)`, breakeven [48.00].
+6. Covered call (+100 shares at 50.00, −1 call 55, credit 1.00) → max profit `Bounded(600.00)`, max loss `Bounded(−4900.00)`, breakeven [49.00].
+7. F4 → `Err(MultipleExpiries)`. This function refuses rather than guesses.
+8. Property: over generated strategies, a dense grid never exceeds the reported bounds and the payoff at each reported breakeven is 0.
+
+### M0-11 Spot grid and single-expiry risk profile
+`vega-analytics` · Needs: M0-08, M0-10
+
+Build: log-spaced grid with strikes inserted; P&L curves at any horizon up to expiry with a flat vol and the `Pricer` trait.
+
+1. Grid for spot 100, σ 0.20, T 30/365, 301 points, ±3.5σ: first 81.8171, last 122.2238 (±1e-4); middle point exactly 100; strictly increasing.
+2. F1's grid has 305 points and contains 90, 95, 105 and 110 exactly. F2's has 301 (its strike is the middle point).
+3. At horizon = expiry the curve equals M0-10's payoff at every grid point (±1e-9).
+4. F1 at horizon 0 gives +47.9424 at spot (±1e-4). With entry set to the model price it gives 0 (±1e-9).
+5. F2 curves at horizons 0, 15, 29 and 30 days equal the goldens (±1e-9), and their maximum distance from the expiry payoff shrinks at each step.
+6. Breakevens located on the horizon = expiry curve agree with M0-10 (±1e-6).
+
+### M0-12 Baseline statistics (L0)
+`vega-analytics` · Needs: M0-11, M0-07
+
+Build: closed-form lognormal POP from breakevens, percentile lines, expected move, position Greeks.
+
+1. POP: F1 = 0.743703, F2 = 0.162204 (±1e-6).
+2. F1 percentile lines 94.2724 and 105.7275; median 99.8358 (±1e-4).
+3. F1 Greeks equal the F1 table (±1e-4).
+4. F3 Dec expected move = 3.991924 (±1e-5) with ATM strike 23; percentile lines 17.9364 and 28.9787 (±1e-4).
+5. POP uses no sampling: two calls return bitwise-equal results.
+6. A chain with no `TwoSided` quote at the ATM strike gives expected move `Unavailable(NoAtmQuote)`.
+
+### M0-13 Strategy templates
+`vega-analytics` · Needs: M0-06, M0-07
+
+Build: `IronCondor`, `Straddle`, `Strangle`, `Vertical`, `Calendar`, `CalendarBackRatio`, each a pure function of chain and parameters.
+
+1. `IronCondor { 90, 95, 105, 110 }` on the TEST chain equals F1's legs.
+2. `Straddle { 100 }` equals F2's legs.
+3. `CalendarBackRatio { short: (Dec-18, 25, ×2), long: (Jan-15, 30, ×3) }` on F3 equals F4's legs.
+4. A strike not in the chain → `Err(NoSuchContract { expiry, strike, right })`.
+5. Long put strike ≥ short put strike → `Err(InvalidWings)`.
+6. Back ratio with long expiry ≤ short expiry → `Err(ExpiryOrder)`.
+7. Property: every template output satisfies the `Strategy` invariants.
+
+### M0-14 `analyze_strategy` use case with fakes
+`vega-app`, `vega-testkit` · Needs: M0-12, M0-13
+
+Build: port traits, `FakeChainSource`, `FixedClock`, the `Analysis` DTO with `ModelAssumptions`, request generations.
+
+1. `analyze_strategy(F1)` through the fakes returns the M0-10, M0-11 and M0-12 values unchanged.
+2. Assumptions are { distribution L0, vol dynamics sticky strike, pricer Black-76, as-of = fixture timestamp }.
+3. Two runs serialise to identical bytes.
+4. Request A is held on a test barrier, request B is issued, A is released: A resolves `Superseded`, B resolves `Ok`, exactly one result is published.
+5. A failing chain source yields `AppError::Data` carrying the port's message; nothing panics.
+
+### M0-15 Tauri shell and typed IPC
+`vega-desktop`, `apps/desktop/ui` · Needs: M0-14
+
+Build: Tauri app, commands `load_fixture` and `analyze`, generated TypeScript bindings, binary curve payloads, Vite + React scaffold.
+
+1. Command handlers called directly (no window) return M0-14's results.
+2. Regenerating `bindings.ts` produces no diff.
+3. Rust encodes F1's curves to a committed `.bin`; a Vitest test decodes it into `Float64Array`s equal element for element to the JSON golden.
+4. `cargo build -p vega-desktop` and the UI typecheck succeed inside `verify`.
+
+### M0-16 Chart renderer
+`apps/desktop/ui` · Needs: M0-15
+
+Build: pure `renderChart(ctx, model, viewport)` with layers for grid, zero line, distribution, expected move, percentile lines, spot, band, horizon curve, today curve, breakevens and crosshair.
+
+1. X scale, domain [10, 50] to range [40, 440]: 25 ↦ 190 and 190 ↦ 25 exactly.
+2. Y scale, domain [−500, 1000] to range [280, 40]: 0 ↦ 200 exactly.
+3. Rendering F1's `Analysis` at 880 × 560, device pixel ratio 1, into a recording context yields a draw-call list identical to the committed snapshot.
+4. Breakeven markers are drawn at x = scale(93.50) and scale(106.50), y = scale(0).
+5. Hit test at x = scale(100) returns the grid index of spot and both curves' values there.
+6. Device pixel ratio 2 doubles the backing store and leaves the logical draw calls unchanged.
+7. Over 200 seeded synthetic analyses, including unbounded ones, every numeric draw argument is finite.
+
+### M0-17 Main screen wired to the fixture
+`apps/desktop/ui` · Needs: M0-15, M0-16
+
+Build: symbol bar, strategy bar with template picker and leg chips, chart, stats column, date control. IPC mocked with fixture results in tests.
+
+1. Choosing the iron condor template renders four leg chips; the stats column reads "74.4%", "+$150.00", "−$350.00" and "93.50 · 106.50".
+2. F2 shows max profit as "Unlimited".
+3. Moving the date control from 0 to 30 issues `analyze` calls with those horizons; a stale response that resolves late is not rendered.
+4. Hovering a statistic shows its definition, and the text equals the string in the generated bindings.
+5. `verify --full`: `analyze(F1)` median under 2 ms and an 8-leg single-expiry strategy under 16 ms, release build, reference machine.
+6. Probe: the packaged dev app opens and shows F1.
+
+---
+
+## M1 — Live data
+
+Ends with: a live chain from Alpaca on screen, streaming quotes for the legs in view, balances in the top bar, and the snapshot archive recording.
+
+### M1-01 Alpaca payload mapping
+`vega-alpaca` · Needs: M0-06
+
+Build: DTOs for option snapshots, contracts with deliverables, and account; mapping into domain types. Payload files are hand-written from the documented schema until M1-10 replaces them.
+
+1. A snapshots page with three contracts maps to three quotes with exact decimals.
+2. A snapshot lacking `greeks` and `impliedVolatility` maps with both `None`.
+3. Bid price 0 → `OneSided`; bid above ask → `Crossed`.
+4. A contract whose deliverable is not 100 shares of the underlying maps to `Deliverable::NonStandard`. `size` is never read as the multiplier.
+5. Unknown fields are ignored. A missing required field yields `MappingError { field }` naming it.
+6. An unparseable option symbol is skipped and counted in `MappingReport.skipped`.
+
+### M1-02 REST client: auth, paging, limits, retries
+`vega-alpaca` · Needs: M1-01
+
+Checks run against a local mock server on Tokio's paused clock.
+
+1. Three pages linked by `next_page_token` → exactly three requests, results in order, each later request carrying the previous token.
+2. Both auth headers are on every request.
+3. `429` then `200` → one retry after the backoff interval, two requests in total. Five `500`s → `Err(Upstream)` and no sixth request.
+4. Limiter at 200 per minute: 250 calls queued at t = 0 → 200 complete in the first virtual minute, 50 in the second.
+5. `Debug` output of the client and all captured logs contain neither test key.
+6. The chain request carries `feed=opra` and `limit=1000`.
+
+### M1-03 Option quote stream
+`vega-alpaca` · Needs: M1-01
+
+Checks run against a local mock websocket server.
+
+1. The client authenticates, then subscribes, sending msgpack frames only.
+2. Three scripted quote frames → three `QuoteUpdate`s with exact values, in order.
+3. Server drops the socket → the client reconnects after the backoff and resubscribes to the same symbol set.
+4. Asked for 1,001 contracts, the policy keeps all strategy legs plus the strikes nearest the forward up to 1,000; the selection is identical on every run.
+5. An authentication error surfaces as a typed error and stops reconnecting.
+6. A malformed frame is counted and skipped; the stream continues.
+
+### M1-04 Market state and coalescing
+`vega-app` · Needs: M0-14
+
+1. 1,000 updates over 50 contracts inside 100 ms of virtual time → exactly one snapshot, holding the last update for each contract.
+2. No updates → no snapshot.
+3. Updates for contracts outside the chain are dropped and counted.
+4. A snapshot already handed out does not change when later updates arrive.
+5. An update older than the stored one is ignored.
+
+### M1-05 Secrets and settings
+`vega-app`, `vega-desktop` · Needs: M0-15
+
+1. `SecretStore` fake: set, get and delete round-trip; a missing key returns `None`.
+2. `Credentials` prints as `***` under `Debug` and `Display`, and cannot be serialised (compile-fail test).
+3. Default environment is `Paper`. Trading host is `paper-api.alpaca.markets` for paper and `api.alpaca.markets` for live.
+4. `.env` loading exists only in debug builds.
+5. Probe: the keyring adapter stores and reads a dummy value on Windows.
+
+### M1-06 Account balances
+`vega-alpaca`, `apps/desktop/ui` · Needs: M1-02
+
+1. Equity "48210.55" and last equity "48026.30" map to day P&L 184.25 exactly, with cash and buying power as given.
+2. Missing `options_buying_power` → `Stat::Unavailable`.
+3. The top bar renders "Net liq $48,210.55", "Day +$184.25" and the badge "Paper".
+
+### M1-07 Live chain and chain drawer
+`vega-app`, `apps/desktop/ui` · Needs: M1-02, M1-04, M0-17
+
+1. `load_chain` returns expiries ascending and strikes ascending within each.
+2. Non-standard contracts are excluded by default and returned flagged when asked for.
+3. A refresh merges a new snapshot without reordering and removes contracts that have disappeared.
+4. A 2,000-row chain renders fewer than 100 row elements.
+5. Clicking an ask adds a long leg; clicking a bid adds a short leg.
+
+### M1-08 Snapshot archive
+`vega-desktop` · Needs: M0-15, M0-07
+
+Checks run on a temporary SQLite file.
+
+1. Migrations on an empty file reach the current schema version; a second run changes nothing.
+2. Archive F3 and read it back: decimals equal, floats bitwise equal.
+3. Archiving the same (underlying, as-of) twice leaves row counts unchanged.
+4. `atm_iv_series` returns one value per archived day, ascending.
+5. With `FixedClock` stepped across Friday to Tuesday, archive jobs run on Friday, Monday and Tuesday only.
+6. A write that fails midway leaves the database as it was.
+
+### M1-09 Live baseline statistics
+`vega-analytics` · Needs: M0-12, M1-07
+
+1. F3 Dec ATM IV, interpolated in strike at the forward, is 1.0000 (±1e-5).
+2. 30-day constant-maturity IV, interpolated in total variance: F3 gives 1.0000; Dec 1.00 with Jan 0.80 gives 0.900555 (±1e-6).
+3. Expected move through the live path equals M0-12's value for F3.
+4. No `TwoSided` ATM quote → `Unavailable(NoAtmQuote)`.
+
+### M1-10 Probe: record real payloads
+`vega-alpaca` example · Needs: M1-02, M1-05
+
+Build: `cargo run -p vega-alpaca --example record -- UVXY`, run by the account owner with keys in the environment. Saves chain, contracts and account payloads under `fixtures/alpaca/recorded/` with identifiers redacted.
+
+1. M1-01's mapping tests pass against the recorded files.
+2. A test scans recorded files for key and account-number patterns and finds none.
+3. Change log records: contracts returned, how many lacked vendor greeks, how many were non-standard.
+
+### M1-11 Probe: 2:3 calendar order in paper
+`vega-alpaca` example · Needs: M1-10
+
+Build: example that submits an F4-shaped multi-leg limit order far from the market in the paper account, records the response, and cancels it. Run by the account owner.
+
+1. Change log records accepted or rejected, with the payload saved to `fixtures/alpaca/recorded/`.
+2. If rejected, a unit "M4-11 Sequenced multi-order entry" is added to the board before M4 starts.
+
+---
+
+## M2 — Multi-expiry
+
+Ends with: F4 drawn correctly, with an American pricer, implied forwards, our own vol surface, switchable vol dynamics and the IV band.
+
+### M2-01 Rate curve
+`vega-quant` · Needs: M0-08
+
+Build: `RateCurve` from a table of (tenor days, continuously compounded rate); linear in rate, flat beyond the ends.
+
+1. Table {30: 0.040, 90: 0.042}: rate(30) = 0.040, rate(60) = 0.041, rate(10) = 0.040, rate(365) = 0.042 (±1e-15).
+2. discount(60) = 0.993282934988 (±1e-12).
+3. An empty table and a duplicate tenor are errors; unsorted input is sorted.
+
+### M2-02 American pricer
+`vega-quant` · Needs: M0-08, M0-07
+
+Build: Leisen–Reimer binomial tree with continuous carry, behind `Pricer`. QuantLib goldens on a 60-case grid.
+
+1. Put, S 100, K 100, r 0.05, q 0, σ 0.2, T 1: 6.0905 (±0.002) at 201 steps.
+2. Calls with q = 0 equal Black-Scholes: Dec 25 call 1.621428 and Jan 30 call 1.460465 on F3 (±5e-4).
+3. Call with borrow, S 23.41, K 20, r 0.04, q 0.30, σ 1.0, T 49/365: 4.7101 (±0.003), above the European 4.5450.
+4. Properties: American ≥ European; American ≥ intrinsic; puts non-decreasing and calls non-increasing in strike; value non-decreasing in σ.
+5. Against the QuantLib grid: maximum error below 2e-3 at 201 steps and below 5e-4 at 801, per 100 of spot.
+6. `verify --full`: 1,200 valuations at 201 steps in under 16 ms.
+
+### M2-03 American implied vol
+`vega-quant` · Needs: M2-02
+
+1. Round trip on the QuantLib grid: recovered σ within 1e-5 wherever vega ≥ 0.05.
+2. A put priced at intrinsic → `Err(NoTimeValue)`.
+3. F3 `TwoSided` quotes with vega ≥ 0.5 invert to 1.00 (±1e-3).
+
+### M2-04 Implied forward and borrow
+`vega-analytics` · Needs: M2-03, M2-01
+
+Build: per expiry, solve the carry from near-the-money put-call pairs with the American pricer; robust to outliers.
+
+1. Synthetic American chain built with r 0.04, q 0.30, σ 1.0 → recovered q within 0.005 and forward within 0.1%.
+2. F3 → q within 0.005 of 0; forwards 23.4639 and 23.5360 (±0.01).
+3. One pair corrupted by +0.50 → the same tolerances still hold.
+4. Fewer than three usable pairs → `Unavailable(TooFewPairs)`, and the fallback forward spot·e^(rT) is flagged `assumed`.
+
+### M2-05 Arbitrage detection and repair
+`vega-quant` · Needs: M0-06
+
+Build: detector for vertical, butterfly and calendar violations; linear-programming repair constrained to each quote's bid-ask.
+
+1. F3 mids: no violations, and repair changes nothing (maximum change below 1e-12).
+2. Raise the Dec 30 call mid by 0.20 with its band widened to ±0.25: every reported violation involves strike 30 and none involves any other strike alone.
+3. After repair all constraints hold (±1e-9), every price lies inside its band, and total absolute adjustment equals the LP optimum in the golden (±1e-6).
+4. Bands too tight for any feasible point → `Infeasible` listing the constraints, inputs returned untouched.
+5. Jan total variance set below Dec at one moneyness → reported as a calendar violation.
+
+### M2-06 eSSVI slice calibration
+`vega-quant` · Needs: M2-04, M2-05
+
+Build: anchored slice-by-slice calibration after Corbetta et al. (2019), fitting to bid-ask bands.
+
+1. Noise-free data from known parameters for two expiries → parameters recovered (±1e-6).
+2. Fitted slices pass the butterfly condition on log-moneyness −1.5 to 1.5 in steps of 0.01, and do not cross.
+3. Seeded noise inside the bands → fitted vol inside the band at 95% of strikes or more, and RMSE under the golden threshold.
+4. F3 → fitted vol 1.00 (±1e-4) at every strike with vega ≥ 0.5.
+5. Each slice uses one-dimensional bracketed solves only, with at most 200 objective evaluations.
+6. A W-shaped fixture (two-lognormal mixture) → `FitQuality::Rejected { rmse, threshold }`.
+
+### M2-07 Vol surface and quality gate
+`vega-quant` · Needs: M2-06
+
+1. At calibrated nodes the surface equals the slice formula (±1e-12).
+2. Between expiries, total variance is linear at fixed log-moneyness: the M1-09 case returns 0.900555.
+3. A rejected slice uses interpolated quotes, and `quality(expiry) == Fallback`.
+4. Outside the quoted strike range the result is flagged `extrapolated`.
+5. F3 → 1.00 everywhere (±1e-4).
+
+### M2-08 Vol dynamics
+`vega-analytics` · Needs: M2-07
+
+Test surface A: ATM 1.00 at spot 23.41 for all tenors, skew σ(K) = 1.00 + 0.20·ln(K / spot).
+Test surface B: ATM 1.10 at 21 days, 0.95 at 49 days.
+
+1. Sticky strike on A: vol of strike 30 is 1.049607 at any spot and date (±1e-6).
+2. Sticky moneyness on A: at spot 26, vol of strike 30 is 1.028620 (±1e-6).
+3. Spot-vol beta with β(τ) = 0.9·√(30/τ) on A: at spot 26 the ATM shift is +0.097755 for 28 days and +0.073896 for 49 days (±1e-6).
+4. Term roll on B: at a 21-day horizon the Jan leg (28 days left) takes vol 1.037048 (±1e-6).
+5. Manual +5 points on Jan: Jan vols rise by 0.05, Dec unchanged.
+6. Every implementation returns a finite vol ≥ 0.01 for spot from 1 to 200; values floored at 0.01 are flagged.
+
+### M2-09 Multi-expiry risk profile and IV band
+`vega-analytics` · Needs: M2-08, M0-11
+
+1. F4 front-expiry P&L at the eight spots, σ = 1.00 column (±1e-4 with Black-76). The tree pricer agrees within $0.05 on P&L and 0.005 on breakevens.
+2. Breakevens 21.3700, 27.7409, 37.7674 (±1e-3).
+3. Max profit `Unbounded`. Changing the long quantity to +2 makes it bounded.
+4. Max loss: base −148.2773 at 32.4296; `ModelDependent { low: −294.7306, high: −113.8538 }` for a ±15 point band (±1e-3).
+5. Band columns at every table spot (±1e-4 with Black-76).
+6. Band breakevens equal the F4 table (±1e-3).
+7. Today curve: 0 at spot, +37.9578 at 30, +361.0939 at 40 (±1e-4).
+8. A horizon after the first expiry → `Err(HorizonPastFirstExpiry)`.
+9. `roll_forward` at Dec-18: spot 27 leaves +3 Jan 30 calls and −200 shares with $5,000 received; spot 24 leaves the calls only.
+
+### M2-10 Greeks by expiry
+`vega-analytics` · Needs: M2-09
+
+1. F4 delta, gamma, theta, per-expiry vega, net vega and tenor-weighted vega equal the F4 table (±1e-4).
+2. Bucket values sum to the net (±1e-12).
+3. Net delta equals the slope of the today curve at spot by central difference (±1e-4).
+
+### M2-11 UI: model controls, band, ghost curve
+`apps/desktop/ui` · Needs: M2-09, M2-10, M0-17
+
+1. Changing the vol-dynamics control issues `analyze` with that model.
+2. The band layer's draw calls for F4 equal the committed snapshot.
+3. Max loss reads "−$148.28" with the sub-line "−$294.73 to −$113.85 across IV scenarios".
+4. The Greeks table has rows for Dec, Jan and net.
+5. The ghost curve is drawn while a what-if is active and absent otherwise.
+
+---
+
+## M3 — Distributions
+
+Ends with: probabilities under several models side by side, path-dependent statistics, IV rank and percentile, and the scoreboard.
+
+Units from here on are specified to acceptance-criteria level. Where a check says "golden", the value is generated when the unit starts and committed with it.
+
+### M3-01 Deterministic path engine
+`vega-quant` · Needs: M0-08
+
+1. One seed with 1 thread and with 8 threads → bitwise-identical paths and statistics.
+2. Two seeds → different paths.
+3. GBM terminal mean and variance within 4 SE of closed form at 200,000 paths.
+4. Antithetic pairs of normal draws sum to exactly 0.
+
+### M3-02 Distribution interface and L0
+`vega-analytics` · Needs: M0-12
+
+1. `cdf(quantile(p)) = p` (±1e-12) for p from 0.001 to 0.999.
+2. Density integrates to 1 (±1e-8); mean equals the forward (±1e-10).
+3. F1 quantiles at 0.158655 and 0.841345 are 94.2724 and 105.7275 (±1e-4).
+4. Sampler: Kolmogorov–Smirnov distance to the cdf below 0.005 at 100,000 seeded draws.
+
+### M3-03 L1 market-implied density
+`vega-analytics` · Needs: M2-07, M3-02
+
+1. Flat surface → density equals the lognormal on ±3σ (relative error below 1e-4).
+2. Integrates to 1 (±1e-4); mean equals the forward (±0.01%); never negative.
+3. F1 POP under L1 on a flat surface is 0.743703 (±1e-4).
+4. A surface with negative skew gives a 5th percentile below the lognormal's.
+5. Mass beyond the quoted strikes comes from the fitted wings, and check 2 still holds.
+
+### M3-04 Split-adjusted underlying history
+`vega-alpaca`, `vega-analytics` · Needs: M1-01
+
+1. Bars with a 1-for-10 reverse split: pre-split closes are multiplied by 10 and the return across the split date equals the true return.
+2. Adjusting twice changes nothing.
+3. A corporate-action payload maps to the right ratio and ex-date.
+
+### M3-05 HAR realised-vol forecast
+`vega-quant` · Needs: M3-04
+
+1. On a small hand dataset, OLS coefficients equal the golden (±1e-10).
+2. On a seeded synthetic HAR series of 2,000 days, coefficients are recovered within 0.05.
+3. The h-day forecast is the sum of daily variance forecasts.
+4. Changing data after day t leaves the forecast at t bitwise unchanged.
+
+### M3-06 L2 filtered historical simulation
+`vega-analytics` · Needs: M3-05, M3-01
+
+1. With a fixed seed, terminal quantiles equal the golden bitwise.
+2. Standardised residuals have mean 0 and variance 1 (±1e-12).
+3. With iid normal residuals the terminal distribution matches the lognormal (KS distance below 0.01 at 100,000 paths).
+4. Variance of the h-day log return equals the sum of forecast variances (4 SE).
+
+### M3-07 Price-grid cache
+`vega-analytics` · Needs: M2-09
+
+1. Values at grid nodes equal the pricer (±1e-12).
+2. At 1,000 seeded off-node points, F4 leg values are within $0.001 per share.
+3. Queries outside the grid are clamped and flagged.
+4. Computed size per leg is under 1 MB.
+5. `verify --full`: grids for four legs build in under 30 ms.
+
+### M3-08 Path statistics: POP, EV, CVaR, touch
+`vega-analytics` · Needs: M3-01, M3-02, M3-07
+
+1. F1 POP by simulation under L0 is within 4 SE of 0.743703 at 200,000 paths.
+2. F4 POP at front expiry under L0 is within 4 SE of 0.417330.
+3. Expected value equals quadrature of payoff against the density (4 SE); with entry at the model price under a driftless forward it is 0 (4 SE).
+4. CVaR 95% equals the quadrature golden (4 SE).
+5. Touch, spot 100, barrier 110, σ 0.2, 30 days, r 0: closed form 0.091948; daily monitoring with continuity correction within 4 SE + 0.002. P(S_T > 110) = 0.045427 (4 SE).
+
+### M3-09 P50 and managed exits
+`vega-analytics` · Needs: M3-08
+
+1. Comparable mode on a short put spread fixture equals the seeded golden bitwise.
+2. P(target x) does not increase as x goes 25%, 50%, 75%, 100% of max profit.
+3. P50 ≥ P(P&L at expiry ≥ 50% of max profit).
+4. Managed mode with GBM, constant IV, no stop and no time exit equals comparable mode bitwise.
+5. Unbounded max profit → P50 is `Unavailable(UnboundedProfit)` and P(target) needs an explicit target.
+6. Adding an exit spread cost never raises P(target).
+
+### M3-10 Terminal-matched path weights
+`vega-analytics` · Needs: M3-08
+
+1. Target equal to the base distribution → every weight is 1/N (±1e-12).
+2. Weights are non-negative and sum to 1 (±1e-12).
+3. Weighted terminal quantiles at 5%, 25%, 50%, 75%, 95% match the target (4 SE).
+4. Effective sample size below 10% of N raises `LowEffectiveSample`.
+
+### M3-11 IV history, rank and percentile
+`vega-analytics`, `vega-desktop` · Needs: M1-08, M2-04
+
+1. Low 0.60, high 1.60, current 1.04 → rank 0.44 exactly.
+2. 179 of 252 days below current → percentile 0.710317 (±1e-6). Ties count as not below.
+3. Fewer than 252 days → uses what exists and reports `lookback_days`.
+4. Synthetic option bars at a known vol → daily ATM IV recovered (±1e-4).
+5. Bars under the volume threshold, or with last trade before 15:00 ET, are excluded (table-driven).
+
+### M3-12 Scoreboard
+`vega-analytics` · Needs: M3-02, M3-06
+
+1. CRPS of N(0, 1) at 0.5 is 0.331404 (±1e-6); the sample estimator agrees (4 SE).
+2. Log score of N(0, 1) at 0.5 is −1.043939 (±1e-6).
+3. PIT values of draws from the forecast itself pass a KS test at p > 0.01 with a fixed seed.
+4. Origins for a 21-day horizon over 100 days are {0, 21, 42, 63}.
+5. A forecast with doubled variance scores worse than the true model on both CRPS and log score.
+
+### M3-13 UI: distribution overlay, comparison, scoreboard
+`apps/desktop/ui` · Needs: M3-08 to M3-12, M2-11
+
+1. Distribution layer draw calls equal the committed snapshot.
+2. The comparison row shows one probability per model, each labelled.
+3. Percentile lines sit at 17.94 and 28.98 for L0 on F3 and move when the model changes.
+4. The scoreboard lists models by CRPS, and implied-based models carry "scored from 2024".
+
+---
+
+## M4 — Trading
+
+Ends with: a reviewed order placed in paper, tracked as a strategy, with P&L, and closed or rolled from the same screen.
+
+### M4-01 Order typestate and validation
+`vega-domain`, `vega-app` · Needs: M0-05
+
+1. Passing an `OrderDraft` to `submit` does not compile.
+2. F4 → quantity 1 with legs (Dec 25 call, sell, ratio 2) and (Jan 30 call, buy, ratio 3). Quantities [−4, +6] → quantity 2, same ratios.
+3. Five legs → `TooManyLegs`, with the sequenced-order plan attached.
+4. A short call with no cover → `UncoveredShort { leg }`. Covered by a long call of the same or later expiry → accepted. "Covered" by an earlier-expiring long → `UncoveredShort`.
+5. A spread at approval level 2 → `LevelTooLow { required: 3 }`.
+6. Opening a non-standard contract → `CloseOnly`.
+
+### M4-02 Buying-power estimate
+`vega-analytics` · Needs: M4-01
+
+Every result is typed `Estimate`.
+
+1. Long call, debit 1.46 → $146.00.
+2. Debit vertical (+call 100, −call 105, debit 2.00) → $200.00.
+3. Credit vertical (−put 95, +put 90, credit 1.00) → $400.00.
+4. F1 → $350.00. F2 → $800.00.
+5. Same-strike calendar (−Dec 25 call, +Jan 25 call, debit 0.90) → $90.00.
+6. F4 at debit 1.14 → 2 × (30 − 25) × 100 + 114.00 = $1,114.00.
+
+### M4-03 Alpaca order mapping
+`vega-alpaca` · Needs: M4-01, M1-01
+
+Field names are confirmed against recorded payloads in M4-10.
+
+1. F4 at limit 1.14 → body equals the golden: class `mleg`, quantity 1, type limit, limit price 1.14, day order, legs `UVXY261218C00025000` (sell to open, ratio 2) and `UVXY270115C00030000` (buy to open, ratio 3).
+2. A net credit order has a negative limit price.
+3. A closing order uses the closing intents.
+4. One `ReviewedOrder` always maps to the same client order ID; a different review maps to a different one.
+
+### M4-04 Order gateway and trade stream
+`vega-alpaca` · Needs: M4-03, M1-02
+
+Checks run against mock HTTP and websocket servers.
+
+1. Accepted, then partial fill, then fill → states `Working`, `PartiallyFilled`, `Filled`.
+2. A rejection payload → `Rejected { reason }`.
+3. A duplicated fill event is applied once.
+4. Timeout on submit followed by a retry → the server sees one client order ID and holds one order.
+5. Cancel → `Canceled`. Replace → a new order ID linked to the old one.
+
+### M4-05 Journal and strategy grouping
+`vega-desktop` · Needs: M4-04, M1-08
+
+1. Fills from one multi-leg order form one strategy equal to F4.
+2. Two unrelated single-leg fills stay ungrouped; manual grouping and ungrouping persist.
+3. The `Analysis` stored at entry is returned byte-identical.
+4. Reopening the database preserves all of the above.
+
+### M4-06 Activity reconciliation
+`vega-app` · Needs: M4-05
+
+1. Assignment of F4's two short calls → −200 shares at 25.00 linked to the strategy, calls removed.
+2. Worthless expiry → legs removed with realised P&L recorded.
+3. Processing the same activities twice changes nothing.
+4. Both exercise codes that appear in Alpaca's docs are accepted.
+
+### M4-07 P&L
+`vega-analytics` · Needs: M4-05
+
+1. F4 filled at 1.62 and 1.46 → cost $114.00.
+2. Marks 1.20 (Dec) and 1.60 (Jan) → unrealised +$126.00.
+3. Closing at those prices → realised +$126.00, unrealised 0.
+4. A one-sided mark on a leg → that leg is `Unavailable` and the strategy total is flagged partial.
+
+### M4-08 Close and roll tickets
+`vega-app` · Needs: M4-01, M4-05
+
+1. Close F4 → buy 2 Dec 25 calls to close, sell 3 Jan 30 calls to close.
+2. Roll the short leg to Jan 25 → buy 2 Dec 25 calls to close, sell 2 Jan 25 calls to open; validation passes because the Jan 30 longs cover them.
+3. A roll that would leave a short uncovered is refused with `UncoveredShort`.
+
+### M4-09 Review ticket UI and environment guard
+`apps/desktop/ui`, `vega-desktop` · Needs: M4-02, M4-04, M2-11
+
+1. For F4 priced from F3's rounded quotes, the ticket shows net mid 1.138539, natural debit 1.291024 and the opposite side 0.986054 (exact).
+2. Submit is reachable only from the reviewed state.
+3. Live trading needs an explicit per-session enable, and the indicator is visible whenever it is on.
+4. A limit beyond the natural price raises a warning before review.
+
+### M4-10 Probe: paper round trip
+Needs: M4-09, M1-11
+
+Run by the account owner in the paper account.
+
+1. A far-from-market F4 order reaches `new`, is cancelled, and reaches `canceled`.
+2. Recorded payloads confirm or correct M4-03's field names.
+3. Change log records the buying-power estimate against the account's actual change.
+
+---
+
+## M5 — Hedging
+
+Ends with: the hedge strip live, with adjusted delta, the no-trade band, trigger prices, ranked adjustments and prompts.
+
+### M5-01 Scenario grid
+`vega-analytics` · Needs: M2-09
+
+1. The zero-shock cell equals the current value.
+2. F4 grid over spot ±20% and IV −15, 0, +15 points at 30 days (scaled by √(30/τ)) equals the golden (±1e-6).
+3. The (0, +15) cell is within 15% of 15 × tenor-weighted vega.
+
+### M5-02 Adjusted delta
+`vega-analytics` · Needs: M2-10, M3-04
+
+1. Single call: adjusted delta = Black-Scholes delta + vega × c (±1e-12).
+2. Regression on noise-free synthetic data recovers c (±1e-8).
+3. Shrinkage n / (n + 60): at n = 60 the factor is exactly 0.5.
+4. F4 with uniform c = 0.02 per $ → 15.7016 shares; with c scaled by √(30/τ) → 9.9884 shares (±1e-4).
+
+### M5-03 No-trade band and triggers
+`vega-analytics` · Needs: M5-02
+
+1. F4 with k = 0.002, γ = 0.001, 21 days → half-width 5.6902 shares (±1e-4).
+2. Half-width rises with k, falls with γ, and doubling gamma multiplies it by 1.587401 (±1e-6).
+3. Zero gamma → zero half-width.
+4. At each reported trigger price, adjusted delta equals ±half-width (±1e-6).
+5. Delta never leaving the band inside the grid → `None` on that side.
+
+### M5-04 Adjustment candidates and ranking
+`vega-analytics` · Needs: M3-08, M4-01, M5-01
+
+1. For F4 the generator returns the golden list, in order: shares, roll short strike one step each way, add or remove one long unit, close half, close all.
+2. With hard-to-borrow status, no candidate shorts shares.
+3. Each candidate's cost is the sum of its legs at mid ± 0.5 × half-spread on F3, exactly.
+4. "Close all" leaves CVaR and variance at 0.
+5. Ranking by CVaR reduction per dollar equals the golden order for a fixed seed.
+6. Candidates failing M4-01 validation are excluded.
+
+### M5-05 Policy simulation
+`vega-analytics` · Needs: M5-03, M3-01
+
+1. Infinite band → hedged results bitwise equal to unhedged.
+2. Zero cost and daily rehedging of one long call under GBM → hedged variance below 10% of unhedged (seeded).
+3. On a scripted three-step path, total cost equals Σ |shares traded| × price × k by hand.
+4. A wider band never produces more trades.
+5. Results are identical for 1 and 8 threads.
+
+### M5-06 Lifecycle prompts
+`vega-app` · Needs: M5-03, M4-07
+
+Table-driven; each state maps to an exact set.
+
+1. Delta outside the band → `HedgeDelta`.
+2. P&L at or above target → `TargetReached`.
+3. Front expiry within 5 days and a short strike within one expected move → `ExpiryRisk`; add hard-to-borrow → also `AssignmentShortStock`.
+4. Surviving-leg IV outside the entry band → `VolOutsideBand`.
+5. No condition → empty set. The same state twice raises nothing new.
+
+### M5-07 UI: hedge strip and explorer
+`apps/desktop/ui` · Needs: M5-04, M5-05, M5-06, M4-09
+
+1. The strip shows delta, band and trigger prices from the DTO.
+2. The explorer lists candidates in ranked order.
+3. Selecting a candidate draws the ghost and candidate curves and pre-fills a ticket in the draft state, never the reviewed state.
+
+---
+
+## M6 — History and reach
+
+Ends with: strategy backtests at three labelled fidelities, journal calibration, the calibrated and volatility-ETP models, Python bindings and a macOS build.
+
+### M6-01 Backtest engine
+`vega-analytics` · Needs: M3-09, M1-08
+
+1. On a scripted three-snapshot history, a rule entering at 1 and exiting at 3 yields the exact trade list and P&L.
+2. Altering snapshot 3 leaves decisions at snapshots 1 and 2 bitwise unchanged.
+3. Fills are taken at the full half-spread by default, exactly.
+4. "Exit at 50% of max profit or 21 DTE" fires on the right snapshot of a scripted path.
+5. Two runs give byte-identical reports.
+
+### M6-02 Model-replay source
+`vega-analytics` · Needs: M6-01, M3-05
+
+1. A constant IV-to-realised ratio reproduces known option prices.
+2. Every result is labelled `fidelity: Synthetic`.
+
+### M6-03 Bar-reconstructed source
+`vega-analytics` · Needs: M6-01, M3-11
+
+1. Synthetic option bars → the IV series is recovered.
+2. Days with missing bars are skipped and counted.
+3. Every result is labelled `fidelity: TradeBased`.
+
+### M6-04 Journal analytics
+`vega-analytics` · Needs: M4-05, M3-12
+
+1. Ten entries with predicted POP 0.6 and six wins → calibration row (0.6, 0.6, 10).
+2. Brier score equals the golden.
+3. An empty journal gives an empty report.
+
+### M6-05 L3 calibrated and pooled
+`vega-analytics` · Needs: M3-12
+
+1. Variance rescale: implied vol 1.00 with forecast realised vol 0.80 → variance multiplied by 0.64 (±1e-6).
+2. Pool weights sum to 1; a pool of two identical densities equals the input.
+3. Beta calibration with parameters (1, 1) is the identity.
+4. Default gating is table-driven: L3 becomes default only when it beats the incumbent on CRPS by the margin over the required number of origins.
+
+### M6-06 L4 volatility-ETP model
+`vega-analytics` · Needs: M3-06, M3-12
+
+1. With jumps off and no mean reversion, path statistics equal GBM's for the same seed.
+2. With decay drift d, the mean log-return over T is d·T (4 SE).
+3. With jumps on, terminal skewness is positive.
+4. Parameters fitted to seeded synthetic data are recovered within the golden tolerance.
+5. The term-structure proxy from two price series equals their ratio exactly.
+
+### M6-07 Python bindings
+`vega-py` · Needs: M3-08
+
+1. `vega.analyze(F1)` from Python equals the Rust goldens (±1e-12).
+2. The wheel builds on Windows.
+
+### M6-08 Probe: macOS build and signing
+Needs: M4-09
+
+1. Chart draw-call snapshots pass on macOS.
+2. Change log records the oldest macOS version tested.
+
+---
+
+## Change log
+
+| Date | Unit | Note |
+|---|---|---|
+| 2026-11-27 | — | Plan created. Stack confirmed as Rust + Tauri 2 + React. Working defaults adopted for the other five open decisions (see Ground rules). |
+| 2026-11-27 | M0-01 | Done. `verify` currently runs format, clippy and tests; the dependency check joins in M0-02, bindings and UI checks in M0-15, `--full` steps in M0-07. Checked on the local working tree on Windows; the CI workflow is written but has not run, since the repo has no remote yet. |
+| 2026-11-27 | M0-02 | Done. `check-deps` is now a `verify` step. Beyond the five checks: the inward rule also applies to dev-dependencies, a crate missing from the table fails, and `vega-testkit` may depend on domain, quant, analytics and app. Bans cover direct dependencies only, not transitive ones. `xtask` gained `serde_json`. |
