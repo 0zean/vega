@@ -4,11 +4,15 @@
 
 import { type AnalysisView, PAYLOAD } from "./bindings";
 
-/** The three curves of an analysis, aligned point for point. */
+/** The curves of an analysis, aligned point for point with `grid`. */
 export interface Curves {
   grid: Float64Array;
+  /** Profit and loss on the evaluation date. */
   evaluated: Float64Array;
+  /** Profit and loss at the horizon. */
   horizon: Float64Array;
+  /** Density of the price distribution at the horizon, per $1. */
+  density: Float64Array;
 }
 
 export interface DecodedAnalysis {
@@ -56,7 +60,9 @@ export function decodeAnalysis(buffer: ArrayBuffer): DecodedAnalysis {
   if (bytes.length < 8 + length) throw new PayloadError("truncated");
   const view = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))) as AnalysisView;
   const blockStart = Math.ceil((8 + length) / 8) * 8;
-  const [grid, evaluated, horizon] = decodeCurveBlock(buffer, blockStart);
-  if (!grid || !evaluated || !horizon) throw new PayloadError("an analysis carries three curves");
-  return { view, curves: { grid, evaluated, horizon } };
+  const [grid, evaluated, horizon, density] = decodeCurveBlock(buffer, blockStart);
+  if (!grid || !evaluated || !horizon || !density) {
+    throw new PayloadError(`an analysis carries ${PAYLOAD.analysisCurves.length} curves`);
+  }
+  return { view, curves: { grid, evaluated, horizon, density } };
 }

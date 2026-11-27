@@ -13,8 +13,8 @@
 //!
 //! Analysis message: `VGA1`, the header length as a u32 little-endian, the
 //! header as UTF-8 JSON, zero bytes up to the next multiple of 8, then a
-//! curve block holding the grid, the evaluated curve and the horizon curve,
-//! in that order.
+//! curve block holding the grid, the evaluated curve, the horizon curve and
+//! the distribution's density, in that order.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;

@@ -144,7 +144,7 @@ export const PAYLOAD = {
   curveMagic: "VGC1",
   analysisMagic: "VGA1",
   curveHeaderBytes: 16,
-  analysisCurves: ["grid", "evaluated", "horizon"],
+  analysisCurves: ["grid", "evaluated", "horizon", "density"],
 } as const;
 
 /** Commands the shell answers. */

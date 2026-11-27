@@ -108,6 +108,7 @@ pub async fn analyze<K: Clock>(
             &analysis.grid,
             &analysis.evaluated.pnl,
             &analysis.at_horizon.pnl,
+            &analysis.density,
         ],
     )
     .map_err(|e| IpcError::Invalid {

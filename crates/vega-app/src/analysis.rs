@@ -130,6 +130,8 @@ pub struct Analysis {
     pub greeks: PositionGreeks,
     pub pop: f64,
     pub percentiles: Percentiles,
+    /// Density of the distribution at the horizon at each grid point, per $1.
+    pub density: Vec<f64>,
     pub expected_move: Stat<ExpectedMove>,
 }
 
@@ -231,6 +233,11 @@ pub fn analyze(
             median: distribution.median(),
             high,
         },
+        density: grid
+            .points()
+            .iter()
+            .map(|&s| distribution.density(s))
+            .collect(),
         expected_move: expected_move(chain, expiry, request.stale_after),
     })
 }

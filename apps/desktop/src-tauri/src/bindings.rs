@@ -120,7 +120,7 @@ pub fn render() -> String {
         "  curveHeaderBytes: {},\n",
         payload::CURVE_HEADER_BYTES
     ));
-    out.push_str("  analysisCurves: [\"grid\", \"evaluated\", \"horizon\"],\n");
+    out.push_str("  analysisCurves: [\"grid\", \"evaluated\", \"horizon\", \"density\"],\n");
     out.push_str("} as const;\n\n");
 
     out.push_str("/** Commands the shell answers. */\n");

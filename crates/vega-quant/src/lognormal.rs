@@ -53,6 +53,15 @@ impl Lognormal {
         normal::cdf(((self.forward / level).ln() - 0.5 * self.sd * self.sd) / self.sd)
     }
 
+    /// Probability density at `level`, per $1 of price. Zero at or below zero.
+    pub fn density(&self, level: f64) -> f64 {
+        if level <= 0.0 {
+            return 0.0;
+        }
+        let z = ((level / self.forward).ln() + 0.5 * self.sd * self.sd) / self.sd;
+        normal::pdf(z) / (level * self.sd)
+    }
+
     /// The price below which the outcome falls with probability `p`.
     pub fn quantile(&self, p: f64) -> f64 {
         self.at_z(normal::inv_cdf(p))

@@ -1,0 +1,46 @@
+// What the chart draws, independent of where the numbers came from.
+
+import type { DecodedAnalysis } from "../payload";
+
+export interface ChartModel {
+  /** Underlying prices, strictly increasing. */
+  grid: Float64Array;
+  /** Profit and loss at the horizon (solid, ink). */
+  horizon: Float64Array;
+  /** Profit and loss on the evaluation date (dashed, blue). */
+  evaluated: Float64Array;
+  /** Density of the price distribution at the horizon, per $1. */
+  density?: Float64Array;
+  spot: number;
+  /** Prices where horizon profit and loss is zero. */
+  breakevens: number[];
+  /** The ±1σ lines and median. */
+  percentiles?: { low: number; median: number; high: number };
+  /** Expected move either side of spot, per share. */
+  expectedMove?: number;
+  /** Profit and loss under a lower and a higher vol, for multi-expiry positions. */
+  band?: { low: Float64Array; high: Float64Array };
+  /** Grid index the crosshair is on. */
+  crosshair?: number;
+}
+
+/** CSS pixels, plus the device pixel ratio of the backing store. */
+export interface Viewport {
+  width: number;
+  height: number;
+  dpr: number;
+}
+
+export function chartModel({ view, curves }: DecodedAnalysis, crosshair?: number): ChartModel {
+  return {
+    grid: curves.grid,
+    horizon: curves.horizon,
+    evaluated: curves.evaluated,
+    density: curves.density,
+    spot: view.spot,
+    breakevens: view.breakevens,
+    percentiles: view.percentiles,
+    expectedMove: view.expectedMove.kind === "value" ? view.expectedMove.amount : undefined,
+    crosshair,
+  };
+}

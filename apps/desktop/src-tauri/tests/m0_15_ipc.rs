@@ -32,6 +32,7 @@ async fn m0_15_handlers_return_the_use_case_results() {
             "{preset} evaluated curve"
         );
         assert_eq!(curves[2], expected.at_horizon.pnl, "{preset} horizon curve");
+        assert_eq!(curves[3], expected.density, "{preset} density");
     }
 }
 
@@ -60,6 +61,7 @@ async fn m0_15_iron_condor_reaches_the_ui_with_f1_numbers() {
     assert_eq!(view.breakevens, [93.5, 106.5]);
     assert!((view.pop - 0.743703).abs() < 1e-6);
     assert_eq!(view.points, 305);
+    assert_eq!(curves.len(), 4);
     assert!(curves.iter().all(|c| c.len() == 305));
     assert_eq!(view.assumptions.pricer, "Black-76");
 }

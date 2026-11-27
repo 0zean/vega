@@ -65,6 +65,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         "grid": curves[0],
         "evaluated": curves[1],
         "horizon": curves[2],
+        "density": curves[3],
     }))
     .expect("finite numbers serialise");
     curve_json.push('\n');

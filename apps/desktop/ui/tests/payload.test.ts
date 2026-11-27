@@ -6,6 +6,7 @@ interface CurveGolden {
   grid: number[];
   evaluated: number[];
   horizon: number[];
+  density: number[];
 }
 
 describe("payload", () => {
@@ -13,12 +14,13 @@ describe("payload", () => {
   test("M0-15 F1's curve block decodes to the JSON golden element for element", () => {
     const golden = readJson<CurveGolden>("f1_curves.json");
     const curves = decodeCurveBlock(readBinary("f1_curves.bin"));
-    expect(curves).toHaveLength(3);
-    const [grid, evaluated, horizon] = curves;
+    expect(curves).toHaveLength(4);
+    const [grid, evaluated, horizon, density] = curves;
     for (const [decoded, expected] of [
       [grid, golden.grid],
       [evaluated, golden.evaluated],
       [horizon, golden.horizon],
+      [density, golden.density],
     ] as const) {
       expect(decoded).toBeInstanceOf(Float64Array);
       expect(decoded?.length).toBe(expected.length);
