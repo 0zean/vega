@@ -17,7 +17,7 @@ Status lives only here. Order is a valid build order.
 **M0 — Skeleton (offline)**
 - [x] M0-01 Workspace, toolchain, verify gate — 2026-11-27
 - [x] M0-02 Dependency-direction check — 2026-11-27
-- [ ] M0-03 Domain primitives
+- [x] M0-03 Domain primitives — 2026-11-27
 - [ ] M0-04 OCC option symbols
 - [ ] M0-05 Contracts, legs and strategies
 - [ ] M0-06 Quotes and chain snapshots
@@ -1044,3 +1044,4 @@ Needs: M4-09
 | 2026-11-27 | — | Plan created. Stack confirmed as Rust + Tauri 2 + React. Working defaults adopted for the other five open decisions (see Ground rules). |
 | 2026-11-27 | M0-01 | Done. `verify` currently runs format, clippy and tests; the dependency check joins in M0-02, bindings and UI checks in M0-15, `--full` steps in M0-07. Checked on the local working tree on Windows; the CI workflow is written but has not run, since the repo has no remote yet. |
 | 2026-11-27 | M0-02 | Done. `check-deps` is now a `verify` step. Beyond the five checks: the inward rule also applies to dev-dependencies, a crate missing from the table fails, and `vega-testkit` may depend on domain, quant, analytics and app. Bans cover direct dependencies only, not transitive ones. `xtask` gained `serde_json`. |
+| 2026-11-27 | M0-03 | Done. Choices made here: strikes are capped below 100,000 (the OCC range); `Money` is signed, so a short position's value is negative; `Stat` serialises as `{"value": …}` or `{"unavailable": "<code>"}` with reasons as string codes; serde goes through the validating constructors. `chrono` is used without its clock feature. Added `.gitattributes` forcing LF line endings, needed for byte-identical goldens in M0-07. |
