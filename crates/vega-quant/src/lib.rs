@@ -1,3 +1,9 @@
 //! Pure numerics: pricers, implied vol, surfaces, densities, simulation.
 //!
+//! Everything here is a function of plain numbers. No I/O, no clock, no
+//! async, and no knowledge of positions or brokers.
+//!
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
+
+pub mod black;
+pub mod normal;
