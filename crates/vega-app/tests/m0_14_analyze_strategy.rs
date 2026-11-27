@@ -49,6 +49,7 @@ fn request(strategy: Strategy, entry: Entry) -> AnalysisRequest {
             carry_yield: model.carry_yield,
         },
         stale_after: STALE_AFTER,
+        evaluate_on: None,
     }
 }
 
@@ -91,15 +92,15 @@ async fn m0_14_returns_the_analytics_values_unchanged() {
     // M0-11
     assert_eq!(analysis.horizon, expiry);
     assert_eq!(analysis.grid, grid.points());
-    assert_eq!(analysis.today.date, as_of);
-    assert_eq!(analysis.today.pnl, today.curve(&grid).pnl());
+    assert_eq!(analysis.evaluated.date, as_of);
+    assert_eq!(analysis.evaluated.pnl, today.curve(&grid).pnl());
     assert_eq!(analysis.at_horizon.date, expiry);
     assert_eq!(
         analysis.at_horizon.pnl,
         profile.at(expiry).unwrap().curve(&grid).pnl()
     );
-    assert_eq!(analysis.breakevens_today, today.breakevens(&grid));
-    assert_eq!(analysis.pnl_today_at_spot, today.pnl_at(100.0));
+    assert_eq!(analysis.breakevens_evaluated, today.breakevens(&grid));
+    assert_eq!(analysis.pnl_at_spot, today.pnl_at(100.0));
     // M0-12
     assert_eq!(analysis.pop, pop_at_expiry(&payoff, &l0));
     assert_eq!(analysis.greeks, today.greeks_at(100.0));
@@ -124,7 +125,7 @@ async fn m0_14_returns_the_analytics_values_unchanged() {
     assert_eq!(analysis.max_loss.amount(), Some(money("-350")));
     let breakevens = [Decimal::new(935, 1), Decimal::new(1065, 1)];
     assert_eq!(analysis.breakevens, breakevens);
-    assert!((analysis.pnl_today_at_spot - a.number("f1.pnl_today_at_spot")).abs() < 1e-9);
+    assert!((analysis.pnl_at_spot - a.number("f1.pnl_today_at_spot")).abs() < 1e-9);
     assert!((analysis.pop - a.number("f1.pop_l0")).abs() < 1e-12);
     assert!((analysis.greeks.delta_shares - a.number("f1.greeks.delta_shares")).abs() < 1e-9);
 }

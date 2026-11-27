@@ -2,3 +2,6 @@
 target/
 node_modules/
 *.sqlite
+apps/desktop/src-tauri/gen/
+apps/desktop/ui/dist/
+apps/desktop/ui/.vitest/

@@ -4,6 +4,8 @@
 //! - `cargo xtask unit <ID>` runs only the checks of one plan unit, e.g. `M0-08`.
 //! - `cargo xtask check-deps` checks that dependencies point inward.
 //! - `cargo xtask goldens [--check]` regenerates, or checks, the files under `fixtures/`.
+//! - `cargo xtask bindings [--check]` regenerates, or checks, the TypeScript
+//!   bindings and IPC payload fixtures generated from the desktop shell.
 
 mod deps;
 mod goldens;
@@ -11,8 +13,7 @@ mod goldens;
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
-const USAGE: &str =
-    "usage: cargo xtask verify [--full] | unit <ID, e.g. M0-08> | check-deps | goldens [--check]";
+const USAGE: &str = "usage: cargo xtask verify [--full] | unit <ID, e.g. M0-08> | check-deps | goldens [--check] | bindings [--check]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -24,6 +25,8 @@ fn main() -> ExitCode {
         ["check-deps"] => check_deps(),
         ["goldens"] => goldens::run(false),
         ["goldens", "--check"] => goldens::run(true),
+        ["bindings"] => bindings(false),
+        ["bindings", "--check"] => bindings(true),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -53,6 +56,9 @@ fn cargo() -> Command {
 enum Action {
     Cargo(&'static [&'static str]),
     CheckDeps,
+    Bindings,
+    /// An npm script in the UI package.
+    Npm(&'static str),
 }
 
 /// One named step of the gate.
@@ -61,8 +67,7 @@ struct Step {
     action: Action,
 }
 
-/// Steps of `verify`, in order. Later plan units append to this list
-/// (bindings and UI checks in M0-15).
+/// Steps of `verify`, in order. Later plan units append to this list.
 const VERIFY_STEPS: &[Step] = &[
     Step {
         name: "format",
@@ -87,7 +92,78 @@ const VERIFY_STEPS: &[Step] = &[
         name: "check-deps",
         action: Action::CheckDeps,
     },
+    Step {
+        name: "bindings",
+        action: Action::Bindings,
+    },
+    Step {
+        name: "desktop-build",
+        action: Action::Cargo(&["build", "-p", "vega-desktop"]),
+    },
+    Step {
+        name: "ui-typecheck",
+        action: Action::Npm("typecheck"),
+    },
+    Step {
+        name: "ui-test",
+        action: Action::Npm("test"),
+    },
 ];
+
+/// The UI package, relative to the workspace root.
+const UI_DIR: &str = "apps/desktop/ui";
+
+/// `npm`, which is a batch file on Windows.
+fn npm() -> Command {
+    let mut command = Command::new(if cfg!(windows) { "npm.cmd" } else { "npm" });
+    command.current_dir(workspace_root().join(UI_DIR));
+    // Vitest writes no new snapshots under CI, so a missing one fails.
+    command.env("CI", "true");
+    command
+}
+
+/// Installs the UI's locked dependencies if they are not there yet.
+fn ensure_ui_dependencies() -> Result<(), String> {
+    if workspace_root().join(UI_DIR).join("node_modules").is_dir() {
+        return Ok(());
+    }
+    eprintln!("xtask: installing UI dependencies (npm ci)");
+    let status = npm()
+        .arg("ci")
+        .status()
+        .map_err(|e| format!("could not run npm: {e}"))?;
+    if !status.success() {
+        return Err("npm ci failed".to_string());
+    }
+    Ok(())
+}
+
+/// Runs the desktop shell's code generator.
+fn bindings(check: bool) -> Result<(), String> {
+    let mut command = cargo();
+    command.args([
+        "run",
+        "--quiet",
+        "-p",
+        "vega-desktop",
+        "--bin",
+        "vega-codegen",
+    ]);
+    if check {
+        command.args(["--", "--check"]);
+    }
+    let status = command
+        .status()
+        .map_err(|e| format!("could not run the code generator: {e}"))?;
+    if !status.success() {
+        return Err(if check {
+            "generated bindings or payload fixtures are out of date".to_string()
+        } else {
+            "the code generator failed".to_string()
+        });
+    }
+    Ok(())
+}
 
 fn verify(full: bool) -> Result<(), String> {
     for step in VERIFY_STEPS {
@@ -103,6 +179,17 @@ fn verify(full: bool) -> Result<(), String> {
                 }
             }
             Action::CheckDeps => check_deps()?,
+            Action::Bindings => bindings(true)?,
+            Action::Npm(script) => {
+                ensure_ui_dependencies()?;
+                let status = npm()
+                    .args(["run", script])
+                    .status()
+                    .map_err(|e| format!("could not run npm for step `{}`: {e}", step.name))?;
+                if !status.success() {
+                    return Err(format!("verify failed at step `{}`", step.name));
+                }
+            }
         }
     }
     if full {
@@ -152,7 +239,10 @@ fn unit(id: &str) -> Result<(), String> {
     let stdout = String::from_utf8_lossy(&output.stdout);
     print!("{stdout}");
 
-    let counts = count_tests(&stdout);
+    let mut counts = count_tests(&stdout);
+    let ui = ui_unit(id)?;
+    counts.passed += ui.passed;
+    counts.failed += ui.failed;
     if counts.passed + counts.failed == 0 {
         return Err(format!("no checks found for {id}"));
     }
@@ -164,6 +254,39 @@ fn unit(id: &str) -> Result<(), String> {
     }
     eprintln!("xtask: {id}: {} checks passed", counts.passed);
     Ok(())
+}
+
+/// Runs the Vitest tests whose names contain the unit ID, e.g. `M0-15 …`.
+fn ui_unit(id: &str) -> Result<TestCounts, String> {
+    ensure_ui_dependencies()?;
+    let report = workspace_root()
+        .join("target")
+        .join("xtask-vitest-unit.json");
+    let _ = std::fs::remove_file(&report);
+    let status = npm()
+        .args(["exec", "--", "vitest", "run", "-t"])
+        .arg(format!("{id} "))
+        .arg("--reporter=json")
+        .arg(format!("--outputFile={}", report.display()))
+        .stdout(Stdio::null())
+        .status()
+        .map_err(|e| format!("could not run vitest: {e}"))?;
+    let text = std::fs::read_to_string(&report)
+        .map_err(|e| format!("vitest wrote no report ({status}): {e}"))?;
+    let json: serde_json::Value =
+        serde_json::from_str(&text).map_err(|e| format!("vitest report is not JSON: {e}"))?;
+    let number = |key: &str| json[key].as_u64().unwrap_or(0) as u32;
+    let counts = TestCounts {
+        passed: number("numPassedTests"),
+        failed: number("numFailedTests"),
+    };
+    if counts.passed + counts.failed > 0 {
+        eprintln!(
+            "xtask: {id}: vitest {} passed, {} failed",
+            counts.passed, counts.failed
+        );
+    }
+    Ok(counts)
 }
 
 /// Turns a plan unit ID such as `M0-08` into the test-name prefix `m0_08_`.
@@ -278,6 +401,18 @@ test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; 
     #[test]
     fn m0_01_verify_runs_its_steps_in_the_documented_order() {
         let names: Vec<&str> = VERIFY_STEPS.iter().map(|s| s.name).collect();
-        assert_eq!(names, ["format", "clippy", "test", "check-deps"]);
+        assert_eq!(
+            names,
+            [
+                "format",
+                "clippy",
+                "test",
+                "check-deps",
+                "bindings",
+                "desktop-build",
+                "ui-typecheck",
+                "ui-test",
+            ]
+        );
     }
 }

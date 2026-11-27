@@ -10,8 +10,8 @@ use vega_analytics::pricer::BlackScholes;
 use vega_analytics::profile::{FlatMarket, PositionGreeks, RiskProfile};
 use vega_analytics::stats::{ExpectedMove, Lognormal, expected_move, pop_at_expiry};
 use vega_domain::{
-    ChainSnapshot, Decimal, Money, NaiveDate, Price, Stat, Strategy, Symbol, TimeDelta, Timestamp,
-    market_date,
+    ChainSnapshot, Decimal, Instrument, Money, NaiveDate, Price, Stat, Strategy, Symbol, TimeDelta,
+    Timestamp, market_date,
 };
 
 use crate::AppError;
@@ -23,6 +23,9 @@ pub enum Entry {
     Cost(Money),
     /// From each leg's entry price; every leg must have one.
     LegPrices,
+    /// At the chain's current mids: what a proposed trade would cost there.
+    /// Every option leg needs a fresh two-sided quote.
+    Mid,
 }
 
 /// Market parameters the caller assumes until they are derived from the chain.
@@ -42,6 +45,9 @@ pub struct AnalysisRequest {
     pub market: MarketParams,
     /// Quotes older than this at the chain's as-of time are not used.
     pub stale_after: TimeDelta,
+    /// The date to evaluate the position on, from the chain's date to the
+    /// horizon. `None` means the chain's date: today.
+    pub evaluate_on: Option<NaiveDate>,
 }
 
 /// Which distribution the probabilities come from.
@@ -112,12 +118,15 @@ pub struct Analysis {
     pub max_loss: Extreme,
     /// Exact, at the horizon.
     pub breakevens: Vec<Decimal>,
-    /// Located on today's curve, within the grid.
-    pub breakevens_today: Vec<f64>,
+    /// Located on the evaluation date's curve, within the grid.
+    pub breakevens_evaluated: Vec<f64>,
     pub grid: Vec<f64>,
-    pub today: DatedCurve,
+    /// On the evaluation date: today unless the request named another.
+    pub evaluated: DatedCurve,
     pub at_horizon: DatedCurve,
-    pub pnl_today_at_spot: f64,
+    /// On the evaluation date, at the chain's spot.
+    pub pnl_at_spot: f64,
+    /// On the evaluation date, at the chain's spot.
     pub greeks: PositionGreeks,
     pub pop: f64,
     pub percentiles: Percentiles,
@@ -156,6 +165,7 @@ pub fn analyze(
         Entry::LegPrices => strategy
             .entry_cost()
             .ok_or_else(|| invalid("a leg has no entry price"))?,
+        Entry::Mid => cost_at_mid(strategy, chain, request.stale_after)?,
     };
 
     let today = market_date(chain.as_of());
@@ -177,7 +187,8 @@ pub fn analyze(
     };
     let profile = RiskProfile::new(strategy, cost, market, BlackScholes).map_err(invalid)?;
     let grid = SpotGrid::for_strategy(strategy, spot, vol, years).map_err(invalid)?;
-    let now = profile.at(today).map_err(invalid)?;
+    let evaluated_on = request.evaluate_on.unwrap_or(today);
+    let now = profile.at(evaluated_on).map_err(invalid)?;
     let later = profile.at(horizon).map_err(invalid)?;
 
     let forward = spot * ((rate - carry_yield) * years).exp();
@@ -202,17 +213,17 @@ pub fn analyze(
         max_profit: payoff.max_profit(),
         max_loss: payoff.max_loss(),
         breakevens: payoff.breakevens(),
-        breakevens_today: now.breakevens(&grid),
+        breakevens_evaluated: now.breakevens(&grid),
         grid: grid.points().to_vec(),
-        today: DatedCurve {
-            date: today,
+        evaluated: DatedCurve {
+            date: evaluated_on,
             pnl: now.curve(&grid).pnl().to_vec(),
         },
         at_horizon: DatedCurve {
             date: horizon,
             pnl: later.curve(&grid).pnl().to_vec(),
         },
-        pnl_today_at_spot: now.pnl_at(spot),
+        pnl_at_spot: now.pnl_at(spot),
         greeks: now.greeks_at(spot),
         pop: pop_at_expiry(&payoff, &distribution),
         percentiles: Percentiles {
@@ -222,4 +233,43 @@ pub fn analyze(
         },
         expected_move: expected_move(chain, expiry, request.stale_after),
     })
+}
+
+/// What entering every leg at its current mid would cost.
+fn cost_at_mid(
+    strategy: &Strategy,
+    chain: &ChainSnapshot,
+    stale_after: TimeDelta,
+) -> Result<Money, AppError> {
+    strategy
+        .legs()
+        .iter()
+        .map(|leg| {
+            let price = match &leg.instrument {
+                Instrument::Option(c) => {
+                    let row = chain.get(c.expiry, c.strike, c.right).ok_or_else(|| {
+                        AppError::Invalid(format!(
+                            "{:?} {} expiring {} is not in the chain",
+                            c.right, c.strike, c.expiry
+                        ))
+                    })?;
+                    match row.quote.mark(chain.as_of(), stale_after) {
+                        Stat::Value(mid) => mid,
+                        Stat::Unavailable(reason) => {
+                            return Err(AppError::Invalid(format!(
+                                "no mid for {:?} {} expiring {}: {reason}",
+                                c.right, c.strike, c.expiry
+                            )));
+                        }
+                    }
+                }
+                Instrument::Shares(_) => chain.spot(),
+            };
+            Ok(Money::of_position(
+                price,
+                leg.instrument.multiplier(),
+                leg.quantity,
+            ))
+        })
+        .sum()
 }
