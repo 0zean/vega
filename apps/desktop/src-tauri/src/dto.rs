@@ -213,6 +213,9 @@ pub struct AnalysisView {
     /// `YYYY-MM-DD`: the date the evaluated curve, P&L and Greeks are for.
     pub evaluated_on: String,
     pub evaluate_days: u32,
+    /// Calendar days from the chain's date to the horizon: the date
+    /// control's range.
+    pub days_to_horizon: u32,
     pub max_profit: ExtremeView,
     pub max_loss: ExtremeView,
     /// At the horizon, exact.
@@ -257,6 +260,8 @@ impl AnalysisView {
             horizon: analysis.horizon.to_string(),
             evaluated_on: analysis.evaluated.date.to_string(),
             evaluate_days: request.evaluate_days,
+            days_to_horizon: u32::try_from((analysis.horizon - market_date(a.as_of)).num_days())
+                .unwrap_or(0),
             max_profit: analysis.max_profit.into(),
             max_loss: analysis.max_loss.into(),
             breakevens: analysis.breakevens.iter().map(|b| to_f64(*b)).collect(),

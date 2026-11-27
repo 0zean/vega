@@ -102,7 +102,12 @@ horizon: string,
 /**
  * `YYYY-MM-DD`: the date the evaluated curve, P&L and Greeks are for.
  */
-evaluatedOn: string, evaluateDays: number, maxProfit: ExtremeView, maxLoss: ExtremeView, 
+evaluatedOn: string, evaluateDays: number, 
+/**
+ * Calendar days from the chain's date to the horizon: the date
+ * control's range.
+ */
+daysToHorizon: number, maxProfit: ExtremeView, maxLoss: ExtremeView, 
 /**
  * At the horizon, exact.
  */

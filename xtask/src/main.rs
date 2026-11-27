@@ -138,6 +138,25 @@ fn ensure_ui_dependencies() -> Result<(), String> {
     Ok(())
 }
 
+/// Speed budgets: ignored tests named `…_budget_…`, run in release mode.
+fn budgets() -> Result<(), String> {
+    let status = cargo()
+        .args([
+            "test",
+            "--release",
+            "--workspace",
+            "--",
+            "--ignored",
+            "_budget_",
+        ])
+        .status()
+        .map_err(|e| format!("could not run the budget tests: {e}"))?;
+    if !status.success() {
+        return Err("a speed budget was missed".to_string());
+    }
+    Ok(())
+}
+
 /// Runs the desktop shell's code generator.
 fn bindings(check: bool) -> Result<(), String> {
     let mut command = cargo();
@@ -195,6 +214,8 @@ fn verify(full: bool) -> Result<(), String> {
     if full {
         eprintln!("xtask: verify › goldens");
         goldens::run(true)?;
+        eprintln!("xtask: verify › budgets");
+        budgets()?;
     }
     eprintln!("xtask: verify passed");
     Ok(())

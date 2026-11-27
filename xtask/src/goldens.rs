@@ -7,24 +7,41 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::OnceLock;
 
 use crate::workspace_root;
 
 const GENERATOR: &str = "tools/goldens/generate.py";
 
-/// The first Python 3 interpreter found on PATH.
-fn python() -> Result<&'static str, String> {
-    ["python", "python3"]
-        .into_iter()
-        .find(|name| {
-            Command::new(name)
-                .arg("--version")
-                .stdout(Stdio::null())
-                .stderr(Stdio::null())
-                .status()
-                .is_ok_and(|status| status.success())
+/// The real executable of the first Python 3 interpreter on PATH, found
+/// once per process.
+///
+/// What is on PATH may be a version-manager shim (pyenv-win's is a batch
+/// file that consults `cscript` on every call); under parallel tests a shim
+/// can fail intermittently, so it is consulted once and the interpreter it
+/// points to is run directly after that.
+fn python() -> Result<&'static Path, String> {
+    static PYTHON: OnceLock<Result<PathBuf, String>> = OnceLock::new();
+    PYTHON
+        .get_or_init(|| {
+            ["python", "python3"]
+                .into_iter()
+                .find_map(|name| {
+                    let output = Command::new(name)
+                        .args(["-I", "-c", "import sys; print(sys.executable)"])
+                        .stderr(Stdio::null())
+                        .output()
+                        .ok()?;
+                    let path = PathBuf::from(String::from_utf8(output.stdout).ok()?.trim());
+                    (output.status.success() && path.is_file()).then_some(path)
+                })
+                .ok_or_else(|| {
+                    "no `python` or `python3` on PATH; the golden generator needs one".into()
+                })
         })
-        .ok_or_else(|| "no `python` or `python3` on PATH; the golden generator needs one".into())
+        .as_ref()
+        .map(PathBuf::as_path)
+        .map_err(Clone::clone)
 }
 
 /// Runs the generator into `out` and returns the files it wrote, relative to
@@ -41,7 +58,11 @@ pub fn generate(out: &Path) -> Result<Vec<String>, String> {
         .output()
         .map_err(|e| format!("could not run the golden generator: {e}"))?;
     if !output.status.success() {
-        return Err("the golden generator failed".to_string());
+        return Err(format!(
+            "the golden generator failed ({}): {}",
+            output.status,
+            String::from_utf8_lossy(&output.stdout).trim()
+        ));
     }
     let listing = String::from_utf8(output.stdout)
         .map_err(|e| format!("generator output is not UTF-8: {e}"))?;
