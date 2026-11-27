@@ -1,3 +1,7 @@
 //! Position-level analysis: risk profile, statistics, hedging, backtest.
 //!
+//! Pure functions of a strategy and a market snapshot. No I/O.
+//!
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
+
+pub mod payoff;

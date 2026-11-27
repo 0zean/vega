@@ -606,6 +606,12 @@ version = "0.1.0"
 [[package]]
 name = "vega-analytics"
 version = "0.1.0"
+dependencies = [
+ "proptest",
+ "thiserror",
+ "vega-domain",
+ "vega-testkit",
+]
 
 [[package]]
 name = "vega-app"
