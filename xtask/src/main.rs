@@ -3,13 +3,16 @@
 //! - `cargo xtask verify [--full]` runs the gate described in `docs/PLAN.md`.
 //! - `cargo xtask unit <ID>` runs only the checks of one plan unit, e.g. `M0-08`.
 //! - `cargo xtask check-deps` checks that dependencies point inward.
+//! - `cargo xtask goldens [--check]` regenerates, or checks, the files under `fixtures/`.
 
 mod deps;
+mod goldens;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
-const USAGE: &str = "usage: cargo xtask verify [--full] | cargo xtask unit <ID, e.g. M0-08> | cargo xtask check-deps";
+const USAGE: &str =
+    "usage: cargo xtask verify [--full] | unit <ID, e.g. M0-08> | check-deps | goldens [--check]";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -19,6 +22,8 @@ fn main() -> ExitCode {
         ["verify", "--full"] => verify(true),
         ["unit", id] => unit(id),
         ["check-deps"] => check_deps(),
+        ["goldens"] => goldens::run(false),
+        ["goldens", "--check"] => goldens::run(true),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -101,7 +106,8 @@ fn verify(full: bool) -> Result<(), String> {
         }
     }
     if full {
-        eprintln!("xtask: verify › no --full steps exist yet (goldens arrive in M0-07)");
+        eprintln!("xtask: verify › goldens");
+        goldens::run(true)?;
     }
     eprintln!("xtask: verify passed");
     Ok(())

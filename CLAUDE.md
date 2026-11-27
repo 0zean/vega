@@ -10,8 +10,9 @@ Desktop options risk-profile and trading platform. Rust engine, Tauri 2 shell, R
 ## Commands
 
 - `cargo xtask verify` — the gate: format check, clippy with warnings denied, all tests. Later units add steps to it.
-- `cargo xtask verify --full` — the gate plus golden regeneration and performance budgets, once those exist.
+- `cargo xtask verify --full` — the gate plus the golden regeneration check (and performance budgets, once those exist).
 - `cargo xtask unit M0-08` — run only the checks of one plan unit.
+- `cargo xtask goldens` — regenerate the files under `fixtures/` from `tools/goldens/generate.py`. Never edit those files by hand; `goldens --check` (part of `verify --full`) fails if they drift.
 
 ## Rules
 

@@ -1,0 +1,410 @@
+"""Generates the synthetic fixtures and reference values under fixtures/.
+
+Standard library only. Run through `cargo xtask goldens`; `cargo xtask goldens
+--check` regenerates into a scratch directory and compares bytes.
+
+Everything here is deliberately independent of the Rust code: plain closed-form
+Black-Scholes, written a second time, so a test that compares the two is a real
+check and not a mirror.
+
+Determinism:
+- prices in chains are decimals rounded to 6 places;
+- reference values are rounded to 12 decimal places before writing, so a
+  last-bit difference in a platform's math library cannot change a file;
+- JSON is written with sorted keys and LF line endings.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+from datetime import date
+from decimal import ROUND_HALF_EVEN, Decimal
+from pathlib import Path
+
+SQRT2 = math.sqrt(2.0)
+MULTIPLIER = 100
+PRICE_STEP = Decimal("0.000001")
+
+
+# --- Closed forms ---------------------------------------------------------
+
+
+def norm_cdf(x: float) -> float:
+    return 0.5 * (1.0 + math.erf(x / SQRT2))
+
+
+def norm_pdf(x: float) -> float:
+    return math.exp(-0.5 * x * x) / math.sqrt(2.0 * math.pi)
+
+
+def bs_price(spot, strike, rate, carry_yield, vol, years, call):
+    """Black-Scholes value with continuous rate and yield."""
+    if years <= 0.0:
+        return max(spot - strike, 0.0) if call else max(strike - spot, 0.0)
+    forward = spot * math.exp((rate - carry_yield) * years)
+    discount = math.exp(-rate * years)
+    sd = vol * math.sqrt(years)
+    d1 = (math.log(forward / strike) + 0.5 * sd * sd) / sd
+    d2 = d1 - sd
+    if call:
+        return discount * (forward * norm_cdf(d1) - strike * norm_cdf(d2))
+    return discount * (strike * norm_cdf(-d2) - forward * norm_cdf(-d1))
+
+
+def bs_greeks(spot, strike, rate, carry_yield, vol, years, call):
+    """Delta, gamma, vega per 1.00 of vol, theta per year, rho per 1.00 of rate."""
+    sd = vol * math.sqrt(years)
+    d1 = (math.log(spot / strike) + (rate - carry_yield + 0.5 * vol * vol) * years) / sd
+    d2 = d1 - sd
+    dq = math.exp(-carry_yield * years)
+    dr = math.exp(-rate * years)
+    gamma = dq * norm_pdf(d1) / (spot * sd)
+    vega = spot * dq * norm_pdf(d1) * math.sqrt(years)
+    decay = -spot * dq * norm_pdf(d1) * vol / (2.0 * math.sqrt(years))
+    if call:
+        delta = dq * norm_cdf(d1)
+        theta = decay - rate * strike * dr * norm_cdf(d2) + carry_yield * spot * dq * norm_cdf(d1)
+        rho = strike * years * dr * norm_cdf(d2)
+    else:
+        delta = -dq * norm_cdf(-d1)
+        theta = decay + rate * strike * dr * norm_cdf(-d2) - carry_yield * spot * dq * norm_cdf(-d1)
+        rho = -strike * years * dr * norm_cdf(-d2)
+    return {"delta": delta, "gamma": gamma, "vega": vega, "theta": theta, "rho": rho}
+
+
+def bisect(f, lo, hi):
+    f_lo = f(lo)
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        f_mid = f(mid)
+        if f_lo * f_mid <= 0.0:
+            hi = mid
+        else:
+            lo, f_lo = mid, f_mid
+        if hi - lo < 1e-13:
+            break
+    return 0.5 * (lo + hi)
+
+
+def roots(f, lo, hi, step=0.01):
+    """Every sign change of f on [lo, hi], refined by bisection."""
+    found = []
+    count = int(round((hi - lo) / step))
+    xs = [lo + i * step for i in range(count + 1)]
+    for a, b in zip(xs, xs[1:]):
+        if f(a) * f(b) < 0.0:
+            found.append(bisect(f, a, b))
+    return found
+
+
+def minimise(f, lo, hi):
+    """Golden-section search for a single interior minimum."""
+    ratio = (math.sqrt(5.0) - 1.0) / 2.0
+    c, d = hi - ratio * (hi - lo), lo + ratio * (hi - lo)
+    for _ in range(300):
+        if f(c) < f(d):
+            hi = d
+        else:
+            lo = c
+        c, d = hi - ratio * (hi - lo), lo + ratio * (hi - lo)
+    x = 0.5 * (lo + hi)
+    return x, f(x)
+
+
+# --- Synthetic chains -----------------------------------------------------
+
+
+def q6(value) -> Decimal:
+    return Decimal(repr(float(value))).quantize(PRICE_STEP, rounding=ROUND_HALF_EVEN)
+
+
+def occ_symbol(root: str, expiry: date, call: bool, strike: int) -> str:
+    return f"{root}{expiry:%y%m%d}{'C' if call else 'P'}{strike * 1000:08d}"
+
+
+def synthetic_chain(root, as_of: date, spot, rate, carry_yield, vol, expiries, strikes):
+    """European Black-Scholes mids with a spread of max(0.01, 2% of mid)."""
+    contracts = []
+    for expiry in expiries:
+        years = (expiry - as_of).days / 365.0
+        for strike in strikes:
+            for call in (True, False):
+                mid = q6(bs_price(float(spot), float(strike), rate, carry_yield, vol, years, call))
+                half = max(Decimal("0.01"), mid * Decimal("0.02"))
+                bid = max(Decimal(0), mid - half).quantize(PRICE_STEP, rounding=ROUND_HALF_EVEN)
+                ask = (mid + half).quantize(PRICE_STEP, rounding=ROUND_HALF_EVEN)
+                contracts.append(
+                    {
+                        "symbol": occ_symbol(root, expiry, call, strike),
+                        "model_mid": f"{mid:.6f}",
+                        "bid": f"{bid:.6f}",
+                        "ask": f"{ask:.6f}",
+                    }
+                )
+    return {
+        "underlying": root,
+        # 16:00 America/New_York in late November is 21:00 UTC.
+        "as_of": f"{as_of.isoformat()}T21:00:00Z",
+        "spot": str(spot),
+        "model": {
+            "kind": "black_scholes_european",
+            "rate": rate,
+            "carry_yield": carry_yield,
+            "volatility": vol,
+            "day_count": "act_365_fixed",
+        },
+        "contracts": contracts,
+    }
+
+
+# --- Fixtures F1 to F4 (docs/PLAN.md, "Shared fixtures") ------------------
+
+TEST_AS_OF = date(2026, 11, 18)
+TEST_EXPIRY = date(2026, 12, 18)
+TEST_SPOT, TEST_VOL = 100.0, 0.20
+TEST_YEARS = (TEST_EXPIRY - TEST_AS_OF).days / 365.0
+
+UVXY_AS_OF = date(2026, 11, 27)
+UVXY_DEC = date(2026, 12, 18)
+UVXY_JAN = date(2027, 1, 15)
+UVXY_SPOT, UVXY_RATE, UVXY_VOL = 23.41, 0.04, 1.00
+T_DEC = (UVXY_DEC - UVXY_AS_OF).days / 365.0
+T_JAN = (UVXY_JAN - UVXY_AS_OF).days / 365.0
+T_JAN_AT_DEC = (UVXY_JAN - UVXY_DEC).days / 365.0
+
+
+def lognormal(forward, vol, years):
+    sd = vol * math.sqrt(years)
+
+    def prob_above(level):
+        return norm_cdf((math.log(forward / level) - 0.5 * sd * sd) / sd)
+
+    def quantile_at(z):
+        return forward * math.exp(-0.5 * sd * sd + z * sd)
+
+    return prob_above, quantile_at
+
+
+def position_greeks(legs, spot, rate, carry_yield, vol):
+    """Legs are (quantity, strike, years, call). Units follow docs/PLAN.md."""
+    total = {"delta": 0.0, "gamma": 0.0, "vega": 0.0, "theta": 0.0}
+    for quantity, strike, years, call in legs:
+        g = bs_greeks(spot, strike, rate, carry_yield, vol, years, call)
+        for key in total:
+            total[key] += quantity * g[key]
+    return {
+        "delta_shares": total["delta"] * MULTIPLIER,
+        "gamma_shares_per_dollar": total["gamma"] * MULTIPLIER,
+        "vega_dollars_per_point": total["vega"] * MULTIPLIER / 100.0,
+        "theta_dollars_per_day": total["theta"] * MULTIPLIER / 365.0,
+    }
+
+
+def fixture_f1():
+    legs = [(+1, 90.0, False), (-1, 95.0, False), (-1, 105.0, True), (+1, 110.0, True)]
+    prob_above, quantile_at = lognormal(TEST_SPOT, TEST_VOL, TEST_YEARS)
+    model_value = sum(q * bs_price(TEST_SPOT, k, 0.0, 0.0, TEST_VOL, TEST_YEARS, c) for q, k, c in legs)
+    entry_credit = 1.50
+    return {
+        "entry_credit_per_share": entry_credit,
+        "max_profit": 150.0,
+        "max_loss": -350.0,
+        "breakevens": [93.5, 106.5],
+        "pop_l0": prob_above(93.5) - prob_above(106.5),
+        "percentile_15_87": quantile_at(-1.0),
+        "percentile_50": quantile_at(0.0),
+        "percentile_84_13": quantile_at(1.0),
+        "model_credit_per_share": -model_value,
+        "pnl_today_at_spot": (entry_credit + model_value) * MULTIPLIER,
+        "greeks": position_greeks(
+            [(q, k, TEST_YEARS, c) for q, k, c in legs], TEST_SPOT, 0.0, 0.0, TEST_VOL
+        ),
+    }
+
+
+def fixture_f2():
+    prob_above, _ = lognormal(TEST_SPOT, TEST_VOL, TEST_YEARS)
+    model_debit = bs_price(TEST_SPOT, 100.0, 0.0, 0.0, TEST_VOL, TEST_YEARS, True) + bs_price(
+        TEST_SPOT, 100.0, 0.0, 0.0, TEST_VOL, TEST_YEARS, False
+    )
+    return {
+        "entry_debit_per_share": 8.0,
+        "max_loss": -800.0,
+        "breakevens": [92.0, 108.0],
+        "pop_l0": (1.0 - prob_above(92.0)) + prob_above(108.0),
+        "model_debit_per_share": model_debit,
+    }
+
+
+def fixture_f3():
+    forward_dec = UVXY_SPOT * math.exp(UVXY_RATE * T_DEC)
+    forward_jan = UVXY_SPOT * math.exp(UVXY_RATE * T_JAN)
+    _, quantile_at = lognormal(forward_dec, UVXY_VOL, T_DEC)
+
+    def call(strike):
+        return bs_price(UVXY_SPOT, strike, UVXY_RATE, 0.0, UVXY_VOL, T_DEC, True)
+
+    def put(strike):
+        return bs_price(UVXY_SPOT, strike, UVXY_RATE, 0.0, UVXY_VOL, T_DEC, False)
+
+    straddle = call(23.0) + put(23.0)
+    strangle_1 = call(24.0) + put(22.0)
+    strangle_2 = call(25.0) + put(21.0)
+    return {
+        "forward_dec": forward_dec,
+        "forward_jan": forward_jan,
+        "atm_strike_dec": 23.0,
+        "atm_straddle": straddle,
+        "strangle_1": strangle_1,
+        "strangle_2": strangle_2,
+        "expected_move": 0.6 * straddle + 0.3 * strangle_1 + 0.1 * strangle_2,
+        "percentile_15_87": quantile_at(-1.0),
+        "percentile_84_13": quantile_at(1.0),
+    }
+
+
+def fixture_f4():
+    spot, rate, vol = UVXY_SPOT, UVXY_RATE, UVXY_VOL
+    call_dec_25 = bs_price(spot, 25.0, rate, 0.0, vol, T_DEC, True)
+    call_jan_30 = bs_price(spot, 30.0, rate, 0.0, vol, T_JAN, True)
+    debit = (3.0 * call_jan_30 - 2.0 * call_dec_25) * MULTIPLIER
+
+    def at_front_expiry(s, v=vol):
+        longs = 3.0 * MULTIPLIER * bs_price(s, 30.0, rate, 0.0, v, T_JAN_AT_DEC, True)
+        shorts = 2.0 * MULTIPLIER * max(s - 25.0, 0.0)
+        return longs - shorts - debit
+
+    def today(s):
+        longs = 3.0 * bs_price(s, 30.0, rate, 0.0, vol, T_JAN, True)
+        shorts = 2.0 * bs_price(s, 25.0, rate, 0.0, vol, T_DEC, True)
+        return (longs - shorts) * MULTIPLIER - debit
+
+    spots = [15.0, 20.0, 23.41, 25.0, 30.0, 33.0, 40.0, 50.0]
+    scenarios = {"vol_1_00": 1.00, "vol_0_85": 0.85, "vol_1_15": 1.15}
+
+    table = {}
+    breakevens = {}
+    valleys = {}
+    for name, v in scenarios.items():
+        table[name] = [at_front_expiry(s, v) for s in spots]
+        breakevens[name] = roots(lambda s, v=v: at_front_expiry(s, v), 5.0, 100.0)
+        where, depth = minimise(lambda s, v=v: at_front_expiry(s, v), 25.0, 60.0)
+        valleys[name] = {"spot": where, "pnl": depth}
+
+    forward_dec = spot * math.exp(rate * T_DEC)
+    prob_above, _ = lognormal(forward_dec, vol, T_DEC)
+    b1, b2, b3 = breakevens["vol_1_00"]
+
+    g_dec = bs_greeks(spot, 25.0, rate, 0.0, vol, T_DEC, True)
+    g_jan = bs_greeks(spot, 30.0, rate, 0.0, vol, T_JAN, True)
+    vega_dec = -2.0 * g_dec["vega"]
+    vega_jan = 3.0 * g_jan["vega"]
+    days_dec = (UVXY_DEC - UVXY_AS_OF).days
+    days_jan = (UVXY_JAN - UVXY_AS_OF).days
+
+    return {
+        "entry_dec_25_call": call_dec_25,
+        "entry_jan_30_call": call_jan_30,
+        "net_debit": debit,
+        "spots": spots,
+        "pnl_at_front_expiry": table,
+        "breakevens": breakevens,
+        "valley": valleys,
+        "local_peak_at_25": at_front_expiry(25.0),
+        "pnl_as_spot_goes_to_zero": -debit,
+        "max_loss_base": valleys["vol_1_00"]["pnl"],
+        "max_loss_low": min(valleys["vol_0_85"]["pnl"], -debit),
+        "max_loss_high": min(valleys["vol_1_15"]["pnl"], -debit),
+        "pop_l0_at_front_expiry": (prob_above(b1) - prob_above(b2)) + prob_above(b3),
+        "pnl_today": {"spots": [23.41, 30.0, 40.0], "values": [today(23.41), today(30.0), today(40.0)]},
+        "greeks_today": {
+            "delta_shares": (3.0 * g_jan["delta"] - 2.0 * g_dec["delta"]) * MULTIPLIER,
+            "gamma_shares_per_dollar": (3.0 * g_jan["gamma"] - 2.0 * g_dec["gamma"]) * MULTIPLIER,
+            "theta_dollars_per_day": (3.0 * g_jan["theta"] - 2.0 * g_dec["theta"]) * MULTIPLIER / 365.0,
+            "vega_dollars_per_point_dec": vega_dec,
+            "vega_dollars_per_point_jan": vega_jan,
+            "vega_dollars_per_point_net": vega_dec + vega_jan,
+            "tenor_weighted_vega": vega_dec * math.sqrt(30.0 / days_dec)
+            + vega_jan * math.sqrt(30.0 / days_jan),
+        },
+    }
+
+
+def anchors():
+    reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
+    call_greeks = bs_greeks(*reference, True)
+    put_greeks = bs_greeks(*reference, False)
+    return {
+        "normal": {
+            "cdf_1_96": norm_cdf(1.96),
+            "cdf_minus_1": norm_cdf(-1.0),
+            "pdf_0": norm_pdf(0.0),
+        },
+        "black_scholes": {
+            "inputs": {"spot": 100.0, "strike": 100.0, "rate": 0.05, "carry_yield": 0.0, "vol": 0.2, "years": 1.0},
+            "call": bs_price(*reference, True),
+            "put": bs_price(*reference, False),
+            "call_delta": call_greeks["delta"],
+            "put_delta": put_greeks["delta"],
+            "gamma": call_greeks["gamma"],
+            "vega": call_greeks["vega"],
+            "call_theta": call_greeks["theta"],
+            "put_theta": put_greeks["theta"],
+            "call_rho": call_greeks["rho"],
+            "put_rho": put_greeks["rho"],
+        },
+        "f1": fixture_f1(),
+        "f2": fixture_f2(),
+        "f3": fixture_f3(),
+        "f4": fixture_f4(),
+    }
+
+
+# --- Output ---------------------------------------------------------------
+
+
+def stable(value):
+    """Rounds every float so platform math differences cannot reach the file."""
+    if isinstance(value, float):
+        rounded = round(value, 12)
+        return 0.0 if rounded == 0.0 else rounded
+    if isinstance(value, dict):
+        return {key: stable(item) for key, item in value.items()}
+    if isinstance(value, list):
+        return [stable(item) for item in value]
+    return value
+
+
+def write_json(path: Path, value) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps(stable(value), indent=1, sort_keys=True) + "\n"
+    path.write_bytes(text.encode("utf-8"))
+
+
+def generate(out: Path) -> list[str]:
+    files = {
+        "chains/test_synthetic.json": synthetic_chain(
+            "TEST", TEST_AS_OF, Decimal("100"), 0.0, 0.0, TEST_VOL, [TEST_EXPIRY], range(80, 121)
+        ),
+        "chains/uvxy_synthetic.json": synthetic_chain(
+            "UVXY", UVXY_AS_OF, Decimal("23.41"), UVXY_RATE, 0.0, UVXY_VOL, [UVXY_DEC, UVXY_JAN], range(10, 51)
+        ),
+        "goldens/anchors.json": anchors(),
+    }
+    for relative, value in files.items():
+        write_json(out / relative, value)
+    return sorted(files)
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    parser.add_argument("--out", type=Path, required=True, help="directory to write into")
+    args = parser.parse_args()
+    for relative in generate(args.out):
+        print(relative)
+
+
+if __name__ == "__main__":
+    main()

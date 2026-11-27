@@ -624,6 +624,11 @@ version = "0.1.0"
 [[package]]
 name = "vega-testkit"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+ "vega-domain",
+]
 
 [[package]]
 name = "wait-timeout"

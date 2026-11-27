@@ -1,0 +1,216 @@
+//! Fixture and golden generation (plan unit M0-07).
+//!
+//! `cargo xtask goldens` rewrites the generated files under `fixtures/`.
+//! `cargo xtask goldens --check` regenerates into a scratch directory and
+//! fails if any byte differs from what is committed.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+
+use crate::workspace_root;
+
+const GENERATOR: &str = "tools/goldens/generate.py";
+
+/// The first Python 3 interpreter found on PATH.
+fn python() -> Result<&'static str, String> {
+    ["python", "python3"]
+        .into_iter()
+        .find(|name| {
+            Command::new(name)
+                .arg("--version")
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .status()
+                .is_ok_and(|status| status.success())
+        })
+        .ok_or_else(|| "no `python` or `python3` on PATH; the golden generator needs one".into())
+}
+
+/// Runs the generator into `out` and returns the files it wrote, relative to
+/// `out`, with forward slashes.
+pub fn generate(out: &Path) -> Result<Vec<String>, String> {
+    let output = Command::new(python()?)
+        // -I: isolated mode, so nothing in the environment or the current
+        // directory can change what the script imports.
+        .arg("-I")
+        .arg(workspace_root().join(GENERATOR))
+        .arg("--out")
+        .arg(out)
+        .stderr(Stdio::inherit())
+        .output()
+        .map_err(|e| format!("could not run the golden generator: {e}"))?;
+    if !output.status.success() {
+        return Err("the golden generator failed".to_string());
+    }
+    let listing = String::from_utf8(output.stdout)
+        .map_err(|e| format!("generator output is not UTF-8: {e}"))?;
+    Ok(listing
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .map(str::to_string)
+        .collect())
+}
+
+/// Describes each of `files` that is missing from, or differs between,
+/// `committed` and `fresh`. Empty means byte-identical.
+pub fn differences(
+    committed: &Path,
+    fresh: &Path,
+    files: &[String],
+) -> Result<Vec<String>, String> {
+    let mut found = Vec::new();
+    for relative in files {
+        let expected = fs::read(fresh.join(relative))
+            .map_err(|e| format!("generator did not produce {relative}: {e}"))?;
+        match fs::read(committed.join(relative)) {
+            Err(_) => found.push(format!("{relative} is missing")),
+            Ok(actual) if actual != expected => {
+                let at = actual
+                    .iter()
+                    .zip(&expected)
+                    .position(|(a, b)| a != b)
+                    .unwrap_or(actual.len().min(expected.len()));
+                found.push(format!(
+                    "{relative} differs from the generator at byte {at}"
+                ));
+            }
+            Ok(_) => {}
+        }
+    }
+    Ok(found)
+}
+
+/// A scratch directory that is removed when dropped.
+pub struct Scratch(PathBuf);
+
+impl Scratch {
+    pub fn new(tag: &str) -> Result<Self, String> {
+        let path = std::env::temp_dir().join(format!("vega-goldens-{}-{tag}", std::process::id()));
+        let _ = fs::remove_dir_all(&path);
+        fs::create_dir_all(&path)
+            .map_err(|e| format!("could not create {}: {e}", path.display()))?;
+        Ok(Self(path))
+    }
+
+    pub fn path(&self) -> &Path {
+        &self.0
+    }
+}
+
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+pub fn fixtures_dir() -> PathBuf {
+    workspace_root().join("fixtures")
+}
+
+pub fn run(check: bool) -> Result<(), String> {
+    if !check {
+        let files = generate(&fixtures_dir())?;
+        eprintln!(
+            "xtask: goldens: wrote {} files under fixtures/",
+            files.len()
+        );
+        return Ok(());
+    }
+    let scratch = Scratch::new("check")?;
+    let files = generate(scratch.path())?;
+    let found = differences(&fixtures_dir(), scratch.path(), &files)?;
+    if found.is_empty() {
+        eprintln!("xtask: goldens: {} files match the generator", files.len());
+        return Ok(());
+    }
+    for difference in &found {
+        eprintln!("xtask: goldens: {difference}");
+    }
+    Err(format!(
+        "goldens are out of date ({} file(s)); run `cargo xtask goldens` and review the diff",
+        found.len()
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const ANCHORS: &str = "goldens/anchors.json";
+
+    #[test]
+    fn m0_07_generator_is_byte_stable_across_runs() {
+        let first = Scratch::new("stable-a").unwrap();
+        let second = Scratch::new("stable-b").unwrap();
+        let files = generate(first.path()).unwrap();
+        assert_eq!(generate(second.path()).unwrap(), files);
+        assert_eq!(
+            files,
+            [
+                "chains/test_synthetic.json",
+                "chains/uvxy_synthetic.json",
+                ANCHORS
+            ]
+        );
+        assert_eq!(
+            differences(first.path(), second.path(), &files).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn m0_07_committed_files_match_the_generator() {
+        let fresh = Scratch::new("committed").unwrap();
+        let files = generate(fresh.path()).unwrap();
+        assert_eq!(
+            differences(&fixtures_dir(), fresh.path(), &files).unwrap(),
+            Vec::<String>::new()
+        );
+    }
+
+    #[test]
+    fn m0_07_one_altered_digit_is_detected() {
+        let fresh = Scratch::new("altered-a").unwrap();
+        let copy = Scratch::new("altered-b").unwrap();
+        let files = generate(fresh.path()).unwrap();
+        generate(copy.path()).unwrap();
+
+        let path = copy.path().join(ANCHORS);
+        let text = fs::read_to_string(&path).unwrap();
+        // F4's net debit, 113.853768501257, with its last digit changed.
+        assert!(text.contains("113.853768501257"));
+        fs::write(&path, text.replace("113.853768501257", "113.853768501258")).unwrap();
+
+        let found = differences(copy.path(), fresh.path(), &files).unwrap();
+        assert_eq!(found.len(), 1, "{found:?}");
+        assert!(found[0].starts_with(ANCHORS), "{found:?}");
+        assert!(found[0].contains("differs"));
+    }
+
+    #[test]
+    fn m0_07_a_missing_file_is_detected() {
+        let fresh = Scratch::new("missing-a").unwrap();
+        let copy = Scratch::new("missing-b").unwrap();
+        let files = generate(fresh.path()).unwrap();
+        generate(copy.path()).unwrap();
+        fs::remove_file(copy.path().join(ANCHORS)).unwrap();
+
+        let found = differences(copy.path(), fresh.path(), &files).unwrap();
+        assert_eq!(found, [format!("{ANCHORS} is missing")]);
+    }
+
+    #[test]
+    fn m0_07_generated_files_use_lf_line_endings() {
+        let fresh = Scratch::new("lf").unwrap();
+        for relative in generate(fresh.path()).unwrap() {
+            let bytes = fs::read(fresh.path().join(&relative)).unwrap();
+            assert!(
+                !bytes.contains(&b'\r'),
+                "{relative} contains a carriage return"
+            );
+            assert_eq!(bytes.last(), Some(&b'\n'), "{relative} ends with a newline");
+        }
+    }
+}
