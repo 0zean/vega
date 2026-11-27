@@ -69,7 +69,7 @@ pub fn pop_at_expiry(payoff: &ExpiryPayoff, distribution: &Lognormal) -> f64 {
 }
 
 /// The market-implied expected move, by tastytrade's published formula.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 pub struct ExpectedMove {
     /// The listed strike nearest spot, on both calls and puts.
     pub atm_strike: Strike,

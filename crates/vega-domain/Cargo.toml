@@ -8,6 +8,7 @@ publish.workspace = true
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["serde"] }
+chrono-tz = { version = "0.10.4", default-features = false }
 rust_decimal = { version = "1.43.0", features = ["serde"] }
 serde = { version = "1.0.229", features = ["derive"] }
 thiserror = "2.0.21"

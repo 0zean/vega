@@ -18,7 +18,8 @@ pub enum PayoffError {
 }
 
 /// The best or worst outcome of a position.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
 pub enum Extreme {
     /// A definite amount, first reached at this price of the underlying.
     Bounded { amount: Money, at: Decimal },

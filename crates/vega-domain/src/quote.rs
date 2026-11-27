@@ -104,3 +104,10 @@ impl Quote {
         }
     }
 }
+
+/// The calendar date in New York at `at`: the date that day counts and
+/// expiries are measured from. A UTC date would be a day ahead every evening
+/// after 19:00 or 20:00 New York time.
+pub fn market_date(at: Timestamp) -> chrono::NaiveDate {
+    at.with_timezone(&chrono_tz::America::New_York).date_naive()
+}

@@ -317,7 +317,7 @@ enum State {
 }
 
 /// Sensitivities of a whole position, in the units of docs/PLAN.md.
-#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[derive(Debug, Clone, Copy, PartialEq, Default, serde::Serialize)]
 pub struct PositionGreeks {
     /// Share-equivalent exposure: dollars per $1 move in the underlying.
     pub delta_shares: f64,
