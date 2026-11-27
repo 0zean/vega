@@ -8,6 +8,7 @@
 
 mod error;
 mod money;
+mod occ;
 mod quantity;
 mod stat;
 mod symbol;
@@ -18,6 +19,7 @@ pub use rust_decimal::Decimal;
 
 pub use error::DomainError;
 pub use money::{Money, Multiplier, Price};
+pub use occ::{OccError, OccSymbol};
 pub use quantity::Quantity;
 pub use stat::{Reason, Stat};
 pub use symbol::Symbol;
