@@ -8,3 +8,4 @@ pub mod grid;
 pub mod payoff;
 pub mod pricer;
 pub mod profile;
+pub mod stats;

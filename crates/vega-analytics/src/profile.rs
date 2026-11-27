@@ -149,47 +149,98 @@ impl<P: Pricer> HorizonProfile<'_, P> {
     /// Profit (positive) or loss (negative) if the underlying is at `spot`
     /// on the horizon date.
     pub fn pnl_at(&self, spot: f64) -> f64 {
-        let RiskProfile {
-            holdings,
-            cost,
-            market,
-            pricer,
-            ..
-        } = self.profile;
-        let point = MarketPoint {
+        let point = self.point(spot);
+        let value: f64 = self
+            .profile
+            .holdings
+            .iter()
+            .map(|holding| match self.state(holding) {
+                State::Shares { size } => size * spot,
+                State::Expired {
+                    right,
+                    strike,
+                    size,
+                } => size * intrinsic(right, spot, strike),
+                State::Live { terms, size } => size * self.profile.pricer.value(&terms, &point),
+            })
+            .sum();
+        value - self.profile.cost
+    }
+
+    /// Position sensitivities if the underlying is at `spot` on the horizon
+    /// date, in the units shown on screen.
+    ///
+    /// An option already expired by the horizon contributes the slope of its
+    /// intrinsic value to delta and nothing else.
+    pub fn greeks_at(&self, spot: f64) -> PositionGreeks {
+        let point = self.point(spot);
+        let mut total = PositionGreeks::default();
+        for holding in &self.profile.holdings {
+            match self.state(holding) {
+                State::Shares { size } => total.delta_shares += size,
+                State::Expired {
+                    right,
+                    strike,
+                    size,
+                } => {
+                    total.delta_shares += size
+                        * match right {
+                            Right::Call if spot > strike => 1.0,
+                            Right::Put if spot < strike => -1.0,
+                            _ => 0.0,
+                        };
+                }
+                State::Live { terms, size } => {
+                    let g = self.profile.pricer.greeks(&terms, &point);
+                    total.delta_shares += size * g.delta;
+                    total.gamma_shares_per_dollar += size * g.gamma;
+                    total.vega_per_point += size * g.vega / 100.0;
+                    total.theta_per_day += size * g.theta / Expiry::DAYS_PER_YEAR;
+                }
+            }
+        }
+        total
+    }
+
+    fn point(&self, spot: f64) -> MarketPoint {
+        let market = &self.profile.market;
+        MarketPoint {
             spot,
             rate: market.rate,
             carry_yield: market.carry_yield,
             vol: market.vol,
-        };
-        let value: f64 = holdings
-            .iter()
-            .map(|holding| match *holding {
-                Holding::Shares { size } => size * spot,
-                Holding::Option {
-                    right,
-                    style,
-                    strike,
-                    expiry,
-                    size,
-                } => {
-                    let years = expiry.year_fraction(self.horizon);
-                    let per_share = if years <= 0.0 {
-                        intrinsic(right, spot, strike)
-                    } else {
-                        let terms = OptionTerms {
-                            right,
-                            style,
-                            strike,
-                            years,
-                        };
-                        pricer.value(&terms, &point)
+        }
+    }
+
+    /// What a holding is on the horizon date.
+    fn state(&self, holding: &Holding) -> State {
+        match *holding {
+            Holding::Shares { size } => State::Shares { size },
+            Holding::Option {
+                right,
+                style,
+                strike,
+                expiry,
+                size,
+            } => {
+                let years = expiry.year_fraction(self.horizon);
+                if years <= 0.0 {
+                    State::Expired {
+                        right,
+                        strike,
+                        size,
+                    }
+                } else {
+                    let terms = OptionTerms {
+                        right,
+                        style,
+                        strike,
+                        years,
                     };
-                    size * per_share
+                    State::Live { terms, size }
                 }
-            })
-            .sum();
-        value - cost
+            }
+        }
     }
 
     /// Profit and loss at every point of `grid`.
@@ -247,6 +298,35 @@ impl<P: Pricer> HorizonProfile<'_, P> {
         }
         0.5 * (low + high)
     }
+}
+
+/// A holding on a given date: still trading, expired, or shares.
+enum State {
+    Shares {
+        size: f64,
+    },
+    Expired {
+        right: Right,
+        strike: f64,
+        size: f64,
+    },
+    Live {
+        terms: OptionTerms,
+        size: f64,
+    },
+}
+
+/// Sensitivities of a whole position, in the units of docs/PLAN.md.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct PositionGreeks {
+    /// Share-equivalent exposure: dollars per $1 move in the underlying.
+    pub delta_shares: f64,
+    /// Change in delta, in shares, per $1 move.
+    pub gamma_shares_per_dollar: f64,
+    /// Dollars per one point (0.01) of volatility.
+    pub vega_per_point: f64,
+    /// Dollars per calendar day of time passing.
+    pub theta_per_day: f64,
 }
 
 fn intrinsic(right: Right, spot: f64, strike: f64) -> f64 {
