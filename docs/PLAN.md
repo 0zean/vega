@@ -19,7 +19,7 @@ Status lives only here. Order is a valid build order.
 - [x] M0-02 Dependency-direction check — 2026-11-27
 - [x] M0-03 Domain primitives — 2026-11-27
 - [x] M0-04 OCC option symbols — 2026-11-27
-- [ ] M0-05 Contracts, legs and strategies
+- [x] M0-05 Contracts, legs and strategies — 2026-11-27
 - [ ] M0-06 Quotes and chain snapshots
 - [ ] M0-07 Synthetic fixtures and golden generator
 - [ ] M0-08 Normal distribution, Black-76, Greeks
@@ -1046,3 +1046,4 @@ Needs: M4-09
 | 2026-11-27 | M0-02 | Done. `check-deps` is now a `verify` step. Beyond the five checks: the inward rule also applies to dev-dependencies, a crate missing from the table fails, and `vega-testkit` may depend on domain, quant, analytics and app. Bans cover direct dependencies only, not transitive ones. `xtask` gained `serde_json`. |
 | 2026-11-27 | M0-03 | Done. Choices made here: strikes are capped below 100,000 (the OCC range); `Money` is signed, so a short position's value is negative; `Stat` serialises as `{"value": …}` or `{"unavailable": "<code>"}` with reasons as string codes; serde goes through the validating constructors. `chrono` is used without its clock feature. Added `.gitattributes` forcing LF line endings, needed for byte-identical goldens in M0-07. |
 | 2026-11-27 | M0-04 | Done. Only the compact form is accepted (no space-padded roots). Error precedence: a strike field that is not eight digits, or a digit where the right belongs, is `BadLength`, since the fields are misaligned. Added `BadRoot` and `YearOutOfRange` beyond the four errors listed. The property test uses proptest's deterministic runner (fixed seed, 256 cases); this is the pattern for later property checks. |
+| 2026-11-27 | M0-05 | Done. Choices made here: legs keep the order their instrument first appeared in; when duplicates are netted the entry price is the quantity-weighted average if every merged leg was priced and on the same side, otherwise it is dropped; a standard and a non-standard series with the same terms are different contracts and are not netted; `Deliverable` is `Standard` or `NonStandard` with no further detail yet (M1-01 may extend it). Added `StrategyError::QuantityOverflow` and `Strategy::expiries()`. |
