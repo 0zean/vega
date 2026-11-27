@@ -9,3 +9,4 @@ pub mod payoff;
 pub mod pricer;
 pub mod profile;
 pub mod stats;
+pub mod templates;
