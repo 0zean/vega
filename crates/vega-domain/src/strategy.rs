@@ -5,7 +5,7 @@ use std::collections::BTreeSet;
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::{ExerciseStyle, Expiry, Multiplier, Price, Quantity, Right, Strike, Symbol};
+use crate::{ExerciseStyle, Expiry, Money, Multiplier, Price, Quantity, Right, Strike, Symbol};
 
 /// What a contract delivers on exercise.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
@@ -266,6 +266,19 @@ impl Strategy {
                     Instrument::Option(contract) if contract.right == Right::Put => 0,
                     _ => i64::from(leg.quantity.get()) * per_unit,
                 }
+            })
+            .sum()
+    }
+
+    /// Net amount paid to enter, from each leg's entry price: positive for a
+    /// debit, negative for a credit. `None` if any leg has no entry price.
+    pub fn entry_cost(&self) -> Option<Money> {
+        self.legs
+            .iter()
+            .map(|leg| {
+                leg.entry.map(|price| {
+                    Money::of_position(price, leg.instrument.multiplier(), leg.quantity)
+                })
             })
             .sum()
     }

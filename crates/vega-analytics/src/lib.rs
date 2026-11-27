@@ -4,4 +4,7 @@
 //!
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
+pub mod grid;
 pub mod payoff;
+pub mod pricer;
+pub mod profile;

@@ -9,6 +9,7 @@ publish.workspace = true
 [dependencies]
 thiserror = "2.0.21"
 vega-domain = { version = "0.1.0", path = "../vega-domain" }
+vega-quant = { version = "0.1.0", path = "../vega-quant" }
 
 [dev-dependencies]
 proptest = "1.12.0"

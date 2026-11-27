@@ -130,6 +130,11 @@ impl Money {
     pub fn amount(&self) -> Decimal {
         self.0
     }
+
+    /// The amount as a float, for numerics only.
+    pub fn as_f64(&self) -> f64 {
+        self.0.to_f64().unwrap_or(f64::NAN)
+    }
 }
 
 impl fmt::Display for Money {

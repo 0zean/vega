@@ -19,7 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
-from datetime import date
+from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
 
@@ -175,6 +175,13 @@ T_JAN = (UVXY_JAN - UVXY_AS_OF).days / 365.0
 T_JAN_AT_DEC = (UVXY_JAN - UVXY_DEC).days / 365.0
 
 
+def log_grid(spot, vol, years, points=301, width=3.5):
+    """Evenly spaced in log price across spot * exp(+/- width * vol * sqrt(years))."""
+    half = (points - 1) // 2
+    step = width * vol * math.sqrt(years) / half
+    return [spot * math.exp(k * step) for k in range(-half, half + 1)]
+
+
 def lognormal(forward, vol, years):
     sd = vol * math.sqrt(years)
 
@@ -229,8 +236,24 @@ def fixture_f2():
     model_debit = bs_price(TEST_SPOT, 100.0, 0.0, 0.0, TEST_VOL, TEST_YEARS, True) + bs_price(
         TEST_SPOT, 100.0, 0.0, 0.0, TEST_VOL, TEST_YEARS, False
     )
+    entry_debit = 8.0
+    spots = log_grid(TEST_SPOT, TEST_VOL, TEST_YEARS)
+    curves = {"spots": spots}
+    for days in (0, 15, 29, 30):
+        horizon = TEST_AS_OF + timedelta(days=days)
+        years = (TEST_EXPIRY - horizon).days / 365.0
+        curves[f"pnl_day_{days}"] = [
+            (
+                bs_price(s, 100.0, 0.0, 0.0, TEST_VOL, years, True)
+                + bs_price(s, 100.0, 0.0, 0.0, TEST_VOL, years, False)
+                - entry_debit
+            )
+            * MULTIPLIER
+            for s in spots
+        ]
     return {
-        "entry_debit_per_share": 8.0,
+        "entry_debit_per_share": entry_debit,
+        "curves": curves,
         "max_loss": -800.0,
         "breakevens": [92.0, 108.0],
         "pop_l0": (1.0 - prob_above(92.0)) + prob_above(108.0),

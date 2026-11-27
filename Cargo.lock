@@ -610,6 +610,7 @@ dependencies = [
  "proptest",
  "thiserror",
  "vega-domain",
+ "vega-quant",
  "vega-testkit",
 ]
 
