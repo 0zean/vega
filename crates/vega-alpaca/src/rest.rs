@@ -1,0 +1,343 @@
+//! Alpaca's REST API: authentication, paging, rate limits and retries.
+
+use std::fmt;
+use std::num::NonZeroU32;
+use std::time::Duration;
+
+use url::Url;
+use vega_domain::{NaiveDate, Symbol};
+
+use crate::http::{Header, HttpRequest, Transport};
+use crate::limiter::RateLimiter;
+use crate::mapping::{
+    self, AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page,
+};
+
+const KEY_ID_HEADER: &str = "APCA-API-KEY-ID";
+const SECRET_KEY_HEADER: &str = "APCA-API-SECRET-KEY";
+
+/// Most snapshots Alpaca returns per page.
+const SNAPSHOT_PAGE_LIMIT: u32 = 1_000;
+/// Most contracts Alpaca returns per page.
+const CONTRACT_PAGE_LIMIT: u32 = 10_000;
+
+/// An API key pair. Never printed: `Debug` shows `***`, and there is no
+/// `Display` or `Serialize`.
+#[derive(Clone)]
+pub struct ApiKeys {
+    key_id: String,
+    secret_key: String,
+}
+
+impl ApiKeys {
+    pub fn new(key_id: impl Into<String>, secret_key: impl Into<String>) -> Self {
+        Self {
+            key_id: key_id.into(),
+            secret_key: secret_key.into(),
+        }
+    }
+}
+
+impl fmt::Debug for ApiKeys {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("ApiKeys(***)")
+    }
+}
+
+/// Which option quote feed to read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum OptionFeed {
+    /// The consolidated OPRA feed; needs the Algo Trader Plus data plan.
+    Opra,
+    /// Alpaca's indicative feed, free and delayed.
+    Indicative,
+}
+
+impl OptionFeed {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::Opra => "opra",
+            Self::Indicative => "indicative",
+        }
+    }
+}
+
+/// Where to connect and how hard to push.
+#[derive(Debug, Clone)]
+pub struct RestConfig {
+    /// Market data, `https://data.alpaca.markets` in production.
+    pub data_url: Url,
+    /// Trading: the paper or live host, chosen by the caller.
+    pub trading_url: Url,
+    pub feed: OptionFeed,
+    /// Requests per minute to the data host. The default is the free plan's
+    /// 200; Algo Trader Plus allows 10,000.
+    pub data_per_minute: NonZeroU32,
+    /// Requests per minute to the trading host, 200 on every plan.
+    pub trading_per_minute: NonZeroU32,
+    /// Attempts per request, the first included.
+    pub max_attempts: NonZeroU32,
+    /// Wait before the first retry; each later wait doubles, up to
+    /// `max_backoff`.
+    pub first_backoff: Duration,
+    pub max_backoff: Duration,
+}
+
+impl RestConfig {
+    pub fn new(data_url: Url, trading_url: Url) -> Self {
+        let nz = |n| NonZeroU32::new(n).expect("non-zero");
+        Self {
+            data_url,
+            trading_url,
+            feed: OptionFeed::Opra,
+            data_per_minute: nz(200),
+            trading_per_minute: nz(200),
+            max_attempts: nz(5),
+            first_backoff: Duration::from_secs(1),
+            max_backoff: Duration::from_secs(16),
+        }
+    }
+
+    /// The wait after attempt `attempt` (1-based) fails.
+    fn backoff(&self, attempt: u32) -> Duration {
+        let doubled = self
+            .first_backoff
+            .saturating_mul(1u32.checked_shl(attempt - 1).unwrap_or(u32::MAX));
+        doubled.min(self.max_backoff)
+    }
+}
+
+/// Why a REST call failed.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum RestError {
+    /// The server kept failing (429 or 5xx) until the attempts ran out.
+    #[error("Alpaca answered {status} on all {attempts} attempts")]
+    Upstream { status: u16, attempts: u32 },
+    /// No response at all, on every attempt.
+    #[error("no response from Alpaca after {attempts} attempts: {message}")]
+    Transport { message: String, attempts: u32 },
+    /// 401 or 403: the keys are wrong, or lack permission for this call.
+    #[error("Alpaca refused the API keys ({status})")]
+    Unauthorized { status: u16 },
+    /// Any other 4xx: the request itself is wrong; retrying cannot help.
+    #[error("Alpaca rejected the request ({status}): {message}")]
+    Rejected { status: u16, message: String },
+    /// A page that does not map.
+    #[error("unexpected payload: {0}")]
+    Mapping(#[from] MappingError),
+    /// The server sent a page token it had already sent, which would loop.
+    #[error("page token `{token}` came back twice")]
+    PageLoop { token: String },
+}
+
+/// Every page of a paged endpoint, in order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Listing<T> {
+    pub items: Vec<T>,
+    pub report: MappingReport,
+}
+
+#[derive(Debug, Clone, Copy)]
+enum Api {
+    Data,
+    Trading,
+}
+
+/// The Alpaca REST client. `Debug` shows the configuration but never the keys.
+pub struct RestClient<T> {
+    transport: T,
+    keys: ApiKeys,
+    config: RestConfig,
+    data_limiter: RateLimiter,
+    trading_limiter: RateLimiter,
+}
+
+impl<T> fmt::Debug for RestClient<T> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("RestClient")
+            .field("keys", &self.keys)
+            .field("config", &self.config)
+            .finish_non_exhaustive()
+    }
+}
+
+impl<T: Transport> RestClient<T> {
+    pub fn new(transport: T, keys: ApiKeys, config: RestConfig) -> Self {
+        Self {
+            data_limiter: RateLimiter::per_minute(config.data_per_minute),
+            trading_limiter: RateLimiter::per_minute(config.trading_per_minute),
+            transport,
+            keys,
+            config,
+        }
+    }
+
+    /// Every snapshot in `underlying`'s chain:
+    /// `GET /v1beta1/options/snapshots/{underlying}`, all pages.
+    pub async fn option_chain(
+        &self,
+        underlying: &Symbol,
+    ) -> Result<Listing<OptionSnapshot>, RestError> {
+        let path = format!("/v1beta1/options/snapshots/{underlying}");
+        let query = [
+            ("feed", self.config.feed.as_str().to_string()),
+            ("limit", SNAPSHOT_PAGE_LIMIT.to_string()),
+        ];
+        self.paged(Api::Data, &path, &query, mapping::snapshots_page)
+            .await
+    }
+
+    /// Every active contract on `underlying` expiring from `first` to `last`
+    /// inclusive, with deliverables: `GET /v2/options/contracts`, all pages.
+    /// Alpaca defaults the expiry range to the coming week, so it is always
+    /// given.
+    pub async fn option_contracts(
+        &self,
+        underlying: &Symbol,
+        first: NaiveDate,
+        last: NaiveDate,
+    ) -> Result<Listing<ListedContract>, RestError> {
+        let query = [
+            ("underlying_symbols", underlying.to_string()),
+            ("show_deliverables", "true".to_string()),
+            ("expiration_date_gte", first.to_string()),
+            ("expiration_date_lte", last.to_string()),
+            ("limit", CONTRACT_PAGE_LIMIT.to_string()),
+        ];
+        self.paged(
+            Api::Trading,
+            "/v2/options/contracts",
+            &query,
+            mapping::contracts_page,
+        )
+        .await
+    }
+
+    /// `GET /v2/account`.
+    pub async fn account(&self) -> Result<AccountFigures, RestError> {
+        let body = self.get(Api::Trading, "/v2/account", &[]).await?;
+        Ok(mapping::account(&body)?)
+    }
+
+    async fn paged<U>(
+        &self,
+        api: Api,
+        path: &str,
+        query: &[(&str, String)],
+        map: fn(&str) -> Result<Page<U>, MappingError>,
+    ) -> Result<Listing<U>, RestError> {
+        let mut items = Vec::new();
+        let mut report = MappingReport::default();
+        let mut seen = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut query = query.to_vec();
+            if let Some(token) = &token {
+                query.push(("page_token", token.clone()));
+            }
+            let page = map(&self.get(api, path, &query).await?)?;
+            items.extend(page.items);
+            report.skipped += page.report.skipped;
+
+            token = page.next_page_token.filter(|t| !t.is_empty());
+            match &token {
+                None => return Ok(Listing { items, report }),
+                Some(next) if seen.contains(next) => {
+                    return Err(RestError::PageLoop {
+                        token: next.clone(),
+                    });
+                }
+                Some(next) => seen.push(next.clone()),
+            }
+        }
+    }
+
+    /// One `GET`, rate limited, retried on 429, 5xx and transport failure.
+    async fn get(
+        &self,
+        api: Api,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<String, RestError> {
+        let (base, limiter) = match api {
+            Api::Data => (&self.config.data_url, &self.data_limiter),
+            Api::Trading => (&self.config.trading_url, &self.trading_limiter),
+        };
+        let mut url = base.clone();
+        url.set_path(path);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
+
+        let attempts = self.config.max_attempts.get();
+        let mut attempt = 1;
+        loop {
+            limiter.acquire().await;
+            let outcome = self.transport.send(self.request(url.clone())).await;
+            let retryable = match outcome {
+                Ok(response) if (200..300).contains(&response.status) => {
+                    tracing::debug!(%path, attempt, status = response.status, "alpaca request");
+                    return Ok(response.body);
+                }
+                Ok(response) if response.status == 401 || response.status == 403 => {
+                    tracing::warn!(%path, status = response.status, "alpaca refused the keys");
+                    return Err(RestError::Unauthorized {
+                        status: response.status,
+                    });
+                }
+                Ok(response) if response.status == 429 || response.status >= 500 => {
+                    RestError::Upstream {
+                        status: response.status,
+                        attempts,
+                    }
+                }
+                Ok(response) => {
+                    tracing::warn!(%path, status = response.status, "alpaca rejected a request");
+                    return Err(RestError::Rejected {
+                        status: response.status,
+                        message: error_message(&response.body),
+                    });
+                }
+                Err(e) => RestError::Transport {
+                    message: e.0,
+                    attempts,
+                },
+            };
+            if attempt == attempts {
+                tracing::warn!(%path, attempts, error = %retryable, "alpaca request failed");
+                return Err(retryable);
+            }
+            let wait = self.config.backoff(attempt);
+            tracing::info!(%path, attempt, ?wait, error = %retryable, "alpaca request will be retried");
+            tokio::time::sleep(wait).await;
+            attempt += 1;
+        }
+    }
+
+    fn request(&self, url: Url) -> HttpRequest {
+        HttpRequest {
+            url,
+            headers: vec![
+                Header {
+                    name: KEY_ID_HEADER,
+                    value: self.keys.key_id.clone(),
+                    sensitive: true,
+                },
+                Header {
+                    name: SECRET_KEY_HEADER,
+                    value: self.keys.secret_key.clone(),
+                    sensitive: true,
+                },
+            ],
+        }
+    }
+}
+
+/// Alpaca's error bodies are `{"code": …, "message": "…"}`; anything else
+/// is passed on, cut short.
+fn error_message(body: &str) -> String {
+    serde_json::from_str::<serde_json::Value>(body)
+        .ok()
+        .and_then(|v| v.get("message")?.as_str().map(str::to_string))
+        .unwrap_or_else(|| body.chars().take(200).collect())
+}

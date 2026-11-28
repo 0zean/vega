@@ -4,9 +4,13 @@
 //! section 9 for what Alpaca provides.
 
 mod dto;
+pub mod http;
+pub mod limiter;
 pub mod mapping;
+pub mod rest;
 
 pub use mapping::{
     AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page, Problem,
     VendorGreeks,
 };
+pub use rest::{ApiKeys, Listing, OptionFeed, RestClient, RestConfig, RestError};
