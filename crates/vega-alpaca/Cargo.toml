@@ -7,3 +7,12 @@ rust-version.workspace = true
 publish.workspace = true
 
 [dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+# `float_roundtrip` parses every JSON number to the nearest f64, so a price
+# written as `1.1` comes back as the decimal 1.1 and not a neighbour of it.
+serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
+thiserror = "2.0.21"
+vega-domain = { version = "0.1.0", path = "../vega-domain" }
+
+[dev-dependencies]
+proptest = "1.12.0"
