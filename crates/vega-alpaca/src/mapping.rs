@@ -8,13 +8,15 @@
 //! parsed, which cannot be named as a contract at all; it is skipped and
 //! counted in [`MappingReport::skipped`].
 
+use std::collections::HashMap;
 use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
+use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{Balances, NOT_REPORTED};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
-    Quote, Right, Stat, Strike, Symbol, Timestamp,
+    Price, Quote, Right, Stat, Strike, Symbol, Timestamp,
 };
 
 use crate::dto;
@@ -306,6 +308,85 @@ fn deliverable_of(items: &[dto::DeliverableItem], underlying: &Symbol) -> Delive
         [only] if hundred_shares_of_underlying(only) => Deliverable::Standard,
         _ => Deliverable::NonStandard,
     }
+}
+
+/// The underlying's last trade: the spot a live chain is drawn around.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct UnderlyingTrade {
+    pub price: Price,
+    pub at: Timestamp,
+}
+
+/// Maps `GET /v2/stocks/{symbol}/snapshot` to its latest trade.
+pub fn stock_snapshot(json: &str) -> Result<UnderlyingTrade, MappingError> {
+    let snapshot: dto::StockSnapshot = decode(json)?;
+    let trade = required(snapshot.latest_trade, || "latestTrade".to_string())?;
+    let price = required(trade.p, || "latestTrade.p".to_string())?;
+    let price = Price::new(price).map_err(|_| {
+        MappingError::invalid("latestTrade.p".into(), format!("{price} is negative"))
+    })?;
+    let time = required(trade.t, || "latestTrade.t".to_string())?;
+    let at = Timestamp::from_str(&time).map_err(|_| {
+        MappingError::invalid(
+            "latestTrade.t".into(),
+            format!("`{time}` is not an RFC 3339 time"),
+        )
+    })?;
+    Ok(UnderlyingTrade { price, at })
+}
+
+/// What joining snapshots to contracts left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct JoinReport {
+    /// Snapshots with no listed contract: their terms are unknown.
+    pub unlisted: usize,
+    /// Listed contracts with no snapshot: they have no quote.
+    pub unquoted: usize,
+}
+
+/// Joins a chain's snapshots to its listed contracts on the OCC symbol.
+///
+/// A snapshot says what a contract is quoted at, and the listing what it
+/// delivers; a row needs both, so either without the other is left out and
+/// counted. The listing's `as_of` is the latest quote's time, or the
+/// trade's when there are no quotes: the underlying can trade after the
+/// options close, and dating the chain by that trade would make every
+/// option quote look old.
+pub fn chain_listing(
+    underlying: Symbol,
+    spot: UnderlyingTrade,
+    snapshots: Vec<OptionSnapshot>,
+    contracts: Vec<ListedContract>,
+) -> (ChainListing, JoinReport) {
+    let mut terms: HashMap<OccSymbol, Contract> = contracts
+        .into_iter()
+        .map(|listed| (listed.symbol, listed.contract))
+        .collect();
+    let mut report = JoinReport::default();
+    let mut entries = Vec::with_capacity(snapshots.len());
+    for snapshot in snapshots {
+        match terms.remove(&snapshot.symbol) {
+            Some(contract) => entries.push(ListedEntry {
+                symbol: snapshot.symbol,
+                contract,
+                quote: snapshot.quote,
+            }),
+            None => report.unlisted += 1,
+        }
+    }
+    report.unquoted = terms.len();
+    let as_of = entries
+        .iter()
+        .map(|e| e.quote.at())
+        .max()
+        .unwrap_or(spot.at);
+    let listing = ChainListing {
+        underlying,
+        as_of,
+        spot: spot.price,
+        entries,
+    };
+    (listing, report)
 }
 
 /// Maps `GET /v2/account`.

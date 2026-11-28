@@ -68,6 +68,7 @@ function fakeIpc({ hold = false } = {}) {
   const ipc: Ipc = {
     loadFixture: async () => FIXTURE,
     loadAccount: async () => PAPER_ACCOUNT,
+    loadChain: () => Promise.reject({ kind: "data", message: "no chain in these tests" }),
     analyze: (request) => {
       requests.push(request);
       if (!hold) return Promise.resolve(answer(request));
@@ -167,6 +168,7 @@ describe("main screen", () => {
     const ipc: Ipc = {
       loadFixture: async () => FIXTURE,
       loadAccount: async () => PAPER_ACCOUNT,
+      loadChain: () => Promise.reject({ kind: "data", message: "no chain in these tests" }),
       analyze: async (request) => {
         calls += 1;
         if (calls === 1) return answer(request);

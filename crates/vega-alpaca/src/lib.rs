@@ -11,9 +11,9 @@ pub mod rest;
 pub mod stream;
 
 pub use mapping::{
-    AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page, Problem,
-    VendorGreeks,
+    AccountFigures, JoinReport, ListedContract, MappingError, MappingReport, OptionSnapshot, Page,
+    Problem, UnderlyingTrade, VendorGreeks,
 };
-pub use rest::{Listing, OptionFeed, RestClient, RestConfig, RestError};
+pub use rest::{Listing, OptionFeed, RestClient, RestConfig, RestError, StockFeed};
 pub use stream::{QuoteStream, StreamConfig, StreamError, StreamStats};
 pub use vega_app::secrets::Credentials;

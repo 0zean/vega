@@ -145,6 +145,73 @@ export type AccountView = { environment: EnvironmentView,
 balances: BalancesView | null, };
 
 /**
+ * Asks for the live chain of one underlying.
+ */
+export type ChainRequest = { underlying: string, 
+/**
+ * Also return adjusted (non-standard) series, flagged.
+ */
+includeNonstandard: boolean, };
+
+/**
+ * One contract's market in a chain row.
+ */
+export type QuoteCellView = { 
+/**
+ * The OCC symbol: what identifies a leg added from this cell.
+ */
+symbol: string, bid: number, ask: number, };
+
+/**
+ * The call and put at one strike of one expiry.
+ */
+export type StrikeRowView = { strike: number, 
+/**
+ * Null when no call is listed at this strike.
+ */
+call: QuoteCellView | null, put: QuoteCellView | null, };
+
+/**
+ * Every strike of one expiry, ascending.
+ */
+export type ExpiryView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, strikes: Array<StrikeRowView>, };
+
+/**
+ * An adjusted series: it delivers something other than 100 shares, prices
+ * differently, and Alpaca accepts only closing orders on it.
+ */
+export type NonstandardView = { 
+/**
+ * The OCC symbol, whose root (`UVXY1`) marks the adjustment.
+ */
+symbol: string, 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, strike: number, right: RightView, bid: number, ask: number, };
+
+/**
+ * A live chain as the chain drawer shows it.
+ */
+export type ChainView = { underlying: string, spot: number, 
+/**
+ * RFC 3339, UTC: the latest moment any quote describes.
+ */
+asOf: string, 
+/**
+ * Standard contracts only, expiries ascending.
+ */
+expiries: Array<ExpiryView>, 
+/**
+ * Adjusted series, flagged by being here; empty unless asked for.
+ */
+nonstandard: Array<NonstandardView>, };
+
+/**
  * Why a command failed, for the UI to show or ignore.
  */
 export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, };
@@ -180,4 +247,5 @@ export const COMMANDS = {
   loadFixture: "load_fixture",
   analyze: "analyze",
   loadAccount: "load_account",
+  loadChain: "load_chain",
 } as const;

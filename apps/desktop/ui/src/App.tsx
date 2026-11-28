@@ -1,28 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { FixtureView, IpcError } from "./bindings";
-import { type Ipc, isSuperseded } from "./ipc";
+import type { FixtureView } from "./bindings";
+import { addLeg, type Draft, EMPTY_DRAFT } from "./chain/rows";
+import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
 import { DateControl, StrategyBar, SymbolBar } from "./screen/Bars";
+import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
 import { StatsColumn } from "./screen/StatsColumn";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
-function describe(error: unknown): string {
-  const e = error as IpcError | undefined;
-  switch (e?.kind) {
-    case "data":
-    case "invalid":
-      return e.message;
-    case "notFound":
-      return `Nothing called ${e.name}`;
-    default:
-      return String(error);
-  }
-}
-
 /**
  * The one screen: symbol bar, strategy bar, chart with date control, and
- * statistics. Only the response to the latest request is ever shown.
+ * statistics, with the chain drawer over it when open. Only the response to
+ * the latest request is ever shown.
  */
 export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string }) {
   const [fixture, setFixture] = useState<FixtureView | null>(null);
@@ -31,7 +21,13 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   const [analysis, setAnalysis] = useState<DecodedAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
+  const [chainOpen, setChainOpen] = useState(false);
+  const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const latest = useRef(0);
+
+  const onLeg = useCallback((c: LegClick) => {
+    setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
+  }, []);
 
   // The account is independent of the chart: a failure here never blocks it.
   useEffect(() => {
@@ -80,8 +76,15 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   return (
     <main className="app">
       <TopBar state={account} />
-      <SymbolBar fixture={fixture} />
-      <StrategyBar fixture={fixture} preset={preset} view={view} onPreset={setPreset} />
+      <SymbolBar fixture={fixture} chainOpen={chainOpen} onChain={() => setChainOpen((o) => !o)} />
+      <StrategyBar
+        fixture={fixture}
+        preset={preset}
+        view={view}
+        onPreset={setPreset}
+        draft={draft}
+        onClearDraft={() => setDraft(EMPTY_DRAFT)}
+      />
       <div className="workspace">
         <section className="chart-panel" aria-label="Risk profile">
           {error && (
@@ -94,6 +97,7 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
         </section>
         <StatsColumn view={view} />
       </div>
+      {chainOpen && <ChainDrawer ipc={ipc} onLeg={onLeg} onClose={() => setChainOpen(false)} />}
     </main>
   );
 }

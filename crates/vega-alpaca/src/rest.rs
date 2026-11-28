@@ -5,7 +5,8 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use url::Url;
-use vega_app::ports::{AccountSource, Balances, PortError};
+use vega_app::chain::ChainListing;
+use vega_app::ports::{AccountSource, Balances, LiveChainSource, PortError};
 use vega_app::secrets::Credentials;
 use vega_domain::{Environment, NaiveDate, Symbol};
 
@@ -13,6 +14,7 @@ use crate::http::{Header, HttpRequest, Transport};
 use crate::limiter::RateLimiter;
 use crate::mapping::{
     self, AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page,
+    UnderlyingTrade,
 };
 
 const KEY_ID_HEADER: &str = "APCA-API-KEY-ID";
@@ -41,6 +43,24 @@ impl OptionFeed {
     }
 }
 
+/// Which stock feed the underlying's price comes from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StockFeed {
+    /// Every US exchange; recent data needs the Algo Trader Plus plan.
+    Sip,
+    /// The Investors Exchange alone, the only feed open to every plan.
+    Iex,
+}
+
+impl StockFeed {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Sip => "sip",
+            Self::Iex => "iex",
+        }
+    }
+}
+
 /// Where to connect and how hard to push.
 #[derive(Debug, Clone)]
 pub struct RestConfig {
@@ -49,6 +69,9 @@ pub struct RestConfig {
     /// Trading: the paper or live host, chosen by the caller.
     pub trading_url: Url,
     pub feed: OptionFeed,
+    /// The underlying's feed. The default, SIP, matches the OPRA option
+    /// feed: both need Algo Trader Plus.
+    pub stock_feed: StockFeed,
     /// Requests per minute to the data host. The default is the free plan's
     /// 200; Algo Trader Plus allows 10,000.
     pub data_per_minute: NonZeroU32,
@@ -77,6 +100,7 @@ impl RestConfig {
             data_url,
             trading_url,
             feed: OptionFeed::Opra,
+            stock_feed: StockFeed::Sip,
             data_per_minute: nz(200),
             trading_per_minute: nz(200),
             max_attempts: nz(5),
@@ -198,6 +222,44 @@ impl<T: Transport> RestClient<T> {
             mapping::contracts_page,
         )
         .await
+    }
+
+    /// The underlying's latest trade: `GET /v2/stocks/{symbol}/snapshot`.
+    pub async fn stock_snapshot(&self, underlying: &Symbol) -> Result<UnderlyingTrade, RestError> {
+        let path = format!("/v2/stocks/{underlying}/snapshot");
+        let query = [("feed", self.config.stock_feed.as_str().to_string())];
+        let body = self.get(Api::Data, &path, &query).await?;
+        Ok(mapping::stock_snapshot(&body)?)
+    }
+
+    /// The chain's snapshots and the underlying's price, fetched together,
+    /// then the contracts covering exactly the expiries quoted, joined into
+    /// one listing.
+    pub async fn chain_listing(&self, underlying: &Symbol) -> Result<ChainListing, RestError> {
+        let (snapshots, spot) = tokio::join!(
+            self.option_chain(underlying),
+            self.stock_snapshot(underlying)
+        );
+        let (snapshots, spot) = (snapshots?, spot?);
+        let expiries = snapshots.items.iter().map(|s| s.symbol.expiry().date());
+        let contracts = match (expiries.clone().min(), expiries.max()) {
+            (Some(first), Some(last)) => {
+                self.option_contracts(underlying, first, last).await?.items
+            }
+            _ => Vec::new(),
+        };
+        let skipped = snapshots.report.skipped;
+        let (listing, report) =
+            mapping::chain_listing(underlying.clone(), spot, snapshots.items, contracts);
+        tracing::debug!(
+            %underlying,
+            rows = listing.entries.len(),
+            skipped,
+            unlisted = report.unlisted,
+            unquoted = report.unquoted,
+            "alpaca chain"
+        );
+        Ok(listing)
     }
 
     /// `GET /v2/account`.
@@ -349,5 +411,13 @@ impl<T: Transport> AccountSource for RestClient<T> {
             .await
             .map_err(|e| PortError::new(e.to_string()))?;
         Ok(mapping::balances_of(&figures))
+    }
+}
+
+impl<T: Transport> LiveChainSource for RestClient<T> {
+    async fn listing(&self, underlying: &Symbol) -> Result<ChainListing, PortError> {
+        self.chain_listing(underlying)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
     }
 }

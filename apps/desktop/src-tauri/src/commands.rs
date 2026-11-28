@@ -2,11 +2,15 @@
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
 use vega_app::analysis::AnalysisRequest;
-use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, PortError};
+use vega_app::chain::{ChainListing, LiveChains, Series};
+use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
 use vega_app::service::Analyzer;
-use vega_domain::{Environment, TimeDelta, Timestamp, market_date};
+use vega_domain::{Environment, Symbol, TimeDelta, Timestamp, market_date};
 
-use crate::dto::{AccountView, AnalysisView, AnalyzeRequest, BalancesView, FixtureView, IpcError};
+use crate::dto::{
+    AccountView, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest, ChainView, FixtureView,
+    IpcError,
+};
 use crate::fixtures::Fixtures;
 use crate::payload;
 
@@ -31,8 +35,8 @@ impl Clock for SystemClock {
     }
 }
 
-/// The account source of a shell with no brokerage account. It is never
-/// asked: a shell without one answers that no keys are saved.
+/// The broker of a shell with no brokerage account. It is never asked: a
+/// shell without one answers that no keys are saved.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct NoAccount;
 
@@ -42,13 +46,21 @@ impl AccountSource for NoAccount {
     }
 }
 
+impl LiveChainSource for NoAccount {
+    async fn listing(&self, _: &Symbol) -> Result<ChainListing, PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+}
+
 /// Everything the commands share.
 pub struct Shell<K, A = NoAccount> {
     fixtures: Fixtures,
     analyzer: Analyzer<Fixtures, K, ReplyOnly>,
     environment: Environment,
-    /// `None` when no API keys are saved for `environment`.
+    /// The brokerage connection, for balances and market data. `None` when
+    /// no API keys are saved for `environment`.
     account: Option<A>,
+    live: LiveChains,
 }
 
 impl<K: Clock> Shell<K> {
@@ -66,6 +78,7 @@ impl<K: Clock, A> Shell<K, A> {
             fixtures,
             environment,
             account,
+            live: LiveChains::new(),
         }
     }
 
@@ -91,6 +104,33 @@ pub async fn load_account<K, A: AccountSource>(
         environment: shell.environment.into(),
         balances: balances.as_ref().map(BalancesView::of),
     })
+}
+
+/// The live chain of an underlying. A second load of the same underlying is
+/// a refresh, merged into the chain already held.
+pub async fn load_chain<K, A: LiveChainSource>(
+    shell: &Shell<K, A>,
+    request: &ChainRequest,
+) -> Result<ChainView, IpcError> {
+    let underlying = Symbol::parse(request.underlying.trim()).map_err(|e| IpcError::Invalid {
+        message: e.to_string(),
+    })?;
+    let Some(account) = &shell.account else {
+        let environment = match shell.environment {
+            Environment::Paper => "paper",
+            Environment::Live => "live",
+        };
+        return Err(IpcError::Data {
+            message: format!("no API keys are saved for {environment}"),
+        });
+    };
+    let series = if request.include_nonstandard {
+        Series::All
+    } else {
+        Series::Standard
+    };
+    let chain = shell.live.load(account, &underlying, series).await?;
+    Ok(ChainView::of(&chain))
 }
 
 fn not_found(name: &str) -> IpcError {

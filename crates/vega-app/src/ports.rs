@@ -10,6 +10,7 @@ use std::sync::Arc;
 use vega_domain::{ChainSnapshot, Expiry, Money, Stat, Symbol, Timestamp};
 
 use crate::analysis::Analysis;
+use crate::chain::ChainListing;
 
 /// A failure reported by an adapter, in its own words.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -34,6 +35,15 @@ pub trait ChainSource {
         underlying: &Symbol,
         expiries: &[Expiry],
     ) -> impl Future<Output = Result<ChainSnapshot, PortError>> + Send;
+}
+
+/// Everything a broker lists for an underlying, with quotes and spot: the
+/// raw material of a live chain (`chain::LiveChains::load`).
+pub trait LiveChainSource {
+    fn listing(
+        &self,
+        underlying: &Symbol,
+    ) -> impl Future<Output = Result<ChainListing, PortError>> + Send;
 }
 
 /// The only way the current time enters the app.

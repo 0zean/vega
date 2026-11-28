@@ -94,3 +94,17 @@ pub(crate) struct Account {
     pub buying_power: Option<Decimal>,
     pub options_buying_power: Option<Decimal>,
 }
+
+/// `GET /v2/stocks/{symbol}/snapshot`. Only the latest trade is used.
+#[derive(Debug, Deserialize)]
+pub(crate) struct StockSnapshot {
+    #[serde(rename = "latestTrade")]
+    pub latest_trade: Option<LatestTrade>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct LatestTrade {
+    pub p: Option<Decimal>,
+    /// RFC 3339, nanosecond precision, UTC.
+    pub t: Option<String>,
+}

@@ -10,8 +10,12 @@ use ts_rs::TS;
 use vega_analytics::payoff::Extreme;
 use vega_app::AppError;
 use vega_app::analysis::{Analysis, Distribution, PricerModel, VolDynamics};
+use vega_app::chain::{ListedEntry, LiveChain};
 use vega_app::ports::Balances;
-use vega_domain::{Decimal, Environment, Instrument, Right, Stat, Strategy, market_date};
+use vega_domain::{
+    ChainSide, Decimal, Environment, Expiry, Instrument, OccSymbol, Quote, Right, Stat, Strategy,
+    market_date,
+};
 
 use crate::fixtures::Fixture;
 
@@ -84,6 +88,15 @@ pub enum RightView {
     Put,
 }
 
+impl From<Right> for RightView {
+    fn from(right: Right) -> Self {
+        match right {
+            Right::Call => Self::Call,
+            Right::Put => Self::Put,
+        }
+    }
+}
+
 /// One leg, as a chip in the strategy bar.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -106,10 +119,7 @@ impl LegView {
                     quantity: leg.quantity.get(),
                     expiry: Some(c.expiry.to_string()),
                     strike: Some(c.strike.as_f64()),
-                    right: Some(match c.right {
-                        Right::Call => RightView::Call,
-                        Right::Put => RightView::Put,
-                    }),
+                    right: Some(c.right.into()),
                 },
                 Instrument::Shares(_) => Self {
                     quantity: leg.quantity.get(),
@@ -367,4 +377,153 @@ pub struct AccountView {
     pub environment: EnvironmentView,
     /// Null when no API keys are saved for this environment.
     pub balances: Option<BalancesView>,
+}
+
+/// Asks for the live chain of one underlying.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainRequest {
+    pub underlying: String,
+    /// Also return adjusted (non-standard) series, flagged.
+    pub include_nonstandard: bool,
+}
+
+/// One contract's market in a chain row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuoteCellView {
+    /// The OCC symbol: what identifies a leg added from this cell.
+    pub symbol: String,
+    pub bid: f64,
+    pub ask: f64,
+}
+
+/// The call and put at one strike of one expiry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StrikeRowView {
+    pub strike: f64,
+    /// Null when no call is listed at this strike.
+    pub call: Option<QuoteCellView>,
+    pub put: Option<QuoteCellView>,
+}
+
+/// Every strike of one expiry, ascending.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiryView {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    pub strikes: Vec<StrikeRowView>,
+}
+
+/// An adjusted series: it delivers something other than 100 shares, prices
+/// differently, and Alpaca accepts only closing orders on it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct NonstandardView {
+    /// The OCC symbol, whose root (`UVXY1`) marks the adjustment.
+    pub symbol: String,
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    pub strike: f64,
+    pub right: RightView,
+    pub bid: f64,
+    pub ask: f64,
+}
+
+/// A live chain as the chain drawer shows it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ChainView {
+    pub underlying: String,
+    pub spot: f64,
+    /// RFC 3339, UTC: the latest moment any quote describes.
+    pub as_of: String,
+    /// Standard contracts only, expiries ascending.
+    pub expiries: Vec<ExpiryView>,
+    /// Adjusted series, flagged by being here; empty unless asked for.
+    pub nonstandard: Vec<NonstandardView>,
+}
+
+fn cell(symbol: OccSymbol, quote: Quote) -> QuoteCellView {
+    QuoteCellView {
+        symbol: symbol.to_string(),
+        bid: quote.bid().as_f64(),
+        ask: quote.ask().as_f64(),
+    }
+}
+
+/// Calls and puts side by side, one row per strike either lists.
+fn strike_rows(
+    underlying: &vega_domain::Symbol,
+    expiry: Expiry,
+    calls: &ChainSide,
+    puts: &ChainSide,
+) -> Vec<StrikeRowView> {
+    let mut calls = calls.rows().peekable();
+    let mut puts = puts.rows().peekable();
+    let mut rows = Vec::with_capacity(calls.len().max(puts.len()));
+    let symbol = |right, strike| {
+        OccSymbol::new(underlying.clone(), expiry, right, strike)
+            .expect("a listed contract's expiry is writable in OCC form")
+    };
+    loop {
+        let strike = match (calls.peek(), puts.peek()) {
+            (None, None) => return rows,
+            (Some(c), None) => c.contract.strike,
+            (None, Some(p)) => p.contract.strike,
+            (Some(c), Some(p)) => c.contract.strike.min(p.contract.strike),
+        };
+        let call = calls
+            .next_if(|r| r.contract.strike == strike)
+            .map(|r| cell(symbol(Right::Call, strike), r.quote));
+        let put = puts
+            .next_if(|r| r.contract.strike == strike)
+            .map(|r| cell(symbol(Right::Put, strike), r.quote));
+        rows.push(StrikeRowView {
+            strike: strike.as_f64(),
+            call,
+            put,
+        });
+    }
+}
+
+impl ChainView {
+    pub fn of(chain: &LiveChain) -> Self {
+        let snapshot = &chain.snapshot;
+        Self {
+            underlying: snapshot.underlying().to_string(),
+            spot: snapshot.spot().as_f64(),
+            as_of: rfc3339(snapshot.as_of()),
+            expiries: snapshot
+                .slices()
+                .iter()
+                .map(|slice| ExpiryView {
+                    expiry: slice.expiry().to_string(),
+                    strikes: strike_rows(
+                        snapshot.underlying(),
+                        slice.expiry(),
+                        slice.calls(),
+                        slice.puts(),
+                    ),
+                })
+                .collect(),
+            nonstandard: chain.nonstandard.iter().map(NonstandardView::of).collect(),
+        }
+    }
+}
+
+impl NonstandardView {
+    fn of(entry: &ListedEntry) -> Self {
+        let c = &entry.contract;
+        Self {
+            symbol: entry.symbol.to_string(),
+            expiry: c.expiry.to_string(),
+            strike: c.strike.as_f64(),
+            right: c.right.into(),
+            bid: entry.quote.bid().as_f64(),
+            ask: entry.quote.ask().as_f64(),
+        }
+    }
 }

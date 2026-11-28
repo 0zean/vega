@@ -3,6 +3,7 @@
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
 pub mod analysis;
+pub mod chain;
 pub mod market;
 pub mod ports;
 pub mod secrets;

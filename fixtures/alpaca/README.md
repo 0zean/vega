@@ -14,6 +14,13 @@ and the same tests then run against those.
   standard contracts, an adjusted `UVXY1` series delivering 10 shares plus cash,
   and an unparseable symbol.
 - `account.json`: `GET /v2/account` with every identifier blanked.
+- `chain_snapshots.json`, `chain_contracts.json` and `stock_snapshot.json`
+  (plan unit M1-07): one consistent UVXY chain. It has two expiries and
+  strikes 20, 25 and 30, calls and puts, plus an adjusted `UVXY1` call that
+  shares the standard Dec 25 call's terms. It also has a quoted contract
+  with no listing (Jan 35 call) and a listed contract with no quote (Dec 35
+  put). The stock's latest trade, 23.41, is after the options close. The
+  shell's code generator turns these into `fixtures/ipc/chain.json`.
 
 Every identifier in these files is a placeholder. Never paste a real account
 number, key or order id here.

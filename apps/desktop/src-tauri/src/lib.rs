@@ -1,7 +1,7 @@
 //! The desktop shell: composition root and typed IPC.
 //!
 //! Wires the fixture chain source, the brokerage account, the wall clock and
-//! the use cases together, and exposes three commands to the UI. Command
+//! the use cases together, and exposes four commands to the UI. Command
 //! logic lives in [`commands`] as plain functions; the Tauri wrappers here
 //! only adapt types.
 
@@ -16,7 +16,7 @@ pub mod secrets;
 use std::time::Duration;
 
 use commands::{Shell, SystemClock};
-use dto::{AccountView, AnalyzeRequest, FixtureView, IpcError};
+use dto::{AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, IpcError};
 use tauri::ipc::Response;
 use vega_alpaca::http::ReqwestTransport;
 use vega_alpaca::{RestClient, RestConfig};
@@ -46,6 +46,14 @@ async fn analyze(
 #[tauri::command]
 async fn load_account(shell: tauri::State<'_, AppShell>) -> Result<AccountView, IpcError> {
     commands::load_account(&shell).await
+}
+
+#[tauri::command]
+async fn load_chain(
+    shell: tauri::State<'_, AppShell>,
+    request: ChainRequest,
+) -> Result<ChainView, IpcError> {
+    commands::load_chain(&shell, &request).await
 }
 
 /// The account for `environment`, if API keys are saved for it (or, in a
@@ -83,7 +91,8 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             load_fixture,
             analyze,
-            load_account
+            load_account,
+            load_chain
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

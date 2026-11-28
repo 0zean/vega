@@ -40,11 +40,12 @@ Status lives only here. Order is a valid build order.
 - [x] M1-04 Market state and coalescing — 2026-11-27
 - [x] M1-05 Secrets and settings — 2026-11-27
 - [x] M1-06 Account balances — 2026-11-27
-- [ ] M1-07 Live chain and chain drawer
+- [x] M1-07 Live chain and chain drawer — 2026-11-27
 - [ ] M1-08 Snapshot archive
 - [ ] M1-09 Live baseline statistics
 - [ ] M1-10 Probe: record real payloads
 - [ ] M1-11 Probe: 2:3 calendar order in paper
+- [ ] M1-12 Analyse legs on the live chain
 
 **M2 — Multi-expiry**
 - [ ] M2-01 Rate curve
@@ -526,13 +527,14 @@ Checks run against a local mock websocket server.
 3. The top bar renders "Net liq $48,210.55", "Day +$184.25" and the badge "Paper".
 
 ### M1-07 Live chain and chain drawer
-`vega-app`, `apps/desktop/ui` · Needs: M1-02, M1-04, M0-17
+`vega-app`, `vega-alpaca`, `apps/desktop/ui` · Needs: M1-02, M1-04, M0-17
 
 1. `load_chain` returns expiries ascending and strikes ascending within each.
 2. Non-standard contracts are excluded by default and returned flagged when asked for.
 3. A refresh merges a new snapshot without reordering and removes contracts that have disappeared.
 4. A 2,000-row chain renders fewer than 100 row elements.
 5. Clicking an ask adds a long leg; clicking a bid adds a short leg.
+6. Spot is the latest trade from `GET /v2/stocks/{symbol}/snapshot`. Option snapshots join listed contracts on the OCC symbol, and the contracts request covers exactly the expiries the snapshots returned.
 
 ### M1-08 Snapshot archive
 `vega-desktop` · Needs: M0-15, M0-07
@@ -570,6 +572,16 @@ Build: example that submits an F4-shaped multi-leg limit order far from the mark
 
 1. Change log records accepted or rejected, with the payload saved to `fixtures/alpaca/recorded/`.
 2. If rejected, a unit "M4-11 Sequenced multi-order entry" is added to the board before M4 starts.
+
+### M1-12 Analyse legs on the live chain
+`vega-desktop`, `apps/desktop/ui` · Needs: M1-07, M1-09
+
+Build: `analyze` takes explicit legs and a source (a fixture, or a live underlying) in place of a fixture preset, so legs added from the chain drawer are analysed on the held live chain. A live analysis takes its vol from M1-09's ATM IV.
+
+1. Legs added in the chain drawer reach `analyze` as OCC symbols with signed quantities, entered at mid, and the result is analysed on the chain last loaded for that underlying.
+2. A live analysis's assumptions carry the chain's as-of time and the vol M1-09 derives from it.
+3. A leg on an adjusted series, or on a contract missing from the held chain, is refused with its reason before any analysis.
+4. M0-17's checks still pass for the fixture presets.
 
 ---
 
@@ -1067,3 +1079,4 @@ Needs: M4-09
 | 2026-11-27 | M1-05 | Done. Check 5, probe, run 27 Nov 2026 on Windows 11 at the account owner's request: `m1_05_probe_keyring_round_trip` wrote, read back and deleted a dummy value under the service `vega-probe` through Windows Credential Manager, and `cmdkey /list` afterwards showed no `vega-probe` entry left. The account owner has renamed the variables in `.env` to `APCA_API_KEY_ID` and `APCA_API_SECRET_KEY`; the file itself was not opened. |
 | 2026-11-27 | M1-06 | Done. `vega-app` gained an `AccountSource` port and `Balances`: net liquidation, day P&L, cash, buying power, and options buying power as `Stat<Money>`, unavailable with reason `not_reported` when Alpaca leaves it out or sends null. `vega_alpaca::mapping::balances_of` takes net liquidation as Alpaca's `equity` and computes day P&L as `equity − last_equity` in decimals. `RestClient` implements `AccountSource`, and a REST failure becomes a `PortError` carrying `RestError`'s words, never the keys. The shell gained `load_account`, which returns `AccountView { environment, balances }`, with `balances` null when no keys are saved. `Shell` is now generic over its account source (`NoAccount` by default, so the fixture shell and code generator are unchanged). The app starts on paper and connects through `startup_credentials` (the keychain, then `.env` in debug builds) to a `RestClient` over `ReqwestTransport` with a 30 s timeout. A keychain or HTTP-client failure is reported on stderr and treated as no keys, never stopping the app. `secrets::dev_dotenv_dir` became `dotenv_dir`, which is empty in release builds so they embed no build-machine path. `vega-desktop` now depends on `vega-alpaca`. The UI's `Ipc` gained `loadAccount`, and `TopBar` sits above the symbol bar with the environment badge (shown even while loading; live is red), then "Net liq $…" and "Day ±$…", or "No API keys saved", or "Account unavailable" with the reason on hover. The account loads independently of the chart, so a failure there never blocks the risk screen. Check 3 reads `fixtures/ipc/account.json`, which `cargo xtask bindings` now generates from `fixtures/alpaca/account.json` through the adapter's mapping and the shell's command, so the UI test covers the whole path from Alpaca payload to text. The UI checks are Vitest tests named `M1-06 …`. Not checked: the app has not been run against Alpaca with the account owner's keys; that is the first live call, and it has no probe of its own (M1-10 records payloads). |
 | 2026-11-27 | M1-06 | First live call, 27 Nov 2026 on Windows 11, at the account owner's request: `npm run tauri dev` read the paper keys from `.env` and called Alpaca's paper `/v2/account`, with no errors logged. The account owner confirmed the top bar showed the Paper badge, "Net liq $100,000.00" and "Day $0.00", which is correct for an untouched paper account. A zero day P&L is shown without a sign. |
+| 2026-11-27 | M1-07 | Done. Three open questions were settled with the account owner before any code: M1-07 fetches spot itself (check 6 added); adjusted series travel beside the chain, not in it; legs clicked in the drawer are built but not analysed, which is new unit M1-12 (after M1-09, whose ATM IV a live analysis needs). `vega-app::chain` holds the use case. A new `LiveChainSource` port returns a `ChainListing`: everything the broker lists, in any order, standard and adjusted mixed, each entry with its OCC symbol. `build_chain` puts the standard contracts into a `ChainSnapshot` and the non-standard ones into `LiveChain::nonstandard`. That list is the flag: each entry keeps its `Deliverable::NonStandard` and its `UVXY1` symbol, ordered by expiry, strike, right and symbol, and it is empty unless `Series::All` is asked for. The split is by deliverable, not by root. `ChainSnapshot` and `Contract` were not changed, so an adjusted series still cannot sit in a snapshot, which is what keeps it out of templates and analysis. `LiveChains` holds the last chain per underlying. Its first load is kept as is; every later load is a refresh, merged by `chain::merge`. The merged chain lists exactly the refresh's contracts (vanished ones gone, new ones in their ordered place), and a contract in both keeps the later-stamped quote, the same rule as M1-04, so a poll cannot overwrite a newer streamed quote once streaming is wired. Spot is the refresh's. In `vega-alpaca`, `RestClient::stock_snapshot` reads `GET /v2/stocks/{symbol}/snapshot` (schema checked against Alpaca's docs on 27 Nov 2026) and takes spot as `latestTrade.p`. `RestConfig::stock_feed` defaults to `sip` to match the `opra` option default; both need Algo Trader Plus, and `iex` is the only stock feed open to every plan. `chain_listing` fetches the option snapshots and the stock snapshot concurrently, then the contracts for exactly the snapshots' expiry range (none when the chain is empty). `mapping::chain_listing` joins them on the OCC symbol: a snapshot with no listed contract, or a contract with no snapshot, is left out and counted in `JoinReport`, which is logged at debug level. A listing is dated by its latest option quote, and by the trade only when there are none, because an after-hours stock trade would make every option quote look stale. The shell gained `load_chain` (`{ underlying, includeNonstandard }` → `ChainView`): one row per strike with the call and put cells (OCC symbol, bid, ask) and a `nonstandard` list. With no keys it answers `no API keys are saved for paper`. `RestClient` serves both the account and the chain, through the shell's one `account` connection. New hand-written payloads `fixtures/alpaca/chain_snapshots.json`, `chain_contracts.json` and `stock_snapshot.json` describe one consistent UVXY chain, and `cargo xtask bindings` now also generates `fixtures/ipc/chain.json` from them through the adapter and the command. The UI gained a Chain button in the symbol bar and a right-hand drawer (`ChainDrawer`): symbol, Load, an "Adjusted series" checkbox, Refresh, and a refresh every 30 s while open. The grid is virtualised by hand, with no new dependency: fixed 26 px rows, only those in view plus 8 either side rendered, and a 480 px viewport assumed until measured (jsdom has no layout). Clicking an ask adds +1 and a bid −1. A repeat click on the same contract nets with it, and a leg that nets to zero is removed. Legs from another underlying start a new draft. Adjusted rows are hatched, read "close only" and have no buttons. Drawer legs show as "Live legs" chips in the strategy bar with a clear button, and the chart still shows the fixture analysis until M1-12. Not built: vendor IV and greeks are still not carried into the chain or drawer, streaming for the legs in view is not wired, and the contracts call is repeated on every refresh (2 trading calls a minute at the 30 s refresh). Not checked: no live call to Alpaca's chain or stock endpoints has been made; whether `/v1beta1/options/snapshots/UVXY` and `underlying_symbols=UVXY` include `UVXY1` series is for M1-10's recording to show. |

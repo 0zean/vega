@@ -4,9 +4,10 @@
 use ts_rs::{Config, TS};
 
 use crate::dto::{
-    AccountView, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView, EnvironmentView,
-    ExpectedMoveView, ExtremeView, FixtureView, GreeksView, IpcError, LegView, PercentilesView,
-    PresetView, RightView,
+    AccountView, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView, ChainRequest,
+    ChainView, EnvironmentView, ExpectedMoveView, ExpiryView, ExtremeView, FixtureView, GreeksView,
+    IpcError, LegView, NonstandardView, PercentilesView, PresetView, QuoteCellView, RightView,
+    StrikeRowView,
 };
 use crate::payload;
 
@@ -100,6 +101,12 @@ pub fn render() -> String {
     declare::<EnvironmentView>(&cfg, &mut out);
     declare::<BalancesView>(&cfg, &mut out);
     declare::<AccountView>(&cfg, &mut out);
+    declare::<ChainRequest>(&cfg, &mut out);
+    declare::<QuoteCellView>(&cfg, &mut out);
+    declare::<StrikeRowView>(&cfg, &mut out);
+    declare::<ExpiryView>(&cfg, &mut out);
+    declare::<NonstandardView>(&cfg, &mut out);
+    declare::<ChainView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
 
     out.push_str("/** What each statistic on screen means. */\n");
@@ -132,6 +139,7 @@ pub fn render() -> String {
     out.push_str("  loadFixture: \"load_fixture\",\n");
     out.push_str("  analyze: \"analyze\",\n");
     out.push_str("  loadAccount: \"load_account\",\n");
+    out.push_str("  loadChain: \"load_chain\",\n");
     out.push_str("} as const;\n");
     out
 }

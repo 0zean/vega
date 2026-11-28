@@ -5,12 +5,13 @@
 
 use std::path::PathBuf;
 
-use vega_app::ports::{AccountSource, Balances, Clock, PortError};
-use vega_domain::{Environment, Timestamp};
+use vega_app::chain::ChainListing;
+use vega_app::ports::{AccountSource, Balances, Clock, LiveChainSource, PortError};
+use vega_domain::{Environment, Symbol, Timestamp};
 
 use crate::bindings;
 use crate::commands::{self, Shell};
-use crate::dto::{AccountView, AnalyzeRequest};
+use crate::dto::{AccountView, AnalyzeRequest, ChainRequest, ChainView};
 use crate::payload;
 
 /// A clock stopped at one instant, so generated payloads are reproducible.
@@ -39,6 +40,72 @@ pub fn fixture_account() -> FixedAccount {
     let payload = include_str!("../../../../fixtures/alpaca/account.json");
     let figures = vega_alpaca::mapping::account(payload).expect("the account fixture maps");
     FixedAccount(vega_alpaca::mapping::balances_of(&figures))
+}
+
+/// A broker that reports fixed balances and lists one fixed chain.
+#[derive(Debug, Clone)]
+pub struct FixedBroker {
+    pub balances: Balances,
+    pub chain: ChainListing,
+}
+
+impl AccountSource for FixedBroker {
+    async fn balances(&self) -> Result<Balances, PortError> {
+        Ok(self.balances.clone())
+    }
+}
+
+impl LiveChainSource for FixedBroker {
+    async fn listing(&self, underlying: &Symbol) -> Result<ChainListing, PortError> {
+        if *underlying == self.chain.underlying {
+            Ok(self.chain.clone())
+        } else {
+            Err(PortError::new(format!("no chain listed for {underlying}")))
+        }
+    }
+}
+
+/// The UVXY chain payloads under `fixtures/alpaca/`, mapped and joined by
+/// the adapter as a live chain is.
+pub fn fixture_chain_listing() -> ChainListing {
+    use vega_alpaca::mapping;
+    let snapshots = mapping::snapshots_page(include_str!(
+        "../../../../fixtures/alpaca/chain_snapshots.json"
+    ))
+    .expect("the chain snapshots fixture maps");
+    let contracts = mapping::contracts_page(include_str!(
+        "../../../../fixtures/alpaca/chain_contracts.json"
+    ))
+    .expect("the chain contracts fixture maps");
+    let spot = mapping::stock_snapshot(include_str!(
+        "../../../../fixtures/alpaca/stock_snapshot.json"
+    ))
+    .expect("the stock snapshot fixture maps");
+    let underlying = Symbol::parse("UVXY").expect("a valid symbol");
+    mapping::chain_listing(underlying, spot, snapshots.items, contracts.items).0
+}
+
+/// The fixture broker: the account and chain payloads, mapped.
+pub fn fixture_broker() -> FixedBroker {
+    FixedBroker {
+        balances: fixture_account().0,
+        chain: fixture_chain_listing(),
+    }
+}
+
+/// What `load_chain` answers for the fixture chain, adjusted series included.
+pub fn chain_view() -> ChainView {
+    let shell = Shell::with_account(
+        StoppedClock(fixture_as_of()),
+        Environment::Paper,
+        Some(fixture_broker()),
+    );
+    let request = ChainRequest {
+        underlying: "UVXY".into(),
+        include_nonstandard: true,
+    };
+    tauri::async_runtime::block_on(commands::load_chain(&shell, &request))
+        .expect("the fixture broker lists UVXY")
 }
 
 /// What `load_account` answers for the fixture account on paper.
@@ -110,6 +177,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&account_view()).expect("an account view serialises");
     account_json.push('\n');
 
+    let mut chain_json =
+        serde_json::to_string_pretty(&chain_view()).expect("a chain view serialises");
+    chain_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
@@ -117,6 +188,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/f1_analysis.bin", f1),
         ("fixtures/ipc/f2_analysis.bin", f2),
         ("fixtures/ipc/account.json", account_json.into_bytes()),
+        ("fixtures/ipc/chain.json", chain_json.into_bytes()),
     ]
 }
 

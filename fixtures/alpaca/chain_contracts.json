@@ -1,0 +1,364 @@
+{
+  "option_contracts": [
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218C00020000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "20",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218P00020000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "20",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY1261218C00025000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY1",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "25",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "10",
+          "allocation_percentage": "98.6",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        },
+        {
+          "type": "cash",
+          "symbol": "USD",
+          "amount": "3.28",
+          "allocation_percentage": "1.4",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218C00025000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "25",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218P00025000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "25",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218C00030000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "30",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218P00030000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "30",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY261218P00035000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2026-12-18",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "35",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115C00020000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "20",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115P00020000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "20",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115C00025000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "25",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115P00025000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "25",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115C00030000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "call",
+      "style": "american",
+      "strike_price": "30",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    },
+    {
+      "id": "00000000-0000-0000-0000-000000000000",
+      "symbol": "UVXY270115P00030000",
+      "status": "active",
+      "tradable": true,
+      "expiration_date": "2027-01-15",
+      "root_symbol": "UVXY",
+      "underlying_symbol": "UVXY",
+      "type": "put",
+      "style": "american",
+      "strike_price": "30",
+      "multiplier": "100",
+      "size": "100",
+      "deliverables": [
+        {
+          "type": "equity",
+          "symbol": "UVXY",
+          "amount": "100",
+          "allocation_percentage": "100",
+          "settlement_type": "T+1",
+          "settlement_method": "CCC",
+          "delayed_settlement": false
+        }
+      ]
+    }
+  ],
+  "next_page_token": null
+}

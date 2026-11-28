@@ -1,0 +1,85 @@
+// The chain drawer's rows: a live chain flattened into one list, and the
+// window of it that is on screen. Pure functions, so the virtualisation is
+// tested without layout.
+
+import type { ChainView, ExpiryView, LegView, NonstandardView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+
+export type ChainRow =
+  | { kind: "expiry"; key: string; expiry: ExpiryView }
+  | { kind: "strike"; key: string; expiry: string; row: StrikeRowView }
+  | { kind: "adjustedHeader"; key: string }
+  | { kind: "adjusted"; key: string; item: NonstandardView };
+
+/** One header per expiry, then its strikes; adjusted series last, flagged. */
+export function chainRows(view: ChainView): ChainRow[] {
+  const rows: ChainRow[] = [];
+  for (const expiry of view.expiries) {
+    rows.push({ kind: "expiry", key: `e:${expiry.expiry}`, expiry });
+    for (const row of expiry.strikes) {
+      rows.push({ kind: "strike", key: `s:${expiry.expiry}:${row.strike}`, expiry: expiry.expiry, row });
+    }
+  }
+  if (view.nonstandard.length > 0) {
+    rows.push({ kind: "adjustedHeader", key: "adjusted" });
+    for (const item of view.nonstandard) rows.push({ kind: "adjusted", key: `a:${item.symbol}`, item });
+  }
+  return rows;
+}
+
+/** The rows `[start, end)` to render for a scroll position, with `overscan` rows either side. */
+export function visibleRange(
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight: number,
+  count: number,
+  overscan: number,
+): { start: number; end: number } {
+  const first = Math.floor(Math.max(0, scrollTop) / rowHeight);
+  const shown = Math.ceil(viewportHeight / rowHeight);
+  const start = Math.max(0, first - overscan);
+  const end = Math.min(count, first + shown + overscan);
+  return { start, end: Math.max(start, end) };
+}
+
+/** A leg added from the chain, identified by its OCC symbol. */
+export interface DraftLeg {
+  symbol: string;
+  leg: LegView;
+}
+
+/** Legs added from one underlying's chain. */
+export interface Draft {
+  underlying: string;
+  legs: DraftLeg[];
+}
+
+export const EMPTY_DRAFT: Draft = { underlying: "", legs: [] };
+
+/**
+ * Adds `quantity` of one contract: +1 from an ask, −1 from a bid. A second
+ * click on the same contract nets with the first; a leg that nets to zero
+ * is removed. A leg from another underlying starts a new draft.
+ */
+export function addLeg(
+  draft: Draft,
+  underlying: string,
+  expiry: string,
+  strike: number,
+  right: RightView,
+  cell: QuoteCellView,
+  quantity: number,
+): Draft {
+  const legs = draft.underlying === underlying ? draft.legs : [];
+  const existing = legs.find((l) => l.symbol === cell.symbol);
+  if (!existing) {
+    return { underlying, legs: [...legs, { symbol: cell.symbol, leg: { quantity, expiry, strike, right } }] };
+  }
+  const netted = existing.leg.quantity + quantity;
+  return {
+    underlying,
+    legs:
+      netted === 0
+        ? legs.filter((l) => l !== existing)
+        : legs.map((l) => (l === existing ? { ...l, leg: { ...l.leg, quantity: netted } } : l)),
+  };
+}
