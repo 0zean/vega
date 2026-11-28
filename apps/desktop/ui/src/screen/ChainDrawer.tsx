@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChainView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+import type { ChainView, ExpiryView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
 import { type ChainRow, chainRows, visibleRange } from "../chain/rows";
 import { describeError, type Ipc } from "../ipc";
 import { shortDate } from "./stats";
@@ -30,6 +30,17 @@ const timeInNewYork = new Intl.DateTimeFormat("en-US", {
   second: "2-digit",
   hour12: false,
 });
+
+/** A vol as a percentage to one decimal, or a dash when there is none. */
+export function formatVol(vol: number | null): string {
+  return vol === null ? "—" : `${(vol * 100).toFixed(1)}%`;
+}
+
+/** `2026-12-18 · 21d · IV 103.3% · EM ±3.99 · 41 strikes`. */
+export function expiryHeading(expiry: ExpiryView): string {
+  const move = expiry.expectedMove === null ? "—" : `±${expiry.expectedMove.toFixed(2)}`;
+  return `${expiry.expiry} · ${expiry.days}d · IV ${formatVol(expiry.atmIv)} · EM ${move} · ${expiry.strikes.length} strikes`;
+}
 
 function contractLabel(expiry: string, strike: number, right: RightView): string {
   return `${shortDate(expiry)} ${strike}${right === "call" ? "C" : "P"}`;
@@ -129,6 +140,12 @@ export function ChainDrawer({
       {chain && (
         <p className="drawer-status" aria-label="Chain status">
           <span className="symbol">{chain.underlying}</span> <span className="spot">{chain.spot.toFixed(2)}</span>{" "}
+          <span
+            className="iv30"
+            title={`30-day constant-maturity implied vol, interpolated in total variance between expiries. Forwards assume a ${(chain.assumedRate * 100).toFixed(2)}% rate.`}
+          >
+            IV30 {formatVol(chain.iv30)}
+          </span>{" "}
           <span className="muted">
             quotes as of {timeInNewYork.format(new Date(chain.asOf))} ET{loading ? " · refreshing…" : ""}
           </span>
@@ -210,9 +227,7 @@ function Row({
     case "expiry":
       return (
         <div role="row" aria-rowindex={index + 1} className="chain-row expiry" style={style}>
-          <span role="columnheader">
-            {row.expiry.expiry} · {row.expiry.strikes.length} strikes
-          </span>
+          <span role="columnheader">{expiryHeading(row.expiry)}</span>
         </div>
       );
     case "adjustedHeader":

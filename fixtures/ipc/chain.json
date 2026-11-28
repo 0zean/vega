@@ -2,9 +2,14 @@
   "underlying": "UVXY",
   "spot": 23.41,
   "asOf": "2026-11-27T20:59:51Z",
+  "iv30": 0.9989566249767388,
+  "assumedRate": 0.04,
   "expiries": [
     {
       "expiry": "2026-12-18",
+      "days": 21,
+      "atmIv": 1.0331603489866568,
+      "expectedMove": null,
       "strikes": [
         {
           "strike": 20.0,
@@ -49,6 +54,9 @@
     },
     {
       "expiry": "2027-01-15",
+      "days": 49,
+      "atmIv": 0.9669684516385731,
+      "expectedMove": null,
       "strikes": [
         {
           "strike": 20.0,

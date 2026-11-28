@@ -58,10 +58,15 @@ function bigChain(expiries: number, strikes: number): ChainView {
     underlying: "UVXY",
     spot: 50,
     asOf: "2026-11-27T20:59:59Z",
+    iv30: 0.8,
+    assumedRate: 0.04,
     expiries: Array.from({ length: expiries }, (_, e) => {
       const expiry = `2027-0${e + 1}-15`;
       return {
         expiry,
+        days: 30 + e,
+        atmIv: 0.8,
+        expectedMove: 2.5,
         strikes: Array.from({ length: strikes }, (_, s) => {
           const strike = 1 + s * 0.5;
           const code = String(strike * 1000).padStart(8, "0");
@@ -93,11 +98,11 @@ describe("chain drawer", () => {
   test("M1-07 1: the loaded chain shows expiries ascending and strikes ascending within each", () => {
     render(<ChainTable chain={standardOnly(CHAIN)} onLeg={() => {}} />);
     expect(rowTexts()).toEqual([
-      "2026-12-18 · 3 strikes",
+      "2026-12-18 · 21d · IV 103.3% · EM — · 3 strikes",
       "4.404.60200.951.05",
       "1.551.65253.053.20",
       "0.550.62307.007.30",
-      "2027-01-15 · 3 strikes",
+      "2027-01-15 · 49d · IV 96.7% · EM — · 3 strikes",
       "5.205.45201.701.85",
       "2.552.70254.004.20",
       "1.301.40307.708.00",
@@ -139,12 +144,12 @@ describe("chain drawer", () => {
     expect(rowTexts()).toHaveLength(8);
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(rowTexts()[0]).toBe("2026-12-18 · 2 strikes"));
+    await waitFor(() => expect(rowTexts()[0]).toBe("2026-12-18 · 21d · IV 103.3% · EM — · 2 strikes"));
     expect(rowTexts()).toEqual([
-      "2026-12-18 · 2 strikes",
+      "2026-12-18 · 21d · IV 103.3% · EM — · 2 strikes",
       "4.404.60200.951.05",
       "1.601.70253.053.20",
-      "2027-01-15 · 3 strikes",
+      "2027-01-15 · 49d · IV 96.7% · EM — · 3 strikes",
       "5.205.45201.701.85",
       "2.552.70254.004.20",
       "1.301.40307.708.00",
@@ -157,7 +162,7 @@ describe("chain drawer", () => {
     const grid = screen.getByRole("grid", { name: "Option chain" });
     expect(grid.getAttribute("aria-rowcount")).toBe("2004");
     expect(within(grid).getAllByRole("row").length).toBeLessThan(100);
-    expect(rowTexts()[0]).toBe("2027-01-15 · 500 strikes");
+    expect(rowTexts()[0]).toBe("2027-01-15 · 30d · IV 80.0% · EM ±2.50 · 500 strikes");
 
     // Scrolled to the end, the last rows are there and the count stays small.
     Object.defineProperty(grid, "scrollTop", { configurable: true, value: 2004 * 26 });
@@ -197,5 +202,22 @@ describe("chain drawer", () => {
     fireEvent.click(await screen.findByRole("button", { name: "Chain" }));
     const drawer = screen.getByRole("complementary", { name: "Chain" });
     expect((await within(drawer).findByRole("alert")).textContent).toBe("no API keys are saved for paper");
+  });
+
+  test("M1-09 the drawer shows the 30-day IV and each expiry's ATM IV and expected move", async () => {
+    const { ipc } = fakeIpc(() => standardOnly(CHAIN));
+    await openChain(ipc);
+    const status = screen.getByLabelText("Chain status");
+    const iv30 = within(status).getByText("IV30 99.9%");
+    expect(iv30.getAttribute("title")).toContain("4.00% rate");
+
+    const withMove: ChainView = {
+      ...CHAIN,
+      iv30: null,
+      expiries: CHAIN.expiries.map((e) => ({ ...e, atmIv: null, expectedMove: 3.991924 })),
+    };
+    cleanup();
+    render(<ChainTable chain={withMove} onLeg={() => {}} />);
+    expect(rowTexts()[0]).toBe("2026-12-18 · 21d · IV — · EM ±3.99 · 3 strikes");
   });
 });

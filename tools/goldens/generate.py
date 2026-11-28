@@ -355,6 +355,15 @@ def fixture_f4():
     }
 
 
+def constant_maturity():
+    """M1-09 check 2: 30-day IV from Dec (21 days, 1.00) and Jan (49 days,
+    0.80), linear in total variance against time."""
+    (d1, v1), (d2, v2), target = (21, 1.00), (49, 0.80), 30
+    w1, w2 = v1 * v1 * d1 / 365.0, v2 * v2 * d2 / 365.0
+    w = w1 + (target - d1) / (d2 - d1) * (w2 - w1)
+    return {"cm30_dec_1_00_jan_0_80": math.sqrt(w / (target / 365.0))}
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -382,6 +391,7 @@ def anchors():
         "f2": fixture_f2(),
         "f3": fixture_f3(),
         "f4": fixture_f4(),
+        "m1_09": constant_maturity(),
     }
 
 

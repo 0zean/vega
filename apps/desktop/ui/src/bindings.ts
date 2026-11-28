@@ -172,13 +172,26 @@ export type StrikeRowView = { strike: number,
 call: QuoteCellView | null, put: QuoteCellView | null, };
 
 /**
- * Every strike of one expiry, ascending.
+ * Every strike of one expiry, ascending, with its baseline figures.
  */
 export type ExpiryView = { 
 /**
  * `YYYY-MM-DD`.
  */
-expiry: string, strikes: Array<StrikeRowView>, };
+expiry: string, 
+/**
+ * Calendar days from the chain's New York date.
+ */
+days: number, 
+/**
+ * At-the-money implied vol at the forward; null when the ATM quotes
+ * are missing, one-sided or stale.
+ */
+atmIv: number | null, 
+/**
+ * Per share; null when a needed quote is missing.
+ */
+expectedMove: number | null, strikes: Array<StrikeRowView>, };
 
 /**
  * An adjusted series: it delivers something other than 100 shares, prices
@@ -202,6 +215,15 @@ export type ChainView = { underlying: string, spot: number,
  * RFC 3339, UTC: the latest moment any quote describes.
  */
 asOf: string, 
+/**
+ * The 30-day constant-maturity implied vol; null when no expiry has
+ * an ATM vol.
+ */
+iv30: number | null, 
+/**
+ * The risk-free rate the forwards, and so the vols, assume.
+ */
+assumedRate: number, 
 /**
  * Standard contracts only, expiries ascending.
  */

@@ -1,6 +1,7 @@
 //! Command handlers as plain functions of the shell state, so they can be
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
+use vega_analytics::baseline::{Rates, baseline};
 use vega_app::analysis::AnalysisRequest;
 use vega_app::chain::{ChainListing, LiveChains, Series};
 use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
@@ -16,6 +17,13 @@ use crate::payload;
 
 /// Quotes older than this at the chain's as-of time are not used.
 pub const STALE_AFTER: TimeDelta = TimeDelta::minutes(15);
+
+/// The rates live forwards assume: a placeholder until M2-01's rate table.
+/// UVXY pays no dividend; its borrow cost waits for M2-04.
+pub const LIVE_RATES: Rates = Rates {
+    rate: 0.04,
+    carry_yield: 0.0,
+};
 
 /// Results return to the UI as each command's reply, so nothing is pushed.
 #[derive(Debug, Default, Clone, Copy)]
@@ -130,7 +138,8 @@ pub async fn load_chain<K, A: LiveChainSource>(
         Series::Standard
     };
     let chain = shell.live.load(account, &underlying, series).await?;
-    Ok(ChainView::of(&chain))
+    let figures = baseline(&chain.snapshot, LIVE_RATES, STALE_AFTER);
+    Ok(ChainView::of(&chain, &figures, LIVE_RATES))
 }
 
 fn not_found(name: &str) -> IpcError {

@@ -7,6 +7,7 @@
 
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
+use vega_analytics::baseline::{Baseline, Rates};
 use vega_analytics::payoff::Extreme;
 use vega_app::AppError;
 use vega_app::analysis::{Analysis, Distribution, PricerModel, VolDynamics};
@@ -408,12 +409,19 @@ pub struct StrikeRowView {
     pub put: Option<QuoteCellView>,
 }
 
-/// Every strike of one expiry, ascending.
+/// Every strike of one expiry, ascending, with its baseline figures.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ExpiryView {
     /// `YYYY-MM-DD`.
     pub expiry: String,
+    /// Calendar days from the chain's New York date.
+    pub days: i32,
+    /// At-the-money implied vol at the forward; null when the ATM quotes
+    /// are missing, one-sided or stale.
+    pub atm_iv: Option<f64>,
+    /// Per share; null when a needed quote is missing.
+    pub expected_move: Option<f64>,
     pub strikes: Vec<StrikeRowView>,
 }
 
@@ -440,6 +448,11 @@ pub struct ChainView {
     pub spot: f64,
     /// RFC 3339, UTC: the latest moment any quote describes.
     pub as_of: String,
+    /// The 30-day constant-maturity implied vol; null when no expiry has
+    /// an ATM vol.
+    pub iv30: Option<f64>,
+    /// The risk-free rate the forwards, and so the vols, assume.
+    pub assumed_rate: f64,
     /// Standard contracts only, expiries ascending.
     pub expiries: Vec<ExpiryView>,
     /// Adjusted series, flagged by being here; empty unless asked for.
@@ -490,17 +503,24 @@ fn strike_rows(
 }
 
 impl ChainView {
-    pub fn of(chain: &LiveChain) -> Self {
+    /// `figures` must be `chain`'s baseline, computed with `rates`.
+    pub fn of(chain: &LiveChain, figures: &Baseline, rates: Rates) -> Self {
         let snapshot = &chain.snapshot;
         Self {
             underlying: snapshot.underlying().to_string(),
             spot: snapshot.spot().as_f64(),
             as_of: rfc3339(snapshot.as_of()),
+            iv30: figures.iv30.value().copied(),
+            assumed_rate: rates.rate,
             expiries: snapshot
                 .slices()
                 .iter()
-                .map(|slice| ExpiryView {
+                .zip(&figures.expiries)
+                .map(|(slice, figures)| ExpiryView {
                     expiry: slice.expiry().to_string(),
+                    days: i32::try_from(figures.days).unwrap_or(i32::MAX),
+                    atm_iv: figures.atm_iv.value().map(|a| a.vol),
+                    expected_move: figures.expected_move.value().map(|m| m.amount.as_f64()),
                     strikes: strike_rows(
                         snapshot.underlying(),
                         slice.expiry(),
