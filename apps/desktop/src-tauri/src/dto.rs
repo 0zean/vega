@@ -10,7 +10,8 @@ use ts_rs::TS;
 use vega_analytics::payoff::Extreme;
 use vega_app::AppError;
 use vega_app::analysis::{Analysis, Distribution, PricerModel, VolDynamics};
-use vega_domain::{Decimal, Instrument, Right, Stat, Strategy, market_date};
+use vega_app::ports::Balances;
+use vega_domain::{Decimal, Environment, Instrument, Right, Stat, Strategy, market_date};
 
 use crate::fixtures::Fixture;
 
@@ -316,4 +317,54 @@ impl From<AppError> for IpcError {
             AppError::Invalid(message) => Self::Invalid { message },
         }
     }
+}
+
+/// Paper or live, as the badge shows it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum EnvironmentView {
+    Paper,
+    Live,
+}
+
+impl From<Environment> for EnvironmentView {
+    fn from(environment: Environment) -> Self {
+        match environment {
+            Environment::Paper => Self::Paper,
+            Environment::Live => Self::Live,
+        }
+    }
+}
+
+/// The account's figures, for display only.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BalancesView {
+    pub net_liquidation: f64,
+    pub day_pnl: f64,
+    pub cash: f64,
+    pub buying_power: f64,
+    /// Null when the broker does not report it.
+    pub options_buying_power: Option<f64>,
+}
+
+impl BalancesView {
+    pub fn of(balances: &Balances) -> Self {
+        Self {
+            net_liquidation: balances.net_liquidation.as_f64(),
+            day_pnl: balances.day_pnl.as_f64(),
+            cash: balances.cash.as_f64(),
+            buying_power: balances.buying_power.as_f64(),
+            options_buying_power: balances.options_buying_power.value().map(|m| m.as_f64()),
+        }
+    }
+}
+
+/// What the top bar shows.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct AccountView {
+    pub environment: EnvironmentView,
+    /// Null when no API keys are saved for this environment.
+    pub balances: Option<BalancesView>,
 }

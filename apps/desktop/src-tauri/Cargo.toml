@@ -20,6 +20,7 @@ tauri = { version = "2.12.7", features = [] }
 thiserror = "2.0.21"
 ts-rs = "12.0.1"
 vega-analytics = { version = "0.1.0", path = "../../../crates/vega-analytics" }
+vega-alpaca = { version = "0.1.0", path = "../../../crates/vega-alpaca" }
 vega-app = { version = "0.1.0", path = "../../../crates/vega-app" }
 vega-domain = { version = "0.1.0", path = "../../../crates/vega-domain" }
 

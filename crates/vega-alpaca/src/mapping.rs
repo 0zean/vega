@@ -11,9 +11,10 @@
 use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
+use vega_app::ports::{Balances, NOT_REPORTED};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
-    Quote, Right, Strike, Symbol, Timestamp,
+    Quote, Right, Stat, Strike, Symbol, Timestamp,
 };
 
 use crate::dto;
@@ -338,4 +339,19 @@ fn whole(value: Decimal) -> Option<u32> {
         return None;
     }
     u32::try_from(value).ok()
+}
+
+/// The account's figures as balances: net liquidation is Alpaca's equity,
+/// and day P&L is equity less equity at the previous close, in decimals.
+pub fn balances_of(figures: &AccountFigures) -> Balances {
+    Balances {
+        net_liquidation: figures.equity,
+        day_pnl: figures.equity - figures.last_equity,
+        cash: figures.cash,
+        buying_power: figures.buying_power,
+        options_buying_power: match figures.options_buying_power {
+            Some(amount) => Stat::Value(amount),
+            None => Stat::unavailable(NOT_REPORTED),
+        },
+    }
 }

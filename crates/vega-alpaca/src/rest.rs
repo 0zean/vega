@@ -5,6 +5,7 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use url::Url;
+use vega_app::ports::{AccountSource, Balances, PortError};
 use vega_app::secrets::Credentials;
 use vega_domain::{Environment, NaiveDate, Symbol};
 
@@ -339,4 +340,14 @@ pub fn trading_url(environment: Environment) -> Url {
         Environment::Live => "https://api.alpaca.markets",
     };
     Url::parse(url).expect("a valid URL")
+}
+
+impl<T: Transport> AccountSource for RestClient<T> {
+    async fn balances(&self) -> Result<Balances, PortError> {
+        let figures = self
+            .account()
+            .await
+            .map_err(|e| PortError::new(e.to_string()))?;
+        Ok(mapping::balances_of(&figures))
+    }
 }

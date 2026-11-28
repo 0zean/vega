@@ -122,6 +122,29 @@ breakevensEvaluated: Array<number>, pnlAtSpot: number, greeks: GreeksView, pop: 
 points: number, };
 
 /**
+ * Paper or live, as the badge shows it.
+ */
+export type EnvironmentView = "paper" | "live";
+
+/**
+ * The account's figures, for display only.
+ */
+export type BalancesView = { netLiquidation: number, dayPnl: number, cash: number, buyingPower: number, 
+/**
+ * Null when the broker does not report it.
+ */
+optionsBuyingPower: number | null, };
+
+/**
+ * What the top bar shows.
+ */
+export type AccountView = { environment: EnvironmentView, 
+/**
+ * Null when no API keys are saved for this environment.
+ */
+balances: BalancesView | null, };
+
+/**
  * Why a command failed, for the UI to show or ignore.
  */
 export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, };
@@ -156,4 +179,5 @@ export const PAYLOAD = {
 export const COMMANDS = {
   loadFixture: "load_fixture",
   analyze: "analyze",
+  loadAccount: "load_account",
 } as const;

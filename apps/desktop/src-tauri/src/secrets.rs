@@ -82,10 +82,14 @@ pub fn startup_credentials(
     Ok(None)
 }
 
-/// The workspace root, where a developer's `.env` lives. Debug builds only.
-#[cfg(debug_assertions)]
-pub fn dev_dotenv_dir() -> std::path::PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..")
+/// Where [`startup_credentials`] looks for `.env`: the workspace root in a
+/// debug build. A release build never reads `.env`, and does not embed the
+/// build machine's paths either, so there it is empty.
+pub fn dotenv_dir() -> std::path::PathBuf {
+    #[cfg(debug_assertions)]
+    return Path::new(env!("CARGO_MANIFEST_DIR")).join("../../..");
+    #[cfg(not(debug_assertions))]
+    return std::path::PathBuf::new();
 }
 
 #[cfg(debug_assertions)]

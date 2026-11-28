@@ -2,12 +2,19 @@
 // calling Tauri directly, so tests can hand them a fake.
 
 import { invoke } from "@tauri-apps/api/core";
-import { type AnalyzeRequest, COMMANDS, type FixtureView, type IpcError } from "./bindings";
+import {
+  type AccountView,
+  type AnalyzeRequest,
+  COMMANDS,
+  type FixtureView,
+  type IpcError,
+} from "./bindings";
 import { type DecodedAnalysis, decodeAnalysis } from "./payload";
 
 export interface Ipc {
   loadFixture(name: string): Promise<FixtureView>;
   analyze(request: AnalyzeRequest): Promise<DecodedAnalysis>;
+  loadAccount(): Promise<AccountView>;
 }
 
 /** True for the error a newer request causes; the UI ignores those. */
@@ -19,4 +26,5 @@ export const tauriIpc: Ipc = {
   loadFixture: (name) => invoke<FixtureView>(COMMANDS.loadFixture, { name }),
   analyze: async (request) =>
     decodeAnalysis(await invoke<ArrayBuffer>(COMMANDS.analyze, { request })),
+  loadAccount: () => invoke<AccountView>(COMMANDS.loadAccount),
 };

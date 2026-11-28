@@ -7,7 +7,7 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use vega_domain::{ChainSnapshot, Expiry, Symbol, Timestamp};
+use vega_domain::{ChainSnapshot, Expiry, Money, Stat, Symbol, Timestamp};
 
 use crate::analysis::Analysis;
 
@@ -59,4 +59,26 @@ pub trait SecretStore: Send + Sync {
     fn get(&self, key: &str) -> Result<Option<String>, PortError>;
     fn set(&self, key: &str, value: &str) -> Result<(), PortError>;
     fn delete(&self, key: &str) -> Result<(), PortError>;
+}
+
+/// The account's figures, as the top bar shows them.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Balances {
+    /// Net liquidation value: what the account is worth now.
+    pub net_liquidation: Money,
+    /// Net liquidation now less at the previous close.
+    pub day_pnl: Money,
+    pub cash: Money,
+    pub buying_power: Money,
+    /// Unavailable when the broker does not report it, as for an account
+    /// not approved for options.
+    pub options_buying_power: Stat<Money>,
+}
+
+/// The reason code when the broker leaves a figure out.
+pub const NOT_REPORTED: &str = "not_reported";
+
+/// The brokerage account's balances.
+pub trait AccountSource {
+    fn balances(&self) -> impl Future<Output = Result<Balances, PortError>> + Send;
 }

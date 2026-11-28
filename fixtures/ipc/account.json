@@ -1,0 +1,10 @@
+{
+  "environment": "paper",
+  "balances": {
+    "netLiquidation": 48210.55,
+    "dayPnl": 184.25,
+    "cash": 21310.55,
+    "buyingPower": 96421.1,
+    "optionsBuyingPower": 18210.4
+  }
+}

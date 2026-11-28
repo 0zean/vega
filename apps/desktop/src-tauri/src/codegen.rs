@@ -5,12 +5,12 @@
 
 use std::path::PathBuf;
 
-use vega_app::ports::Clock;
-use vega_domain::Timestamp;
+use vega_app::ports::{AccountSource, Balances, Clock, PortError};
+use vega_domain::{Environment, Timestamp};
 
 use crate::bindings;
 use crate::commands::{self, Shell};
-use crate::dto::AnalyzeRequest;
+use crate::dto::{AccountView, AnalyzeRequest};
 use crate::payload;
 
 /// A clock stopped at one instant, so generated payloads are reproducible.
@@ -21,6 +21,42 @@ impl Clock for StoppedClock {
     fn now(&self) -> Timestamp {
         self.0
     }
+}
+
+/// An account that always reports the same balances.
+#[derive(Debug, Clone)]
+pub struct FixedAccount(pub Balances);
+
+impl AccountSource for FixedAccount {
+    async fn balances(&self) -> Result<Balances, PortError> {
+        Ok(self.0.clone())
+    }
+}
+
+/// The Alpaca account payload under `fixtures/alpaca/`, mapped by the
+/// adapter: the same path a live account takes, minus the network.
+pub fn fixture_account() -> FixedAccount {
+    let payload = include_str!("../../../../fixtures/alpaca/account.json");
+    let figures = vega_alpaca::mapping::account(payload).expect("the account fixture maps");
+    FixedAccount(vega_alpaca::mapping::balances_of(&figures))
+}
+
+/// What `load_account` answers for the fixture account on paper.
+pub fn account_view() -> AccountView {
+    let shell = Shell::with_account(
+        StoppedClock(fixture_as_of()),
+        Environment::Paper,
+        Some(fixture_account()),
+    );
+    tauri::async_runtime::block_on(commands::load_account(&shell)).expect("a fixed account answers")
+}
+
+fn fixture_as_of() -> Timestamp {
+    crate::fixtures::Fixtures::load()
+        .get("test")
+        .expect("the test fixture exists")
+        .chain
+        .as_of()
 }
 
 /// The workspace root.
@@ -70,12 +106,17 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
     .expect("finite numbers serialise");
     curve_json.push('\n');
 
+    let mut account_json =
+        serde_json::to_string_pretty(&account_view()).expect("an account view serialises");
+    account_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
         ("fixtures/ipc/f1_curves.json", curve_json.into_bytes()),
         ("fixtures/ipc/f1_analysis.bin", f1),
         ("fixtures/ipc/f2_analysis.bin", f2),
+        ("fixtures/ipc/account.json", account_json.into_bytes()),
     ]
 }
 

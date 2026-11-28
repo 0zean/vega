@@ -4,8 +4,9 @@
 use ts_rs::{Config, TS};
 
 use crate::dto::{
-    AnalysisView, AnalyzeRequest, AssumptionsView, ExpectedMoveView, ExtremeView, FixtureView,
-    GreeksView, IpcError, LegView, PercentilesView, PresetView, RightView,
+    AccountView, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView, EnvironmentView,
+    ExpectedMoveView, ExtremeView, FixtureView, GreeksView, IpcError, LegView, PercentilesView,
+    PresetView, RightView,
 };
 use crate::payload;
 
@@ -96,6 +97,9 @@ pub fn render() -> String {
     declare::<PercentilesView>(&cfg, &mut out);
     declare::<ExpectedMoveView>(&cfg, &mut out);
     declare::<AnalysisView>(&cfg, &mut out);
+    declare::<EnvironmentView>(&cfg, &mut out);
+    declare::<BalancesView>(&cfg, &mut out);
+    declare::<AccountView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
 
     out.push_str("/** What each statistic on screen means. */\n");
@@ -127,6 +131,7 @@ pub fn render() -> String {
     out.push_str("export const COMMANDS = {\n");
     out.push_str("  loadFixture: \"load_fixture\",\n");
     out.push_str("  analyze: \"analyze\",\n");
+    out.push_str("  loadAccount: \"load_account\",\n");
     out.push_str("} as const;\n");
     out
 }

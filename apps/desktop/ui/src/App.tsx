@@ -5,6 +5,7 @@ import type { DecodedAnalysis } from "./payload";
 import { DateControl, StrategyBar, SymbolBar } from "./screen/Bars";
 import { ChartPanel } from "./screen/ChartPanel";
 import { StatsColumn } from "./screen/StatsColumn";
+import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
 function describe(error: unknown): string {
   const e = error as IpcError | undefined;
@@ -29,7 +30,16 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   const [days, setDays] = useState(0);
   const [analysis, setAnalysis] = useState<DecodedAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const latest = useRef(0);
+
+  // The account is independent of the chart: a failure here never blocks it.
+  useEffect(() => {
+    ipc.loadAccount().then(
+      (loaded) => setAccount({ status: "loaded", account: loaded }),
+      (e: unknown) => setAccount({ status: "failed", message: accountFailure(e) }),
+    );
+  }, [ipc]);
 
   useEffect(() => {
     ipc.loadFixture(fixtureId).then(
@@ -69,6 +79,7 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   const view = analysis?.view ?? null;
   return (
     <main className="app">
+      <TopBar state={account} />
       <SymbolBar fixture={fixture} />
       <StrategyBar fixture={fixture} preset={preset} view={view} onPreset={setPreset} />
       <div className="workspace">

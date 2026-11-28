@@ -2,7 +2,12 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import { App } from "../src/App";
-import { type AnalyzeRequest, type FixtureView, STAT_DEFINITIONS } from "../src/bindings";
+import {
+  type AccountView,
+  type AnalyzeRequest,
+  type FixtureView,
+  STAT_DEFINITIONS,
+} from "../src/bindings";
 import type { Ipc } from "../src/ipc";
 import { type DecodedAnalysis, decodeAnalysis } from "../src/payload";
 import { readBinary } from "./fixtures";
@@ -17,6 +22,18 @@ const FIXTURE: FixtureView = {
     { id: "iron_condor", label: "Iron condor" },
     { id: "straddle", label: "Long straddle" },
   ],
+};
+
+/** The figures M1-06 maps from the account fixture. */
+const PAPER_ACCOUNT: AccountView = {
+  environment: "paper",
+  balances: {
+    netLiquidation: 48210.55,
+    dayPnl: 184.25,
+    cash: 21310.55,
+    buyingPower: 96421.1,
+    optionsBuyingPower: 18210.4,
+  },
 };
 
 const BASE: Record<string, DecodedAnalysis> = {
@@ -50,6 +67,7 @@ function fakeIpc({ hold = false } = {}) {
   const pending: Pending[] = [];
   const ipc: Ipc = {
     loadFixture: async () => FIXTURE,
+    loadAccount: async () => PAPER_ACCOUNT,
     analyze: (request) => {
       requests.push(request);
       if (!hold) return Promise.resolve(answer(request));
@@ -148,6 +166,7 @@ describe("main screen", () => {
     let calls = 0;
     const ipc: Ipc = {
       loadFixture: async () => FIXTURE,
+      loadAccount: async () => PAPER_ACCOUNT,
       analyze: async (request) => {
         calls += 1;
         if (calls === 1) return answer(request);

@@ -5025,6 +5025,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tokio",
  "ts-rs",
+ "vega-alpaca",
  "vega-analytics",
  "vega-app",
  "vega-domain",

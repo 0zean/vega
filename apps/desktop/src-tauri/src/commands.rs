@@ -2,11 +2,11 @@
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
 use vega_app::analysis::AnalysisRequest;
-use vega_app::ports::{AnalysisSink, Clock};
+use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, PortError};
 use vega_app::service::Analyzer;
-use vega_domain::{TimeDelta, Timestamp, market_date};
+use vega_domain::{Environment, TimeDelta, Timestamp, market_date};
 
-use crate::dto::{AnalysisView, AnalyzeRequest, FixtureView, IpcError};
+use crate::dto::{AccountView, AnalysisView, AnalyzeRequest, BalancesView, FixtureView, IpcError};
 use crate::fixtures::Fixtures;
 use crate::payload;
 
@@ -31,24 +31,66 @@ impl Clock for SystemClock {
     }
 }
 
+/// The account source of a shell with no brokerage account. It is never
+/// asked: a shell without one answers that no keys are saved.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoAccount;
+
+impl AccountSource for NoAccount {
+    async fn balances(&self) -> Result<Balances, PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+}
+
 /// Everything the commands share.
-pub struct Shell<K> {
+pub struct Shell<K, A = NoAccount> {
     fixtures: Fixtures,
     analyzer: Analyzer<Fixtures, K, ReplyOnly>,
+    environment: Environment,
+    /// `None` when no API keys are saved for `environment`.
+    account: Option<A>,
 }
 
 impl<K: Clock> Shell<K> {
+    /// A shell on the offline fixtures, with no brokerage account.
     pub fn new(clock: K) -> Self {
+        Shell::with_account(clock, Environment::default(), None)
+    }
+}
+
+impl<K: Clock, A> Shell<K, A> {
+    pub fn with_account(clock: K, environment: Environment, account: Option<A>) -> Self {
         let fixtures = Fixtures::load();
         Self {
             analyzer: Analyzer::new(fixtures.clone(), clock, ReplyOnly),
             fixtures,
+            environment,
+            account,
         }
     }
 
     pub fn fixtures(&self) -> &Fixtures {
         &self.fixtures
     }
+}
+
+/// The environment, and the account's balances if keys are saved for it.
+pub async fn load_account<K, A: AccountSource>(
+    shell: &Shell<K, A>,
+) -> Result<AccountView, IpcError> {
+    let balances = match &shell.account {
+        None => None,
+        Some(account) => Some(
+            account
+                .balances()
+                .await
+                .map_err(|e| IpcError::Data { message: e.message })?,
+        ),
+    };
+    Ok(AccountView {
+        environment: shell.environment.into(),
+        balances: balances.as_ref().map(BalancesView::of),
+    })
 }
 
 fn not_found(name: &str) -> IpcError {
@@ -58,7 +100,7 @@ fn not_found(name: &str) -> IpcError {
 }
 
 /// The fixture's market and the strategies it offers.
-pub fn load_fixture<K: Clock>(shell: &Shell<K>, name: &str) -> Result<FixtureView, IpcError> {
+pub fn load_fixture<K: Clock, A>(shell: &Shell<K, A>, name: &str) -> Result<FixtureView, IpcError> {
     shell
         .fixtures
         .get(name)
@@ -67,8 +109,8 @@ pub fn load_fixture<K: Clock>(shell: &Shell<K>, name: &str) -> Result<FixtureVie
 }
 
 /// Builds the preset into a full analysis request.
-pub fn resolve<K: Clock>(
-    shell: &Shell<K>,
+pub fn resolve<K: Clock, A>(
+    shell: &Shell<K, A>,
     request: &AnalyzeRequest,
 ) -> Result<AnalysisRequest, IpcError> {
     let fixture = shell
@@ -95,8 +137,8 @@ pub fn resolve<K: Clock>(
 }
 
 /// Analyses a preset and encodes the result as an analysis message.
-pub async fn analyze<K: Clock>(
-    shell: &Shell<K>,
+pub async fn analyze<K: Clock, A>(
+    shell: &Shell<K, A>,
     request: &AnalyzeRequest,
 ) -> Result<Vec<u8>, IpcError> {
     let resolved = resolve(shell, request)?;

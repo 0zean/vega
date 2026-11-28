@@ -22,7 +22,7 @@ body {
 
 .app {
   display: grid;
-  grid-template-rows: auto auto 1fr;
+  grid-template-rows: auto auto auto 1fr;
   height: 100vh;
   overflow: hidden;
 }
@@ -32,6 +32,46 @@ body {
   align-items: center;
   justify-content: center;
   color: var(--muted);
+}
+
+.top-bar {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.top-bar .figure {
+  font-variant-numeric: tabular-nums;
+}
+
+.top-bar .figure.long {
+  color: var(--long);
+}
+
+.top-bar .figure.short {
+  color: var(--short);
+}
+
+.badge {
+  padding: 1px 8px;
+  border-radius: 999px;
+  font-weight: 650;
+  letter-spacing: 0.02em;
+}
+
+/* Paper is calm; live is impossible to miss. */
+.badge.paper {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.badge.live {
+  background: var(--short);
+  color: #ffffff;
 }
 
 .symbol-bar {
