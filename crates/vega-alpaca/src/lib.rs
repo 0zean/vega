@@ -7,6 +7,7 @@ mod dto;
 pub mod http;
 pub mod limiter;
 pub mod mapping;
+pub mod record;
 pub mod rest;
 pub mod stream;
 

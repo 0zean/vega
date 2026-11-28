@@ -22,5 +22,15 @@ and the same tests then run against those.
   put). The stock's latest trade, 23.41, is after the options close. The
   shell's code generator turns these into `fixtures/ipc/chain.json`.
 
-Every identifier in these files is a placeholder. Never paste a real account
+`recorded/` holds real payloads, written only by the M1-10 probe
+(`cargo run -p vega-alpaca --example record -- UVXY`, run by the account
+owner). Each underlying has `<SYMBOL>_snapshots_<n>.json` and
+`<SYMBOL>_contracts_<n>.json` for each page as sent,
+`<SYMBOL>_stock_snapshot.json`, and `<SYMBOL>_summary.json` with the counts
+the change log records. `account.json` has `id` and `account_number`
+replaced. A rerun replaces that underlying's files. The recorder refuses to
+write a body that contains either key or anything the scan in
+`vega_alpaca::record` flags, and the M1-10 tests scan every file again.
+
+Every identifier in the hand-written files is a placeholder. Never paste a real account
 number, key or order id here.
