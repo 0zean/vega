@@ -5,6 +5,7 @@
 //! `Send` futures so a use case can run on any executor thread.
 
 use std::future::Future;
+use std::sync::Arc;
 
 use vega_domain::{ChainSnapshot, Expiry, Symbol, Timestamp};
 
@@ -43,4 +44,9 @@ pub trait Clock {
 /// Where finished analyses go: the screen, in the desktop shell.
 pub trait AnalysisSink {
     fn publish(&self, analysis: &Analysis);
+}
+
+/// Where live market snapshots go: the screen and the analyses behind it.
+pub trait SnapshotSink {
+    fn publish(&self, snapshot: Arc<ChainSnapshot>);
 }
