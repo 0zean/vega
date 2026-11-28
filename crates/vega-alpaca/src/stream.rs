@@ -28,9 +28,10 @@ use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::{HeaderValue, header};
 use url::Url;
+use vega_app::secrets::Credentials;
 use vega_domain::{Decimal, OccSymbol, Quote, QuoteUpdate, Timestamp};
 
-use crate::rest::{ApiKeys, OptionFeed};
+use crate::rest::OptionFeed;
 
 /// Most quote subscriptions Alpaca allows on one connection.
 pub const QUOTE_SUBSCRIPTION_LIMIT: usize = 1_000;
@@ -161,7 +162,7 @@ enum Ended {
 /// Alpaca's option quote stream. `Debug` never shows the keys.
 pub struct QuoteStream<C> {
     connector: C,
-    keys: ApiKeys,
+    keys: Credentials,
     config: StreamConfig,
     stats: Arc<StreamStats>,
 }
@@ -177,7 +178,7 @@ impl<C> fmt::Debug for QuoteStream<C> {
 }
 
 impl<C: Connector> QuoteStream<C> {
-    pub fn new(connector: C, keys: ApiKeys, config: StreamConfig) -> Self {
+    pub fn new(connector: C, keys: Credentials, config: StreamConfig) -> Self {
         Self {
             connector,
             keys,
@@ -375,7 +376,7 @@ where
         .map_err(|error| tracing::warn!(%error, "alpaca stream send failed"))
 }
 
-fn auth_frame(keys: &ApiKeys) -> Value {
+fn auth_frame(keys: &Credentials) -> Value {
     Value::Map(vec![
         ("action".into(), "auth".into()),
         ("key".into(), keys.key_id().into()),

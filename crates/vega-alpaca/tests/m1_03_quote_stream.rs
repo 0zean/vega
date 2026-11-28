@@ -19,7 +19,7 @@ use vega_alpaca::stream::{
     QUOTE_SUBSCRIPTION_LIMIT, QuoteStream, StreamConfig, StreamError, WebSocketConnector,
     select_quote_symbols,
 };
-use vega_alpaca::{ApiKeys, StreamStats};
+use vega_alpaca::{Credentials, StreamStats};
 use vega_domain::{Decimal, OccSymbol, QuoteUpdate, Timestamp};
 
 const LEGS: [&str; 2] = ["UVXY261218C00025000", "UVXY270115C00030000"];
@@ -36,8 +36,8 @@ fn time(text: &str) -> Timestamp {
     Timestamp::from_str(text).unwrap()
 }
 
-fn keys() -> ApiKeys {
-    ApiKeys::new(KEY_ID, SECRET_KEY)
+fn keys() -> Credentials {
+    Credentials::new(KEY_ID, SECRET_KEY)
 }
 
 struct Running {

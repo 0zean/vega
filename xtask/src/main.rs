@@ -138,8 +138,10 @@ fn ensure_ui_dependencies() -> Result<(), String> {
     Ok(())
 }
 
-/// Speed budgets: ignored tests named `…_budget_…`, run in release mode.
-fn budgets() -> Result<(), String> {
+/// Checks that only mean something in a release build: ignored tests named
+/// `…_budget_…` (speed budgets) or `…_release_…` (release-only behaviour),
+/// run in release mode.
+fn release_checks() -> Result<(), String> {
     let status = cargo()
         .args([
             "test",
@@ -148,11 +150,12 @@ fn budgets() -> Result<(), String> {
             "--",
             "--ignored",
             "_budget_",
+            "_release_",
         ])
         .status()
-        .map_err(|e| format!("could not run the budget tests: {e}"))?;
+        .map_err(|e| format!("could not run the release checks: {e}"))?;
     if !status.success() {
-        return Err("a speed budget was missed".to_string());
+        return Err("a release check failed (speed budget or release-only behaviour)".to_string());
     }
     Ok(())
 }
@@ -214,8 +217,8 @@ fn verify(full: bool) -> Result<(), String> {
     if full {
         eprintln!("xtask: verify › goldens");
         goldens::run(true)?;
-        eprintln!("xtask: verify › budgets");
-        budgets()?;
+        eprintln!("xtask: verify › release (budgets and release-only checks)");
+        release_checks()?;
     }
     eprintln!("xtask: verify passed");
     Ok(())

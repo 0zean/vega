@@ -10,6 +10,7 @@ pub mod commands;
 pub mod dto;
 pub mod fixtures;
 pub mod payload;
+pub mod secrets;
 
 use commands::{Shell, SystemClock};
 use dto::{AnalyzeRequest, FixtureView, IpcError};

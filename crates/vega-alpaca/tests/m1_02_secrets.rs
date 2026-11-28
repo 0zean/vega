@@ -13,7 +13,7 @@ use std::io::Write;
 use std::sync::{Arc, Mutex};
 
 use support::*;
-use vega_alpaca::ApiKeys;
+use vega_alpaca::Credentials;
 
 #[derive(Clone, Default)]
 struct Captured(Arc<Mutex<Vec<u8>>>);
@@ -68,7 +68,7 @@ async fn m1_02_debug_output_and_logs_contain_neither_key() {
     printed.push(format!("{refused:?}"));
     printed.push(refused.to_string());
     printed.extend(server.received().iter().map(|r| format!("{r:?}")));
-    printed.push(format!("{:?}", ApiKeys::new(KEY_ID, SECRET_KEY)));
+    printed.push(format!("{:?}", Credentials::new(KEY_ID, SECRET_KEY)));
 
     let logs = String::from_utf8(logs.0.lock().unwrap().clone()).unwrap();
     assert!(

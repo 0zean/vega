@@ -17,7 +17,7 @@ use tokio::task::JoinSet;
 use url::Url;
 use vega_alpaca::http::ReqwestTransport;
 use vega_alpaca::limiter::RateLimiter;
-use vega_alpaca::{ApiKeys, RestClient, RestConfig, RestError};
+use vega_alpaca::{Credentials, RestClient, RestConfig, RestError};
 
 fn seconds(received: &[Received]) -> Vec<f64> {
     received.iter().map(|r| r.at.as_secs_f64()).collect()
@@ -409,7 +409,7 @@ async fn m1_02_reqwest_transport_puts_headers_and_query_on_the_wire() {
     let transport = ReqwestTransport::new(Duration::from_secs(10)).unwrap();
     let client = RestClient::new(
         transport,
-        ApiKeys::new(KEY_ID, SECRET_KEY),
+        Credentials::new(KEY_ID, SECRET_KEY),
         RestConfig::new(base.clone(), base),
     );
     let listing = client.option_chain(&uvxy()).await.unwrap();

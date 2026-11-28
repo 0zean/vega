@@ -14,5 +14,6 @@ pub use mapping::{
     AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page, Problem,
     VendorGreeks,
 };
-pub use rest::{ApiKeys, Listing, OptionFeed, RestClient, RestConfig, RestError};
+pub use rest::{Listing, OptionFeed, RestClient, RestConfig, RestError};
 pub use stream::{QuoteStream, StreamConfig, StreamError, StreamStats};
+pub use vega_app::secrets::Credentials;

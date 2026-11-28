@@ -5,7 +5,8 @@ use std::num::NonZeroU32;
 use std::time::Duration;
 
 use url::Url;
-use vega_domain::{NaiveDate, Symbol};
+use vega_app::secrets::Credentials;
+use vega_domain::{Environment, NaiveDate, Symbol};
 
 use crate::http::{Header, HttpRequest, Transport};
 use crate::limiter::RateLimiter;
@@ -20,35 +21,6 @@ const SECRET_KEY_HEADER: &str = "APCA-API-SECRET-KEY";
 const SNAPSHOT_PAGE_LIMIT: u32 = 1_000;
 /// Most contracts Alpaca returns per page.
 const CONTRACT_PAGE_LIMIT: u32 = 10_000;
-
-/// An API key pair. Never printed: `Debug` shows `***`, and there is no
-/// `Display` or `Serialize`.
-#[derive(Clone)]
-pub struct ApiKeys {
-    key_id: String,
-    secret_key: String,
-}
-
-impl ApiKeys {
-    pub fn new(key_id: impl Into<String>, secret_key: impl Into<String>) -> Self {
-        Self {
-            key_id: key_id.into(),
-            secret_key: secret_key.into(),
-        }
-    }
-    pub(crate) fn key_id(&self) -> &str {
-        &self.key_id
-    }
-    pub(crate) fn secret_key(&self) -> &str {
-        &self.secret_key
-    }
-}
-
-impl fmt::Debug for ApiKeys {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str("ApiKeys(***)")
-    }
-}
 
 /// Which option quote feed to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -90,6 +62,14 @@ pub struct RestConfig {
 }
 
 impl RestConfig {
+    /// Alpaca's production hosts, with the trading host for `environment`.
+    pub fn alpaca(environment: Environment) -> Self {
+        Self::new(
+            Url::parse(DATA_URL).expect("a valid URL"),
+            trading_url(environment),
+        )
+    }
+
     pub fn new(data_url: Url, trading_url: Url) -> Self {
         let nz = |n| NonZeroU32::new(n).expect("non-zero");
         Self {
@@ -152,7 +132,7 @@ enum Api {
 /// The Alpaca REST client. `Debug` shows the configuration but never the keys.
 pub struct RestClient<T> {
     transport: T,
-    keys: ApiKeys,
+    keys: Credentials,
     config: RestConfig,
     data_limiter: RateLimiter,
     trading_limiter: RateLimiter,
@@ -168,7 +148,7 @@ impl<T> fmt::Debug for RestClient<T> {
 }
 
 impl<T: Transport> RestClient<T> {
-    pub fn new(transport: T, keys: ApiKeys, config: RestConfig) -> Self {
+    pub fn new(transport: T, keys: Credentials, config: RestConfig) -> Self {
         Self {
             data_limiter: RateLimiter::per_minute(config.data_per_minute),
             trading_limiter: RateLimiter::per_minute(config.trading_per_minute),
@@ -326,12 +306,12 @@ impl<T: Transport> RestClient<T> {
             headers: vec![
                 Header {
                     name: KEY_ID_HEADER,
-                    value: self.keys.key_id.clone(),
+                    value: self.keys.key_id().to_string(),
                     sensitive: true,
                 },
                 Header {
                     name: SECRET_KEY_HEADER,
-                    value: self.keys.secret_key.clone(),
+                    value: self.keys.secret_key().to_string(),
                     sensitive: true,
                 },
             ],
@@ -346,4 +326,17 @@ fn error_message(body: &str) -> String {
         .ok()
         .and_then(|v| v.get("message")?.as_str().map(str::to_string))
         .unwrap_or_else(|| body.chars().take(200).collect())
+}
+
+/// Alpaca's market-data host, the same for paper and live.
+pub const DATA_URL: &str = "https://data.alpaca.markets";
+
+/// The trading host for `environment`. Paper and live take different keys,
+/// so a paper key sent to the live host is refused rather than obeyed.
+pub fn trading_url(environment: Environment) -> Url {
+    let url = match environment {
+        Environment::Paper => "https://paper-api.alpaca.markets",
+        Environment::Live => "https://api.alpaca.markets",
+    };
+    Url::parse(url).expect("a valid URL")
 }

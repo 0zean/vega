@@ -5,7 +5,7 @@ use std::sync::Mutex;
 
 use tokio::sync::oneshot;
 use vega_app::analysis::Analysis;
-use vega_app::ports::{AnalysisSink, ChainSource, Clock, PortError};
+use vega_app::ports::{AnalysisSink, ChainSource, Clock, PortError, SecretStore};
 use vega_domain::{ChainSnapshot, Expiry, Symbol, Timestamp};
 
 /// A clock that always reads the same instant.
@@ -135,5 +135,45 @@ impl AnalysisSink for RecordingSink {
             .lock()
             .expect("the sink is never poisoned")
             .push(analysis.clone());
+    }
+}
+
+/// A [`SecretStore`] in memory. `Debug` shows the keys, never the values.
+#[derive(Default)]
+pub struct MemorySecretStore {
+    values: Mutex<std::collections::BTreeMap<String, String>>,
+}
+
+impl MemorySecretStore {
+    /// The keys held, in order.
+    pub fn keys(&self) -> Vec<String> {
+        self.values.lock().unwrap().keys().cloned().collect()
+    }
+}
+
+impl std::fmt::Debug for MemorySecretStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("MemorySecretStore")
+            .field("keys", &self.keys())
+            .finish()
+    }
+}
+
+impl SecretStore for MemorySecretStore {
+    fn get(&self, key: &str) -> Result<Option<String>, PortError> {
+        Ok(self.values.lock().unwrap().get(key).cloned())
+    }
+
+    fn set(&self, key: &str, value: &str) -> Result<(), PortError> {
+        self.values
+            .lock()
+            .unwrap()
+            .insert(key.to_string(), value.to_string());
+        Ok(())
+    }
+
+    fn delete(&self, key: &str) -> Result<(), PortError> {
+        self.values.lock().unwrap().remove(key);
+        Ok(())
     }
 }

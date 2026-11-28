@@ -5,6 +5,7 @@
 pub mod analysis;
 pub mod market;
 pub mod ports;
+pub mod secrets;
 pub mod service;
 
 /// Why a use case did not produce a result.

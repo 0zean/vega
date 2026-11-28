@@ -50,3 +50,13 @@ pub trait AnalysisSink {
 pub trait SnapshotSink {
     fn publish(&self, snapshot: Arc<ChainSnapshot>);
 }
+
+/// Somewhere to keep secrets: the operating system's keychain in the app.
+///
+/// Values are returned as given and must never be logged. Deleting a key
+/// that is not there succeeds.
+pub trait SecretStore: Send + Sync {
+    fn get(&self, key: &str) -> Result<Option<String>, PortError>;
+    fn set(&self, key: &str, value: &str) -> Result<(), PortError>;
+    fn delete(&self, key: &str) -> Result<(), PortError>;
+}

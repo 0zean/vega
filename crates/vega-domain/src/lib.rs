@@ -7,6 +7,7 @@
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
 mod chain;
+mod environment;
 mod error;
 mod money;
 mod occ;
@@ -21,6 +22,7 @@ pub use chrono::{NaiveDate, TimeDelta};
 pub use rust_decimal::Decimal;
 
 pub use chain::{ChainEntry, ChainError, ChainRow, ChainSide, ChainSnapshot, ExpirySlice};
+pub use environment::Environment;
 pub use error::DomainError;
 pub use money::{Money, Multiplier, Price};
 pub use occ::{OccError, OccSymbol};

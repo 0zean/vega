@@ -14,7 +14,7 @@ use std::time::Duration;
 use tokio::time::Instant;
 use url::Url;
 use vega_alpaca::http::{HttpRequest, HttpResponse, Transport, TransportError};
-use vega_alpaca::{ApiKeys, RestClient, RestConfig};
+use vega_alpaca::{Credentials, RestClient, RestConfig};
 use vega_domain::{NaiveDate, Symbol};
 
 /// What the server does with one request.
@@ -138,7 +138,11 @@ pub fn config() -> RestConfig {
 }
 
 pub fn client(server: &MockServer) -> RestClient<MockServer> {
-    RestClient::new(server.clone(), ApiKeys::new(KEY_ID, SECRET_KEY), config())
+    RestClient::new(
+        server.clone(),
+        Credentials::new(KEY_ID, SECRET_KEY),
+        config(),
+    )
 }
 
 pub fn uvxy() -> Symbol {
