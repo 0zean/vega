@@ -13,7 +13,11 @@ path = "src/lib.rs"
 
 [dependencies]
 chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+# New York time for the archive schedule; the same version vega-domain uses.
+chrono-tz = "0.10.4"
 keyring = "4.2.0"
+# SQLite compiled in, so the app needs no system library.
+rusqlite = { version = "0.43.0", features = ["bundled"] }
 serde = { version = "1.0.229", features = ["derive"] }
 serde_json = { version = "1.0.154", features = ["float_roundtrip"] }
 tauri = { version = "2.12.7", features = [] }
@@ -23,9 +27,12 @@ vega-analytics = { version = "0.1.0", path = "../../../crates/vega-analytics" }
 vega-alpaca = { version = "0.1.0", path = "../../../crates/vega-alpaca" }
 vega-app = { version = "0.1.0", path = "../../../crates/vega-app" }
 vega-domain = { version = "0.1.0", path = "../../../crates/vega-domain" }
+tokio = { version = "1.54.1", default-features = false, features = ["time"] }
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dev-dependencies]
+tempfile = "3.27.0"
 tokio = { version = "1.54.1", features = ["rt", "macros"] }
+vega-testkit = { path = "../../../crates/vega-testkit" }

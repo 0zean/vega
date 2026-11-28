@@ -37,6 +37,10 @@ impl<C: ChainSource, K: Clock, S: AnalysisSink> Analyzer<C, K, S> {
         &self.sink
     }
 
+    pub fn clock(&self) -> &K {
+        &self.clock
+    }
+
     /// Analyses `request` on a fresh chain and publishes the result, unless a
     /// newer request arrived meanwhile.
     pub async fn analyze_strategy(&self, request: &AnalysisRequest) -> Result<Analysis, AppError> {

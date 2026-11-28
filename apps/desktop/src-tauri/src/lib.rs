@@ -5,6 +5,7 @@
 //! logic lives in [`commands`] as plain functions; the Tauri wrappers here
 //! only adapt types.
 
+pub mod archive;
 pub mod bindings;
 pub mod codegen;
 pub mod commands;
@@ -12,11 +13,13 @@ pub mod dto;
 pub mod fixtures;
 pub mod payload;
 pub mod secrets;
+pub mod store;
 
 use std::time::Duration;
 
 use commands::{Shell, SystemClock};
 use dto::{AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, IpcError};
+use tauri::Manager;
 use tauri::ipc::Response;
 use vega_alpaca::http::ReqwestTransport;
 use vega_alpaca::{RestClient, RestConfig};
@@ -82,12 +85,59 @@ fn connect_account(environment: Environment) -> Option<Account> {
     }
 }
 
+/// The archive's file, in the app's data folder.
+const ARCHIVE_FILE: &str = "vega.sqlite";
+
+/// Opens the archive and runs its job for as long as the app is open. A
+/// failure to open it is reported once and the app carries on without one.
+fn start_archive(app: tauri::AppHandle) {
+    let opened = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            store::Archive::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string())
+        });
+    let archive = match opened {
+        Ok(archive) => std::sync::Mutex::new(archive),
+        Err(e) => {
+            eprintln!("vega: the snapshot archive could not be opened: {e}");
+            return;
+        }
+    };
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let shell = app.state::<AppShell>();
+            for outcome in archive::run_due(&shell, &archive).await {
+                match outcome {
+                    archive::JobOutcome::Archived {
+                        underlying,
+                        day,
+                        archived,
+                    } => eprintln!("vega: archived {underlying} for {day}: {archived:?}"),
+                    archive::JobOutcome::Failed {
+                        underlying,
+                        day,
+                        message,
+                    } => eprintln!("vega: archiving {underlying} for {day} failed: {message}"),
+                }
+            }
+            tokio::time::sleep(archive::TICK).await;
+        }
+    });
+}
+
 /// Starts the app, on paper.
 pub fn run() {
     let environment = Environment::default();
     let shell = Shell::with_account(SystemClock, environment, connect_account(environment));
     tauri::Builder::default()
         .manage(shell)
+        .setup(|app| {
+            start_archive(app.handle().clone());
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             load_fixture,
             analyze,

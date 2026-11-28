@@ -93,6 +93,20 @@ impl<K: Clock, A> Shell<K, A> {
     pub fn fixtures(&self) -> &Fixtures {
         &self.fixtures
     }
+
+    pub fn clock(&self) -> &K {
+        self.analyzer.clock()
+    }
+
+    /// The brokerage connection, if API keys are saved.
+    pub fn account(&self) -> Option<&A> {
+        self.account.as_ref()
+    }
+
+    /// The live chains loaded so far, shared by the drawer and the archive.
+    pub fn live(&self) -> &LiveChains {
+        &self.live
+    }
 }
 
 /// The environment, and the account's balances if keys are saved for it.
