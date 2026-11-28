@@ -8,9 +8,11 @@ pub mod http;
 pub mod limiter;
 pub mod mapping;
 pub mod rest;
+pub mod stream;
 
 pub use mapping::{
     AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page, Problem,
     VendorGreeks,
 };
 pub use rest::{ApiKeys, Listing, OptionFeed, RestClient, RestConfig, RestError};
+pub use stream::{QuoteStream, StreamConfig, StreamError, StreamStats};

@@ -25,7 +25,7 @@ pub use error::DomainError;
 pub use money::{Money, Multiplier, Price};
 pub use occ::{OccError, OccSymbol};
 pub use quantity::Quantity;
-pub use quote::{Quote, QuoteQuality, Timestamp, market_date};
+pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, market_date};
 pub use stat::{Reason, Stat};
 pub use strategy::{Contract, Deliverable, Instrument, Leg, Strategy, StrategyError};
 pub use symbol::Symbol;

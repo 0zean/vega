@@ -36,6 +36,12 @@ impl ApiKeys {
             secret_key: secret_key.into(),
         }
     }
+    pub(crate) fn key_id(&self) -> &str {
+        &self.key_id
+    }
+    pub(crate) fn secret_key(&self) -> &str {
+        &self.secret_key
+    }
 }
 
 impl fmt::Debug for ApiKeys {
@@ -54,7 +60,7 @@ pub enum OptionFeed {
 }
 
 impl OptionFeed {
-    fn as_str(self) -> &'static str {
+    pub(crate) fn as_str(self) -> &'static str {
         match self {
             Self::Opra => "opra",
             Self::Indicative => "indicative",

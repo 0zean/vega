@@ -4,7 +4,7 @@ use chrono::{DateTime, TimeDelta, Utc};
 use rust_decimal::Decimal;
 use serde::{Deserialize, Serialize};
 
-use crate::{DomainError, Price, Stat};
+use crate::{DomainError, OccSymbol, Price, Stat};
 
 /// A point in time, in UTC.
 pub type Timestamp = DateTime<Utc>;
@@ -110,4 +110,11 @@ impl Quote {
 /// after 19:00 or 20:00 New York time.
 pub fn market_date(at: Timestamp) -> chrono::NaiveDate {
     at.with_timezone(&chrono_tz::America::New_York).date_naive()
+}
+
+/// A new quote for one contract, as a stream delivers it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct QuoteUpdate {
+    pub symbol: OccSymbol,
+    pub quote: Quote,
 }
