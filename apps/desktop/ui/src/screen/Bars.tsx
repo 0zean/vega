@@ -5,19 +5,25 @@ import { legLabel } from "./stats";
 /** Underlying, price, where the data comes from, and the drawers. */
 export function SymbolBar({
   fixture,
+  live,
   chainOpen,
   onChain,
 }: {
   fixture: FixtureView;
+  /** The analysis shown, when it is of live legs. */
+  live: AnalysisView | null;
   chainOpen: boolean;
   onChain: () => void;
 }) {
+  const asOf = live?.assumptions.asOf ?? "";
   return (
     <header className="symbol-bar">
-      <span className="symbol">{fixture.underlying}</span>
-      <span className="spot">{fixture.spot.toFixed(2)}</span>
-      <span className="muted">as of {fixture.asOfDate} 16:00 ET</span>
-      <span className="source">Offline · synthetic fixture</span>
+      <span className="symbol">{live ? live.underlying : fixture.underlying}</span>
+      <span className="spot">{(live ? live.spot : fixture.spot).toFixed(2)}</span>
+      <span className="muted">
+        {live ? `as of ${asOf.slice(0, 10)} ${asOf.slice(11, 16)} UTC` : `as of ${fixture.asOfDate} 16:00 ET`}
+      </span>
+      <span className="source">{live ? "Live chain" : "Offline · synthetic fixture"}</span>
       <button type="button" className="drawer-toggle" aria-pressed={chainOpen} onClick={onChain}>
         Chain
       </button>
@@ -25,13 +31,13 @@ export function SymbolBar({
   );
 }
 
-/** Legs added from the live chain. They are not analysed until M1-12. */
+/** Legs added from the live chain: while there are any, they are what is analysed. */
 function DraftLegs({ draft, onClear }: { draft: Draft; onClear: () => void }) {
   if (draft.legs.length === 0) return null;
   return (
     <div className="draft">
       <span className="muted">{draft.underlying} live</span>
-      <ul className="legs" aria-label="Live legs" title="Live legs are not analysed yet (M1-12)">
+      <ul className="legs" aria-label="Live legs" title="Analysed on the chain last loaded, entered at mid">
         {draft.legs.map(({ symbol, leg }) => (
           <li key={symbol} className={leg.quantity < 0 ? "chip short" : "chip long"}>
             {legLabel(leg)}
@@ -44,6 +50,9 @@ function DraftLegs({ draft, onClear }: { draft: Draft; onClear: () => void }) {
     </div>
   );
 }
+
+/** The template picker's entry while live legs are analysed. */
+const LIVE = "live";
 
 /** Template picker, one chip per leg, and any legs added from the chain. */
 export function StrategyBar({
@@ -63,7 +72,16 @@ export function StrategyBar({
 }) {
   return (
     <div className="strategy-bar">
-      <select aria-label="Template" value={preset} onChange={(e) => onPreset(e.target.value)}>
+      <select
+        aria-label="Template"
+        value={draft.legs.length > 0 ? LIVE : preset}
+        onChange={(e) => onPreset(e.target.value)}
+      >
+        {draft.legs.length > 0 && (
+          <option value={LIVE} disabled>
+            Live legs
+          </option>
+        )}
         {fixture.presets.map((p) => (
           <option key={p.id} value={p.id}>
             {p.label}

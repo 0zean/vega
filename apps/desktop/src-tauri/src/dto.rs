@@ -20,14 +20,41 @@ use vega_domain::{
 
 use crate::fixtures::Fixture;
 
-/// Asks for an analysis of one preset on one fixture.
+/// Asks for an analysis of a strategy from `source`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeRequest {
-    pub fixture: String,
-    pub preset: String,
+    pub source: AnalysisSource,
     /// Calendar days after the chain's date to evaluate on; 0 is today.
     pub evaluate_days: u32,
+}
+
+/// Where the strategy and its chain come from.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum AnalysisSource {
+    /// One of an offline fixture's presets, at the preset's own entry.
+    Fixture { fixture: String, preset: String },
+    /// Explicit legs on the live chain last loaded for `underlying`,
+    /// entered at the chain's mids.
+    Live {
+        underlying: String,
+        legs: Vec<LegRequest>,
+    },
+}
+
+/// One leg of a live strategy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LegRequest {
+    /// The OCC symbol, as the chain drawer shows it.
+    pub symbol: String,
+    /// Contracts, signed: negative is short.
+    pub quantity: i32,
 }
 
 /// A strategy the UI can offer on a fixture.
@@ -211,8 +238,8 @@ pub enum ExpectedMoveView {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisView {
-    pub fixture: String,
-    pub preset: String,
+    /// The request's source, echoed.
+    pub source: AnalysisSource,
     pub underlying: String,
     pub spot: f64,
     pub legs: Vec<LegView>,
@@ -247,8 +274,7 @@ impl AnalysisView {
     pub fn of(analysis: &Analysis, strategy: &Strategy, request: &AnalyzeRequest) -> Self {
         let a = &analysis.assumptions;
         Self {
-            fixture: request.fixture.clone(),
-            preset: request.preset.clone(),
+            source: request.source.clone(),
             underlying: analysis.underlying.to_string(),
             spot: analysis.spot.as_f64(),
             legs: LegView::all(strategy),

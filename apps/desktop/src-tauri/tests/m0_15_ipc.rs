@@ -19,7 +19,7 @@ async fn m0_15_handlers_return_the_use_case_results() {
         let (view, curves): (AnalysisView, _) = payload::decode_message(&bytes).unwrap();
 
         // The same request straight through M0-14's pure function.
-        let resolved = commands::resolve(&shell, &request).unwrap();
+        let resolved = commands::resolve(&shell, &request).unwrap().request;
         let chain = &shell.fixtures().get("test").unwrap().chain;
         let expected = analyze(&resolved, chain, chain.as_of()).unwrap();
         assert_eq!(
@@ -105,8 +105,7 @@ fn m0_15_load_fixture_lists_presets() {
 
 #[tokio::test]
 async fn m0_15_errors_cross_as_tagged_json() {
-    let mut unknown = request("iron_condor");
-    unknown.preset = "butterfly".into();
+    let unknown = request("butterfly");
     let error = commands::analyze(&fixture_shell(), &unknown)
         .await
         .unwrap_err();

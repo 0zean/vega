@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import { App } from "../src/App";
+import { sameSource } from "../src/chain/rows";
 import {
   type AccountView,
   type AnalyzeRequest,
@@ -43,8 +44,9 @@ const BASE: Record<string, DecodedAnalysis> = {
 
 /** What the shell would answer: the fixture payload, re-dated. */
 function answer(request: AnalyzeRequest): DecodedAnalysis {
-  const base = BASE[request.preset];
-  if (!base) throw new Error(`no fixture payload for ${request.preset}`);
+  const preset = request.source.kind === "fixture" ? request.source.preset : "live";
+  const base = BASE[preset];
+  if (!base) throw new Error(`no fixture payload for ${preset}`);
   const date = new Date(Date.UTC(2026, 10, 18 + request.evaluateDays));
   return {
     curves: base.curves,
@@ -136,7 +138,8 @@ describe("main screen", () => {
 
     for (const days of [10, 20, 30]) fireEvent.change(slider, { target: { value: String(days) } });
     expect(requests.map((r) => r.evaluateDays)).toEqual([0, 10, 20, 30]);
-    expect(requests.every((r) => r.preset === "iron_condor" && r.fixture === "test")).toBe(true);
+    const condor = { kind: "fixture", fixture: "test", preset: "iron_condor" } as const;
+    expect(requests.every((r) => sameSource(r.source, condor))).toBe(true);
 
     // The newest answer arrives first; the older two resolve late.
     const [ten, twenty, thirty] = pending.splice(0);

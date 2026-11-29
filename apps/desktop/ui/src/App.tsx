@@ -1,6 +1,6 @@
-import { useCallback, useEffect, useRef, useState } from "react";
-import type { FixtureView } from "./bindings";
-import { addLeg, type Draft, EMPTY_DRAFT } from "./chain/rows";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import type { AnalysisSource, FixtureView } from "./bindings";
+import { addLeg, analysisSource, type Draft, EMPTY_DRAFT, sameSource } from "./chain/rows";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
 import { DateControl, StrategyBar, SymbolBar } from "./screen/Bars";
@@ -25,9 +25,23 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const latest = useRef(0);
 
+  // Changing the live legs starts the date control again from today.
   const onLeg = useCallback((c: LegClick) => {
     setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
+    setDays(0);
   }, []);
+  const clearDraft = useCallback(() => {
+    setDraft(EMPTY_DRAFT);
+    setDays(0);
+  }, []);
+  // Picking a template leaves the live legs for the fixture's strategy.
+  const onPreset = useCallback(
+    (id: string) => {
+      setPreset(id);
+      if (draft.legs.length > 0) clearDraft();
+    },
+    [draft, clearDraft],
+  );
 
   // The account is independent of the chart: a failure here never blocks it.
   useEffect(() => {
@@ -47,10 +61,13 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
     );
   }, [ipc, fixtureId]);
 
+  // Live legs, while there are any, replace the fixture's preset.
+  const source = useMemo(() => analysisSource(draft, fixture, preset), [draft, fixture, preset]);
+
   const request = useCallback(
-    (fixture: FixtureView, preset: string, days: number) => {
+    (source: AnalysisSource, days: number) => {
       const id = ++latest.current;
-      ipc.analyze({ fixture: fixture.id, preset, evaluateDays: days }).then(
+      ipc.analyze({ source, evaluateDays: days }).then(
         (result) => {
           if (id !== latest.current) return;
           setAnalysis(result);
@@ -59,6 +76,8 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
         (e: unknown) => {
           if (id !== latest.current || isSuperseded(e)) return;
           setError(describe(e));
+          // Never leave another strategy's chart under this one's error.
+          setAnalysis((shown) => (shown && sameSource(shown.view.source, source) ? shown : null));
         },
       );
     },
@@ -66,8 +85,8 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   );
 
   useEffect(() => {
-    if (fixture && preset) request(fixture, preset, days);
-  }, [fixture, preset, days, request]);
+    if (source) request(source, days);
+  }, [source, days, request]);
 
   if (!fixture) {
     return <main className="app loading">{error ? <p role="alert">{error}</p> : "Loading…"}</main>;
@@ -76,14 +95,19 @@ export function App({ ipc, fixtureId = "test" }: { ipc: Ipc; fixtureId?: string 
   return (
     <main className="app">
       <TopBar state={account} />
-      <SymbolBar fixture={fixture} chainOpen={chainOpen} onChain={() => setChainOpen((o) => !o)} />
+      <SymbolBar
+        fixture={fixture}
+        live={view?.source.kind === "live" ? view : null}
+        chainOpen={chainOpen}
+        onChain={() => setChainOpen((o) => !o)}
+      />
       <StrategyBar
         fixture={fixture}
         preset={preset}
         view={view}
-        onPreset={setPreset}
+        onPreset={onPreset}
         draft={draft}
-        onClearDraft={() => setDraft(EMPTY_DRAFT)}
+        onClearDraft={clearDraft}
       />
       <div className="workspace">
         <section className="chart-panel" aria-label="Risk profile">

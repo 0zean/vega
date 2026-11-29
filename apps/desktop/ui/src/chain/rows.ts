@@ -2,7 +2,17 @@
 // window of it that is on screen. Pure functions, so the virtualisation is
 // tested without layout.
 
-import type { ChainView, ExpiryView, LegView, NonstandardView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+import type {
+  AnalysisSource,
+  ChainView,
+  ExpiryView,
+  FixtureView,
+  LegView,
+  NonstandardView,
+  QuoteCellView,
+  RightView,
+  StrikeRowView,
+} from "../bindings";
 
 export type ChainRow =
   | { kind: "expiry"; key: string; expiry: ExpiryView }
@@ -82,4 +92,24 @@ export function addLeg(
         ? legs.filter((l) => l !== existing)
         : legs.map((l) => (l === existing ? { ...l, leg: { ...l.leg, quantity: netted } } : l)),
   };
+}
+
+/**
+ * What to analyse: the live legs on their chain while there are any, or
+ * else the fixture's preset; `null` until the fixture has loaded.
+ */
+export function analysisSource(draft: Draft, fixture: FixtureView | null, preset: string): AnalysisSource | null {
+  if (draft.legs.length > 0) {
+    return {
+      kind: "live",
+      underlying: draft.underlying,
+      legs: draft.legs.map(({ symbol, leg }) => ({ symbol, quantity: leg.quantity })),
+    };
+  }
+  return fixture && preset ? { kind: "fixture", fixture: fixture.id, preset } : null;
+}
+
+/** True when two sources name the same strategy. */
+export function sameSource(a: AnalysisSource, b: AnalysisSource): boolean {
+  return JSON.stringify(a) === JSON.stringify(b);
 }

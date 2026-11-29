@@ -1,16 +1,21 @@
 //! Command handlers as plain functions of the shell state, so they can be
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
+use std::sync::Arc;
 use vega_analytics::baseline::{Rates, baseline};
-use vega_app::analysis::AnalysisRequest;
+
+use vega_app::analysis::{AnalysisRequest, Entry, MarketParams};
 use vega_app::chain::{ChainListing, LiveChains, Series};
 use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
 use vega_app::service::Analyzer;
-use vega_domain::{Environment, Symbol, TimeDelta, Timestamp, market_date};
+use vega_domain::{
+    ChainSnapshot, Environment, Leg, OccSymbol, Quantity, Stat, Strategy, Symbol, TimeDelta,
+    Timestamp, market_date,
+};
 
 use crate::dto::{
-    AccountView, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest, ChainView, FixtureView,
-    IpcError,
+    AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
+    ChainView, FixtureView, IpcError, LegRequest,
 };
 use crate::fixtures::Fixtures;
 use crate::payload;
@@ -171,42 +176,168 @@ pub fn load_fixture<K: Clock, A>(shell: &Shell<K, A>, name: &str) -> Result<Fixt
         .ok_or_else(|| not_found(name))
 }
 
-/// Builds the preset into a full analysis request.
+/// An analysis request, and the live chain it is to run on, if any.
+#[derive(Debug, Clone)]
+pub struct Resolved {
+    pub request: AnalysisRequest,
+    /// The live chain last loaded; `None` for a fixture, whose chain the
+    /// analyzer fetches.
+    pub live_chain: Option<Arc<ChainSnapshot>>,
+}
+
+/// Builds the request's source into a full analysis request. Every leg is
+/// checked here, so a refused leg stops the request before any analysis.
 pub fn resolve<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &AnalyzeRequest,
-) -> Result<AnalysisRequest, IpcError> {
+) -> Result<Resolved, IpcError> {
+    match &request.source {
+        AnalysisSource::Fixture { fixture, preset } => {
+            resolve_fixture(shell, fixture, preset, request.evaluate_days)
+        }
+        AnalysisSource::Live { underlying, legs } => {
+            resolve_live(shell, underlying, legs, request.evaluate_days)
+        }
+    }
+}
+
+fn evaluate_on(as_of: Timestamp, days: u32) -> Option<vega_domain::NaiveDate> {
+    Some(market_date(as_of) + TimeDelta::days(i64::from(days)))
+}
+
+fn resolve_fixture<K: Clock, A>(
+    shell: &Shell<K, A>,
+    fixture: &str,
+    preset: &str,
+    days: u32,
+) -> Result<Resolved, IpcError> {
     let fixture = shell
         .fixtures
-        .get(&request.fixture)
-        .ok_or_else(|| not_found(&request.fixture))?;
-    let preset = fixture
-        .preset(&request.preset)
-        .ok_or_else(|| not_found(&request.preset))?;
+        .get(fixture)
+        .ok_or_else(|| not_found(fixture))?;
+    let preset = fixture.preset(preset).ok_or_else(|| not_found(preset))?;
     let strategy = preset
         .template
         .build(&fixture.chain)
-        .map_err(|e| IpcError::Invalid {
-            message: e.to_string(),
-        })?;
-    let today = market_date(fixture.chain.as_of());
-    Ok(AnalysisRequest {
-        strategy,
-        entry: preset.entry,
-        market: fixture.market,
-        stale_after: STALE_AFTER,
-        evaluate_on: Some(today + TimeDelta::days(i64::from(request.evaluate_days))),
+        .map_err(|e| invalid(e.to_string()))?;
+    Ok(Resolved {
+        request: AnalysisRequest {
+            strategy,
+            entry: preset.entry,
+            market: fixture.market,
+            stale_after: STALE_AFTER,
+            evaluate_on: evaluate_on(fixture.chain.as_of(), days),
+        },
+        live_chain: None,
     })
 }
 
-/// Analyses a preset and encodes the result as an analysis message.
+fn invalid(message: impl Into<String>) -> IpcError {
+    IpcError::Invalid {
+        message: message.into(),
+    }
+}
+
+/// Explicit legs on the live chain last loaded for `underlying`, entered at
+/// mid, with the vol M1-09 measures at their expiry.
+fn resolve_live<K, A>(
+    shell: &Shell<K, A>,
+    underlying: &str,
+    legs: &[LegRequest],
+    days: u32,
+) -> Result<Resolved, IpcError> {
+    let underlying =
+        Symbol::parse(underlying.trim()).map_err(|e| invalid(format!("{underlying}: {e}")))?;
+    let chain = shell
+        .live
+        .latest(&underlying)
+        .ok_or_else(|| IpcError::Data {
+            message: format!("no live chain is loaded for {underlying}; open the chain first"),
+        })?;
+    if legs.is_empty() {
+        return Err(invalid("there are no legs to analyse"));
+    }
+    let legs = legs
+        .iter()
+        .map(|leg| live_leg(&chain, &underlying, leg))
+        .collect::<Result<Vec<_>, _>>()?;
+    let strategy = Strategy::new(legs).map_err(|e| invalid(e.to_string()))?;
+    let expiry = match strategy.expiries()[..] {
+        [expiry] => expiry,
+        _ => {
+            return Err(invalid("legs on more than one expiry are not analysed yet"));
+        }
+    };
+
+    let figures = baseline(&chain, LIVE_RATES, STALE_AFTER);
+    let atm = figures
+        .expiries
+        .iter()
+        .find(|e| e.expiry == expiry)
+        .map(|e| e.atm_iv.clone())
+        .unwrap_or_else(|| Stat::unavailable("no_such_expiry"));
+    let vol = match atm {
+        Stat::Value(atm) => atm.vol,
+        Stat::Unavailable(reason) => {
+            return Err(invalid(format!(
+                "{expiry} has no at-the-money implied vol to analyse with ({})",
+                reason.code()
+            )));
+        }
+    };
+    Ok(Resolved {
+        request: AnalysisRequest {
+            strategy,
+            entry: Entry::Mid,
+            market: MarketParams {
+                vol,
+                rate: LIVE_RATES.rate,
+                carry_yield: LIVE_RATES.carry_yield,
+            },
+            stale_after: STALE_AFTER,
+            evaluate_on: evaluate_on(chain.as_of(), days),
+        },
+        live_chain: Some(chain),
+    })
+}
+
+/// One requested leg as a leg on a contract of `chain`, or why not.
+fn live_leg(chain: &ChainSnapshot, underlying: &Symbol, leg: &LegRequest) -> Result<Leg, IpcError> {
+    let symbol =
+        OccSymbol::parse(&leg.symbol).map_err(|e| invalid(format!("{}: {e}", leg.symbol)))?;
+    if symbol.root() != underlying {
+        return Err(invalid(if symbol.is_adjusted_root() {
+            format!(
+                "{symbol} is an adjusted series: it does not deliver 100 shares, so it is not analysed"
+            )
+        } else {
+            format!("{symbol} is not an option on {underlying}")
+        }));
+    }
+    let row = chain
+        .get(symbol.expiry(), symbol.strike(), symbol.right())
+        .ok_or_else(|| {
+            invalid(format!(
+                "{symbol} is not in the {underlying} chain as of {}",
+                chain.as_of().format("%Y-%m-%d %H:%M UTC")
+            ))
+        })?;
+    let quantity = Quantity::new(leg.quantity).map_err(|e| invalid(format!("{symbol}: {e}")))?;
+    Ok(Leg::option(row.contract.clone(), quantity))
+}
+
+/// Analyses the request's strategy and encodes the result as an analysis
+/// message.
 pub async fn analyze<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &AnalyzeRequest,
 ) -> Result<Vec<u8>, IpcError> {
     let resolved = resolve(shell, request)?;
-    let analysis = shell.analyzer.analyze_strategy(&resolved).await?;
-    let view = AnalysisView::of(&analysis, &resolved.strategy, request);
+    let analysis = match &resolved.live_chain {
+        None => shell.analyzer.analyze_strategy(&resolved.request).await?,
+        Some(chain) => shell.analyzer.analyze_on(&resolved.request, chain)?,
+    };
+    let view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
     payload::encode_message(
         &view,
         &[
@@ -216,7 +347,5 @@ pub async fn analyze<K: Clock, A>(
             &analysis.density,
         ],
     )
-    .map_err(|e| IpcError::Invalid {
-        message: e.to_string(),
-    })
+    .map_err(|e| invalid(e.to_string()))
 }

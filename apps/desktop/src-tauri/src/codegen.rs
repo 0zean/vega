@@ -11,7 +11,9 @@ use vega_domain::{Environment, Symbol, Timestamp};
 
 use crate::bindings;
 use crate::commands::{self, Shell};
-use crate::dto::{AccountView, AnalyzeRequest, ChainRequest, ChainView};
+use crate::dto::{
+    AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, LegRequest,
+};
 use crate::payload;
 
 /// A clock stopped at one instant, so generated payloads are reproducible.
@@ -93,19 +95,61 @@ pub fn fixture_broker() -> FixedBroker {
     }
 }
 
-/// What `load_chain` answers for the fixture chain, adjusted series included.
-pub fn chain_view() -> ChainView {
-    let shell = Shell::with_account(
-        StoppedClock(fixture_as_of()),
+/// A paper shell on the fixture broker, before any chain is loaded. Its
+/// clock reads the broker's chain time.
+pub fn live_shell() -> Shell<StoppedClock, FixedBroker> {
+    Shell::with_account(
+        StoppedClock(fixture_chain_listing().as_of),
         Environment::Paper,
         Some(fixture_broker()),
-    );
-    let request = ChainRequest {
+    )
+}
+
+/// The chain drawer's request for the fixture chain, adjusted series
+/// included.
+pub fn chain_request() -> ChainRequest {
+    ChainRequest {
         underlying: "UVXY".into(),
         include_nonstandard: true,
-    };
-    tauri::async_runtime::block_on(commands::load_chain(&shell, &request))
+    }
+}
+
+/// What `load_chain` answers for the fixture chain, adjusted series included.
+pub fn chain_view() -> ChainView {
+    tauri::async_runtime::block_on(commands::load_chain(&live_shell(), &chain_request()))
         .expect("the fixture broker lists UVXY")
+}
+
+/// The live legs the UI fixture analyses: a Dec-18 25/30 call spread.
+pub const LIVE_LEGS: &[(&str, i32)] = &[("UVXY261218C00025000", 1), ("UVXY261218C00030000", -1)];
+
+/// The analyze request for `legs` on the live UVXY chain, today.
+pub fn live_request(legs: &[(&str, i32)]) -> AnalyzeRequest {
+    AnalyzeRequest {
+        source: AnalysisSource::Live {
+            underlying: "UVXY".into(),
+            legs: legs
+                .iter()
+                .map(|&(symbol, quantity)| LegRequest {
+                    symbol: symbol.into(),
+                    quantity,
+                })
+                .collect(),
+        },
+        evaluate_days: 0,
+    }
+}
+
+/// The analysis message for [`LIVE_LEGS`] after the chain drawer loads.
+pub fn live_analysis() -> Vec<u8> {
+    let shell = live_shell();
+    tauri::async_runtime::block_on(async {
+        commands::load_chain(&shell, &chain_request())
+            .await
+            .expect("the fixture broker lists UVXY");
+        commands::analyze(&shell, &live_request(LIVE_LEGS)).await
+    })
+    .expect("the fixture call spread analyses")
 }
 
 /// What `load_account` answers for the fixture account on paper.
@@ -144,8 +188,10 @@ pub fn fixture_shell() -> Shell<StoppedClock> {
 /// The analyze request for a preset on the `test` fixture, today.
 pub fn request(preset: &str) -> AnalyzeRequest {
     AnalyzeRequest {
-        fixture: "test".into(),
-        preset: preset.into(),
+        source: AnalysisSource::Fixture {
+            fixture: "test".into(),
+            preset: preset.into(),
+        },
         evaluate_days: 0,
     }
 }
@@ -189,6 +235,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/f2_analysis.bin", f2),
         ("fixtures/ipc/account.json", account_json.into_bytes()),
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
+        ("fixtures/ipc/live_analysis.bin", live_analysis()),
     ]
 }
 
