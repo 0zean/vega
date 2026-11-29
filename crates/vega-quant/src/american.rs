@@ -18,6 +18,7 @@
 use vega_domain::Right;
 
 use crate::black::{self, Greeks, Market};
+use crate::implied_vol::{self, ImpliedVolError, Solution};
 
 /// Value of an American option, per share: the [`extrapolated`] tree value,
 /// and never less than the European or the intrinsic value.
@@ -255,4 +256,191 @@ pub fn greeks(
         theta,
         rho,
     }
+}
+
+/// Hard ceiling on American valuations per implied-vol solve.
+pub const MAX_IV_EVALUATIONS: u32 = 40;
+
+/// Volatilities outside this range are not searched.
+const IV_FLOOR: f64 = 1e-6;
+const IV_CEILING: f64 = 20.0;
+
+/// The volatility at which [`value`] reproduces `price`, with `steps` as
+/// in [`value`].
+///
+/// The European implied vol of the same price is an upper bound, since an
+/// American option is worth at least its European twin; one Newton step
+/// down from it with the European vega usually lands just below the root.
+/// Brent's method then closes the bracket. A price at or below the value
+/// at no volatility has no time value to imply a vol from.
+pub fn implied_vol(
+    right: Right,
+    price: f64,
+    market: &Market,
+    strike: f64,
+    years: f64,
+    steps: u32,
+) -> Result<Solution, ImpliedVolError> {
+    let Market {
+        spot,
+        rate,
+        carry_yield,
+    } = *market;
+    let inputs = [price, spot, strike, years, rate, carry_yield];
+    if inputs.iter().any(|x| !x.is_finite()) || spot <= 0.0 || strike <= 0.0 {
+        return Err(ImpliedVolError::InvalidInput);
+    }
+    if years <= 0.0 {
+        return Err(ImpliedVolError::Expired);
+    }
+    // An American call is worth less than the share, a put less than the
+    // strike, at any volatility.
+    let upper = match right {
+        Right::Call => spot,
+        Right::Put => strike,
+    };
+    if price >= upper {
+        return Err(ImpliedVolError::AboveUpperBound);
+    }
+    if price < intrinsic(right, spot, strike) {
+        return Err(ImpliedVolError::BelowIntrinsic);
+    }
+
+    let mut evaluations = 0;
+    let mut excess = |vol: f64| {
+        evaluations += 1;
+        value(right, market, strike, vol, years, steps) - price
+    };
+    // Prices agree to this, scaled to the option's size.
+    let tolerance = 1e-10 * spot.max(strike);
+
+    let floor = excess(IV_FLOOR);
+    if floor >= -tolerance {
+        return Err(ImpliedVolError::NoTimeValue);
+    }
+
+    // Bracket: `low` prices below `price`, `high` at or above it.
+    let (mut low, mut f_low) = (IV_FLOOR, floor);
+    let european = implied_vol::implied_vol(
+        right,
+        price,
+        market.forward(years),
+        strike,
+        years,
+        market.discount(years),
+    )
+    .ok()
+    .filter(|v| *v > IV_FLOOR && *v < IV_CEILING);
+    let mut high = european.unwrap_or(1.0);
+    let mut f_high = excess(high);
+    if f_high.abs() <= tolerance {
+        return Ok(Solution {
+            vol: high,
+            evaluations,
+        });
+    }
+    if f_high > 0.0 {
+        // One Newton step down with the European vega, then step on down,
+        // doubling, until the price falls below.
+        let vega = black::greeks(right, market, strike, high, years).vega;
+        let mut step = if vega > 0.0 {
+            f_high / vega
+        } else {
+            0.1 * high
+        };
+        loop {
+            let vol = (high - step).max(IV_FLOOR);
+            if vol <= IV_FLOOR {
+                break;
+            }
+            let f = excess(vol);
+            if f < 0.0 {
+                (low, f_low) = (vol, f);
+                break;
+            }
+            (high, f_high) = (vol, f);
+            if f <= tolerance {
+                break;
+            }
+            step *= 2.0;
+        }
+    } else {
+        // Below the price even at the European vol (it had none, or the
+        // floors bind): step up, doubling, to the ceiling.
+        (low, f_low) = (high, f_high);
+        loop {
+            high = (high * 2.0).min(IV_CEILING);
+            f_high = excess(high);
+            if f_high >= 0.0 {
+                break;
+            }
+            (low, f_low) = (high, f_high);
+            if high >= IV_CEILING {
+                return Err(ImpliedVolError::AboveUpperBound);
+            }
+        }
+    }
+    brent(&mut excess, (low, f_low), (high, f_high), tolerance)
+        .map(|vol| Solution { vol, evaluations })
+        .ok_or(ImpliedVolError::NoConvergence)
+}
+
+/// Brent's method on a bracket whose ends straddle zero. `None` if the
+/// evaluation budget runs out first.
+fn brent(
+    f: &mut impl FnMut(f64) -> f64,
+    (mut a, mut fa): (f64, f64),
+    (mut b, mut fb): (f64, f64),
+    tolerance: f64,
+) -> Option<f64> {
+    let mut evaluations = 0;
+    if fa.abs() < fb.abs() {
+        std::mem::swap(&mut a, &mut b);
+        std::mem::swap(&mut fa, &mut fb);
+    }
+    let (mut c, mut fc) = (a, fa);
+    let mut bisected = true;
+    let mut d = 0.0;
+    while evaluations < MAX_IV_EVALUATIONS {
+        if fb.abs() <= tolerance || (b - a).abs() <= 1e-12 * b.abs() {
+            return Some(b);
+        }
+        let mut s = if fa != fc && fb != fc {
+            // Inverse quadratic interpolation.
+            a * fb * fc / ((fa - fb) * (fa - fc))
+                + b * fa * fc / ((fb - fa) * (fb - fc))
+                + c * fa * fb / ((fc - fa) * (fc - fb))
+        } else {
+            b - fb * (b - a) / (fb - fa)
+        };
+        let between = {
+            let edge = (3.0 * a + b) / 4.0;
+            (s > edge.min(b)) && (s < edge.max(b))
+        };
+        let slow = if bisected {
+            (s - b).abs() >= (b - c).abs() / 2.0
+        } else {
+            (s - b).abs() >= (c - d).abs() / 2.0
+        };
+        if !between || slow {
+            s = 0.5 * (a + b);
+            bisected = true;
+        } else {
+            bisected = false;
+        }
+        let fs = f(s);
+        evaluations += 1;
+        d = c;
+        (c, fc) = (b, fb);
+        if fa * fs < 0.0 {
+            (b, fb) = (s, fs);
+        } else {
+            (a, fa) = (s, fs);
+        }
+        if fa.abs() < fb.abs() {
+            std::mem::swap(&mut a, &mut b);
+            std::mem::swap(&mut fa, &mut fb);
+        }
+    }
+    None
 }
