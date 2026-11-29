@@ -8,7 +8,7 @@ use vega_analytics::profile::{FlatMarket, RiskProfile};
 use vega_analytics::stats::{Lognormal, expected_move, pop_at_expiry};
 use vega_app::AppError;
 use vega_app::analysis::{
-    AnalysisRequest, Distribution, Entry, MarketParams, PricerModel, VolDynamics,
+    AnalysisRequest, Distribution, Entry, MarketParams, ModelChoice, PricerModel, VolDynamics,
 };
 use vega_app::service::Analyzer;
 use vega_domain::{
@@ -50,6 +50,7 @@ fn request(strategy: Strategy, entry: Entry) -> AnalysisRequest {
         },
         stale_after: STALE_AFTER,
         evaluate_on: None,
+        model: ModelChoice::default(),
     }
 }
 
@@ -144,7 +145,8 @@ async fn m0_14_entry_from_leg_prices() {
 
 #[tokio::test]
 async fn m0_14_refuses_what_it_cannot_analyse() {
-    // F4 is on UVXY and spans two expiries; the TEST chain fits neither.
+    // F4 is on UVXY; the TEST chain does not fit it. (Spanning two expiries
+    // was refused here too until M2-11 analysed such strategies.)
     let wrong_chain = analyzer(FakeChainSource::new(chain()))
         .analyze_strategy(&request(f4(), Entry::Cost(money("113.85"))))
         .await;
@@ -152,11 +154,6 @@ async fn m0_14_refuses_what_it_cannot_analyse() {
         wrong_chain.err(),
         Some(AppError::Data("no chain for UVXY".into()))
     );
-    let uvxy = vega_testkit::fixtures::uvxy_chain().snapshot;
-    let multi = analyzer(FakeChainSource::new(uvxy))
-        .analyze_strategy(&request(f4(), Entry::Cost(money("113.85"))))
-        .await;
-    assert!(matches!(multi, Err(AppError::Invalid(_))), "{multi:?}");
 }
 
 // Check 2

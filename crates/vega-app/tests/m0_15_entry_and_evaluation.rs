@@ -4,7 +4,7 @@
 use vega_analytics::pricer::BlackScholes;
 use vega_analytics::profile::{FlatMarket, RiskProfile};
 use vega_app::AppError;
-use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, analyze};
+use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice, analyze};
 use vega_domain::{Decimal, Money, NaiveDate, Price, Quote, TimeDelta};
 use vega_testkit::fixtures::test_chain;
 use vega_testkit::strategies::{f1, f2};
@@ -20,6 +20,7 @@ fn request(entry: Entry, evaluate_on: Option<NaiveDate>) -> AnalysisRequest {
         },
         stale_after: TimeDelta::minutes(15),
         evaluate_on,
+        model: ModelChoice::default(),
     }
 }
 

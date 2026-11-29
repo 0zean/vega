@@ -2,6 +2,7 @@
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import { App } from "../src/App";
+import { DEFAULT_MODEL } from "../src/screen/Bars";
 import type { AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView } from "../src/bindings";
 import type { Ipc } from "../src/ipc";
 import { ChainTable } from "../src/screen/ChainDrawer";
@@ -15,6 +16,7 @@ const CHAIN = readJson<ChainView>("chain.json");
 
 const FIXTURE: FixtureView = {
   id: "test",
+  fixtures: [{ id: "test", underlying: "TEST" }],
   underlying: "TEST",
   spot: 100,
   asOf: "2026-11-18T21:00:00Z",
@@ -266,6 +268,7 @@ describe("chain drawer", () => {
         ],
       },
       evaluateDays: 0,
+      model: DEFAULT_MODEL,
     });
 
     // The live chain's underlying and price replace the fixture's.

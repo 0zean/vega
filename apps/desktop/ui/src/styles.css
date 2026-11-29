@@ -223,6 +223,101 @@ body {
   border-top: 2px dashed var(--blue);
 }
 
+.swatch.band {
+  height: 8px;
+  border-top: none;
+  background: rgba(37, 99, 235, 0.12);
+}
+
+.swatch.ghost {
+  border-top-color: #b4bac7;
+}
+
+.what-if {
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+  padding: 2px 10px;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.what-if[aria-pressed="true"] {
+  border-color: #b4bac7;
+  background: var(--panel);
+}
+
+.model-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+  padding: 0 16px 8px 64px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.model-controls label {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.model-controls input {
+  width: 64px;
+  font-variant-numeric: tabular-nums;
+}
+
+select.symbol {
+  font: inherit;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: #fff;
+}
+
+.stat {
+  flex-wrap: wrap;
+}
+
+.stat dd.detail {
+  flex-basis: 100%;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+table.greeks {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+  font-size: 12px;
+}
+
+table.greeks th,
+table.greeks td {
+  padding: 3px 0;
+  text-align: right;
+  border-bottom: 1px solid var(--line);
+}
+
+table.greeks th:first-child {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+table.greeks tr.net th,
+table.greeks tr.net td {
+  font-weight: 600;
+}
+
+.tenor-vega {
+  margin: 6px 0 0;
+  font-size: 11px;
+}
+
 .stats {
   border-left: 1px solid var(--line);
   background: var(--panel);

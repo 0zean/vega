@@ -7,7 +7,11 @@ export type AnalyzeRequest = { source: AnalysisSource,
 /**
  * Calendar days after the chain's date to evaluate on; 0 is today.
  */
-evaluateDays: number, };
+evaluateDays: number, 
+/**
+ * The vol assumption for legs alive at the horizon.
+ */
+model: ModelRequest, };
 
 /**
  * Where the strategy and its chain come from.
@@ -28,14 +32,46 @@ symbol: string,
 quantity: number, };
 
 /**
+ * How surviving legs' vols move, and the IV band around them.
+ */
+export type ModelRequest = { dynamics: DynamicsRequest, 
+/**
+ * Half-width of the IV band, in vol points; 0 for none.
+ */
+bandPoints: number, };
+
+/**
+ * The vol-dynamics control's choices.
+ */
+export type DynamicsRequest = { "kind": "stickyStrike" } | { "kind": "stickyMoneyness" } | { "kind": "spotVolBeta", beta: number, } | { "kind": "termRoll" } | { "kind": "manual", offsets: Array<OffsetRequest>, };
+
+/**
+ * One manual vol offset.
+ */
+export type OffsetRequest = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, points: number, };
+
+/**
  * A strategy the UI can offer on a fixture.
  */
 export type PresetView = { id: string, label: string, };
 
 /**
+ * An offline market the symbol bar can switch to.
+ */
+export type FixtureChoice = { id: string, underlying: string, };
+
+/**
  * An offline market as the symbol bar and date control need it.
  */
-export type FixtureView = { id: string, underlying: string, spot: number, 
+export type FixtureView = { id: string, 
+/**
+ * Every offline market, this one included.
+ */
+fixtures: Array<FixtureChoice>, underlying: string, spot: number, 
 /**
  * RFC 3339, UTC.
  */
@@ -95,6 +131,19 @@ vega: number,
 theta: number, };
 
 /**
+ * One expiry's Greeks, in the units of [`GreeksView`].
+ */
+export type ExpiryGreeksView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, 
+/**
+ * Calendar days from the evaluation date; 0 once expired.
+ */
+days: bigint, greeks: GreeksView, };
+
+/**
  * The ±1σ lines and median at the horizon.
  */
 export type PercentilesView = { low: number, median: number, high: number, };
@@ -106,7 +155,9 @@ export type ExpectedMoveView = { "kind": "value", atmStrike: number, amount: num
 
 /**
  * Everything about an analysis except its curves, which follow it as
- * binary arrays (see `payload`).
+ * binary arrays (see `payload`): the grid, the evaluated curve, the horizon
+ * curve and the density, then the band's low and high edges when
+ * `band_points` is set.
  */
 export type AnalysisView = { 
 /**
@@ -129,15 +180,36 @@ evaluatedOn: string, evaluateDays: number,
  * Calendar days from the chain's date to the horizon: the date
  * control's range.
  */
-daysToHorizon: number, maxProfit: ExtremeView, maxLoss: ExtremeView, 
+daysToHorizon: number, 
 /**
- * At the horizon, exact.
+ * Under the chosen vol dynamics.
+ */
+maxProfit: ExtremeView, maxLoss: ExtremeView, 
+/**
+ * Across the IV band, when legs survive the horizon.
+ */
+maxProfitRange: ExtremeView | null, maxLossRange: ExtremeView | null, 
+/**
+ * The IV band's half-width in vol points; null when there is no band.
+ */
+bandPoints: number | null, 
+/**
+ * At the horizon: exact for one expiry, located on the grid for more.
  */
 breakevens: Array<number>, 
 /**
  * On the evaluated curve.
  */
-breakevensEvaluated: Array<number>, pnlAtSpot: number, greeks: GreeksView, pop: number, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
+breakevensEvaluated: Array<number>, pnlAtSpot: number, greeks: GreeksView, 
+/**
+ * The same Greeks by expiry, earliest first; with any shares' delta
+ * they sum to `greeks`.
+ */
+greeksByExpiry: Array<ExpiryGreeksView>, 
+/**
+ * Vega weighted by √(30 / days) per expiry, in dollars per vol point.
+ */
+tenorWeightedVega: number, pop: number, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
 /**
  * Length of each curve array.
  */
@@ -264,7 +336,7 @@ export type IpcError = { "kind": "superseded" } | { "kind": "data", message: str
 export const STAT_DEFINITIONS = {
   pop: "Probability of profit: the chance that profit and loss at the horizon is above zero, under the selected distribution.",
   maxProfit: "Maximum profit: the most the position can make at the horizon. Unlimited when profit keeps growing as the price rises.",
-  maxLoss: "Maximum loss: the most the position can lose at the horizon. Unlimited when losses keep growing as the price rises.",
+  maxLoss: "Maximum loss: the most the position can lose at the horizon. Unlimited when losses keep growing as the price rises. With legs still alive at the horizon it depends on their vol, so the range across the IV band is shown beneath.",
   breakevens: "Breakevens: underlying prices at which profit and loss at the horizon is exactly zero.",
   entryCost: "Entry: the net amount paid to open the position. A credit is money received.",
   pnlAtSpot: "P&L at spot: profit or loss on the evaluation date if the underlying stays where it is now.",
@@ -274,6 +346,7 @@ export const STAT_DEFINITIONS = {
   gamma: "Gamma: the change in delta, in shares, per $1 rise in the underlying.",
   theta: "Theta: dollars gained per calendar day that passes, all else equal.",
   vega: "Vega: dollars gained per one-point rise in implied volatility.",
+  greeksByExpiry: "Greeks by expiry: each expiry's share of the position's sensitivities, and the net. Tenor-weighted vega scales each expiry's vega by √(30 / days to expiry), since front and back vols do not move one-for-one.",
 } as const;
 
 export type StatKey = keyof typeof STAT_DEFINITIONS;
@@ -284,6 +357,7 @@ export const PAYLOAD = {
   analysisMagic: "VGA1",
   curveHeaderBytes: 16,
   analysisCurves: ["grid", "evaluated", "horizon", "density"],
+  bandCurves: ["bandLow", "bandHigh"],
 } as const;
 
 /** Commands the shell answers. */

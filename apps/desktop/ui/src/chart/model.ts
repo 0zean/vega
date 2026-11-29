@@ -20,8 +20,16 @@ export interface ChartModel {
   expectedMove?: number;
   /** Profit and loss under a lower and a higher vol, for multi-expiry positions. */
   band?: { low: Float64Array; high: Float64Array };
+  /** The position a what-if is compared against: its horizon curve, on its own grid (grey). */
+  ghost?: Ghost;
   /** Grid index the crosshair is on. */
   crosshair?: number;
+}
+
+/** A horizon curve kept to compare against. */
+export interface Ghost {
+  grid: Float64Array;
+  values: Float64Array;
 }
 
 /** CSS pixels, plus the device pixel ratio of the backing store. */
@@ -31,7 +39,11 @@ export interface Viewport {
   dpr: number;
 }
 
-export function chartModel({ view, curves }: DecodedAnalysis, crosshair?: number): ChartModel {
+export function chartModel(
+  { view, curves }: DecodedAnalysis,
+  crosshair?: number,
+  ghost?: Ghost,
+): ChartModel {
   return {
     grid: curves.grid,
     horizon: curves.horizon,
@@ -41,6 +53,8 @@ export function chartModel({ view, curves }: DecodedAnalysis, crosshair?: number
     breakevens: view.breakevens,
     percentiles: view.percentiles,
     expectedMove: view.expectedMove.kind === "value" ? view.expectedMove.amount : undefined,
+    band: curves.band,
+    ghost,
     crosshair,
   };
 }

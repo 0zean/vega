@@ -5,9 +5,10 @@ use ts_rs::{Config, TS};
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
-    ChainRequest, ChainView, EnvironmentView, ExpectedMoveView, ExpiryView, ExtremeView,
-    FixtureView, GreeksView, IpcError, LegRequest, LegView, NonstandardView, PercentilesView,
-    PresetView, QuoteCellView, RightView, StrikeRowView,
+    ChainRequest, ChainView, DynamicsRequest, EnvironmentView, ExpectedMoveView, ExpiryGreeksView,
+    ExpiryView, ExtremeView, FixtureChoice, FixtureView, GreeksView, IpcError, LegRequest, LegView,
+    ModelRequest, NonstandardView, OffsetRequest, PercentilesView, PresetView, QuoteCellView,
+    RightView, StrikeRowView,
 };
 use crate::payload;
 
@@ -27,7 +28,7 @@ pub const STAT_DEFINITIONS: &[(&str, &str)] = &[
     ),
     (
         "maxLoss",
-        "Maximum loss: the most the position can lose at the horizon. Unlimited when losses keep growing as the price rises.",
+        "Maximum loss: the most the position can lose at the horizon. Unlimited when losses keep growing as the price rises. With legs still alive at the horizon it depends on their vol, so the range across the IV band is shown beneath.",
     ),
     (
         "breakevens",
@@ -65,6 +66,10 @@ pub const STAT_DEFINITIONS: &[(&str, &str)] = &[
         "vega",
         "Vega: dollars gained per one-point rise in implied volatility.",
     ),
+    (
+        "greeksByExpiry",
+        "Greeks by expiry: each expiry's share of the position's sensitivities, and the net. Tenor-weighted vega scales each expiry's vega by √(30 / days to expiry), since front and back vols do not move one-for-one.",
+    ),
 ];
 
 fn declare<T: TS>(cfg: &Config, out: &mut String) {
@@ -90,13 +95,18 @@ pub fn render() -> String {
     declare::<AnalyzeRequest>(&cfg, &mut out);
     declare::<AnalysisSource>(&cfg, &mut out);
     declare::<LegRequest>(&cfg, &mut out);
+    declare::<ModelRequest>(&cfg, &mut out);
+    declare::<DynamicsRequest>(&cfg, &mut out);
+    declare::<OffsetRequest>(&cfg, &mut out);
     declare::<PresetView>(&cfg, &mut out);
+    declare::<FixtureChoice>(&cfg, &mut out);
     declare::<FixtureView>(&cfg, &mut out);
     declare::<RightView>(&cfg, &mut out);
     declare::<LegView>(&cfg, &mut out);
     declare::<ExtremeView>(&cfg, &mut out);
     declare::<AssumptionsView>(&cfg, &mut out);
     declare::<GreeksView>(&cfg, &mut out);
+    declare::<ExpiryGreeksView>(&cfg, &mut out);
     declare::<PercentilesView>(&cfg, &mut out);
     declare::<ExpectedMoveView>(&cfg, &mut out);
     declare::<AnalysisView>(&cfg, &mut out);
@@ -134,6 +144,7 @@ pub fn render() -> String {
         payload::CURVE_HEADER_BYTES
     ));
     out.push_str("  analysisCurves: [\"grid\", \"evaluated\", \"horizon\", \"density\"],\n");
+    out.push_str("  bandCurves: [\"bandLow\", \"bandHigh\"],\n");
     out.push_str("} as const;\n\n");
 
     out.push_str("/** Commands the shell answers. */\n");

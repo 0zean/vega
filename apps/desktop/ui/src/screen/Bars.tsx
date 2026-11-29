@@ -1,4 +1,4 @@
-import type { AnalysisView, FixtureView } from "../bindings";
+import type { AnalysisView, DynamicsRequest, FixtureView, ModelRequest } from "../bindings";
 import type { Draft } from "../chain/rows";
 import { legLabel } from "./stats";
 
@@ -8,17 +8,34 @@ export function SymbolBar({
   live,
   chainOpen,
   onChain,
+  onFixture,
 }: {
   fixture: FixtureView;
   /** The analysis shown, when it is of live legs. */
   live: AnalysisView | null;
   chainOpen: boolean;
   onChain: () => void;
+  onFixture: (id: string) => void;
 }) {
   const asOf = live?.assumptions.asOf ?? "";
   return (
     <header className="symbol-bar">
-      <span className="symbol">{live ? live.underlying : fixture.underlying}</span>
+      {live || fixture.fixtures.length < 2 ? (
+        <span className="symbol">{live ? live.underlying : fixture.underlying}</span>
+      ) : (
+        <select
+          className="symbol"
+          aria-label="Underlying"
+          value={fixture.id}
+          onChange={(e) => onFixture(e.target.value)}
+        >
+          {fixture.fixtures.map((f) => (
+            <option key={f.id} value={f.id}>
+              {f.underlying}
+            </option>
+          ))}
+        </select>
+      )}
       <span className="spot">{(live ? live.spot : fixture.spot).toFixed(2)}</span>
       <span className="muted">
         {live ? `as of ${asOf.slice(0, 10)} ${asOf.slice(11, 16)} UTC` : `as of ${fixture.asOfDate} 16:00 ET`}
@@ -106,15 +123,139 @@ export function StrategyBar({
   );
 }
 
-/** The evaluation date, from today to the horizon. */
+/** The vol-dynamics control's entries, in order. */
+export const DYNAMICS: { kind: DynamicsRequest["kind"]; label: string }[] = [
+  { kind: "stickyStrike", label: "Sticky strike" },
+  { kind: "stickyMoneyness", label: "Sticky moneyness" },
+  { kind: "spotVolBeta", label: "Spot-vol beta" },
+  { kind: "termRoll", label: "Term roll" },
+  { kind: "manual", label: "Manual" },
+];
+
+/** Spot-vol beta at 30 days when first chosen: strongly positive, as for UVXY. */
+export const DEFAULT_BETA = 0.9;
+
+/** What the app asks for until the controls change: sticky strike, ±15 points. */
+export const DEFAULT_MODEL: ModelRequest = { dynamics: { kind: "stickyStrike" }, bandPoints: 15 };
+
+function dynamicsOf(kind: DynamicsRequest["kind"], current: DynamicsRequest): DynamicsRequest {
+  switch (kind) {
+    case "spotVolBeta":
+      return { kind, beta: current.kind === "spotVolBeta" ? current.beta : DEFAULT_BETA };
+    case "manual":
+      return { kind, offsets: current.kind === "manual" ? current.offsets : [] };
+    default:
+      return { kind };
+  }
+}
+
+/** Distinct option expiries of the legs shown, ascending. */
+function expiriesOf(view: AnalysisView | null): string[] {
+  const all = (view?.legs ?? []).flatMap((leg) => (leg.expiry ? [leg.expiry] : []));
+  return [...new Set(all)].sort();
+}
+
+function numberOr(text: string, fallback: number): number {
+  const value = Number(text);
+  return text.trim() !== "" && Number.isFinite(value) ? value : fallback;
+}
+
+/** How surviving legs' vols move, and the IV band drawn around them. */
+export function ModelControls({
+  model,
+  view,
+  onModel,
+}: {
+  model: ModelRequest;
+  view: AnalysisView | null;
+  onModel: (model: ModelRequest) => void;
+}) {
+  const d = model.dynamics;
+  const offset = (expiry: string) =>
+    d.kind === "manual" ? (d.offsets.find((o) => o.expiry === expiry)?.points ?? 0) : 0;
+  const setOffset = (expiry: string, points: number) => {
+    if (d.kind !== "manual") return;
+    const offsets = [...d.offsets.filter((o) => o.expiry !== expiry), { expiry, points }];
+    offsets.sort((a, b) => a.expiry.localeCompare(b.expiry));
+    onModel({ ...model, dynamics: { kind: "manual", offsets } });
+  };
+  return (
+    <div className="model-controls">
+      <label>
+        Vol dynamics
+        <select
+          aria-label="Vol dynamics"
+          value={d.kind}
+          onChange={(e) =>
+            onModel({ ...model, dynamics: dynamicsOf(e.target.value as DynamicsRequest["kind"], d) })
+          }
+        >
+          {DYNAMICS.map((m) => (
+            <option key={m.kind} value={m.kind}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {d.kind === "spotVolBeta" && (
+        <label>
+          β at 30 days
+          <input
+            type="number"
+            step={0.05}
+            aria-label="Spot-vol beta"
+            value={d.beta}
+            onChange={(e) =>
+              onModel({ ...model, dynamics: { kind: "spotVolBeta", beta: numberOr(e.target.value, d.beta) } })
+            }
+          />
+        </label>
+      )}
+      {d.kind === "manual" &&
+        expiriesOf(view).map((expiry) => (
+          <label key={expiry}>
+            {expiry} ± pts
+            <input
+              type="number"
+              step={1}
+              aria-label={`Vol offset ${expiry}`}
+              value={offset(expiry)}
+              onChange={(e) => setOffset(expiry, numberOr(e.target.value, offset(expiry)))}
+            />
+          </label>
+        ))}
+      <label>
+        IV band ±
+        <input
+          type="number"
+          min={0}
+          step={1}
+          aria-label="IV band"
+          value={model.bandPoints}
+          onChange={(e) =>
+            onModel({ ...model, bandPoints: Math.max(0, numberOr(e.target.value, model.bandPoints)) })
+          }
+        />
+        pts
+      </label>
+    </div>
+  );
+}
+
+/** The evaluation date, from today to the horizon, and the what-if toggle. */
 export function DateControl({
   days,
   view,
   onDays,
+  whatIf,
+  onWhatIf,
 }: {
   days: number;
   view: AnalysisView | null;
   onDays: (days: number) => void;
+  /** Whether a what-if is active: the chart keeps a ghost of the position it started from. */
+  whatIf: boolean;
+  onWhatIf: () => void;
 }) {
   const max = view?.daysToHorizon ?? 0;
   const shown = view?.evaluateDays ?? 0;
@@ -134,9 +275,33 @@ export function DateControl({
       <output htmlFor="evaluate-at" aria-label="Evaluation date">
         {view ? `${view.evaluatedOn} · ${shown === 0 ? "today" : `T+${shown}`}` : "—"}
       </output>
+      <button
+        type="button"
+        className="what-if"
+        aria-pressed={whatIf}
+        disabled={!view}
+        title="Keep the current horizon curve as a grey ghost, then change the model, date or legs to compare"
+        onClick={onWhatIf}
+      >
+        {whatIf ? "End what-if" : "What-if"}
+      </button>
       <span className="legend">
-        <span className="swatch horizon" /> At expiry {view?.horizon ?? ""}
-        <span className="swatch evaluated" /> On evaluation date
+        <span>
+          <span className="swatch horizon" /> At expiry {view?.horizon ?? ""}
+        </span>
+        <span>
+          <span className="swatch evaluated" /> On evaluation date
+        </span>
+        {view?.bandPoints != null && (
+          <span>
+            <span className="swatch band" /> IV ±{view.bandPoints} pts
+          </span>
+        )}
+        {whatIf && (
+          <span>
+            <span className="swatch ghost" /> Before the what-if
+          </span>
+        )}
       </span>
     </div>
   );

@@ -10,7 +10,9 @@ use ts_rs::TS;
 use vega_analytics::baseline::{Baseline, Rates};
 use vega_analytics::payoff::Extreme;
 use vega_app::AppError;
-use vega_app::analysis::{Analysis, Distribution, PricerModel, VolDynamics};
+use vega_app::analysis::{
+    Analysis, DEFAULT_BAND, Distribution, ModelChoice, PricerModel, VolDynamics,
+};
 use vega_app::chain::{ListedEntry, LiveChain};
 use vega_app::ports::Balances;
 use vega_domain::{
@@ -18,15 +20,105 @@ use vega_domain::{
     market_date,
 };
 
-use crate::fixtures::Fixture;
+use crate::fixtures::{Fixture, Fixtures};
 
 /// Asks for an analysis of a strategy from `source`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalyzeRequest {
     pub source: AnalysisSource,
     /// Calendar days after the chain's date to evaluate on; 0 is today.
     pub evaluate_days: u32,
+    /// The vol assumption for legs alive at the horizon.
+    pub model: ModelRequest,
+}
+
+/// How surviving legs' vols move, and the IV band around them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelRequest {
+    pub dynamics: DynamicsRequest,
+    /// Half-width of the IV band, in vol points; 0 for none.
+    pub band_points: f64,
+}
+
+impl Default for ModelRequest {
+    fn default() -> Self {
+        Self {
+            dynamics: DynamicsRequest::StickyStrike,
+            band_points: DEFAULT_BAND * 100.0,
+        }
+    }
+}
+
+/// The vol-dynamics control's choices.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum DynamicsRequest {
+    StickyStrike,
+    StickyMoneyness,
+    /// β at a 30-day tenor; shorter tenors move by √(30 / days) more.
+    SpotVolBeta {
+        beta: f64,
+    },
+    TermRoll,
+    /// Vol points added per expiry; expiries left out keep today's vol.
+    Manual {
+        offsets: Vec<OffsetRequest>,
+    },
+}
+
+/// One manual vol offset.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OffsetRequest {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    pub points: f64,
+}
+
+impl ModelRequest {
+    /// The engine's model choice, or why the request is not one.
+    pub fn choice(&self) -> Result<ModelChoice, String> {
+        if !(self.band_points.is_finite() && self.band_points >= 0.0) {
+            return Err("the IV band must be zero or more vol points".into());
+        }
+        let vol_dynamics = match &self.dynamics {
+            DynamicsRequest::StickyStrike => VolDynamics::StickyStrike,
+            DynamicsRequest::StickyMoneyness => VolDynamics::StickyMoneyness,
+            DynamicsRequest::SpotVolBeta { beta } if beta.is_finite() => VolDynamics::SpotVolBeta {
+                beta_30_days: *beta,
+            },
+            DynamicsRequest::SpotVolBeta { .. } => {
+                return Err("spot-vol beta must be a number".into());
+            }
+            DynamicsRequest::TermRoll => VolDynamics::TermRoll,
+            DynamicsRequest::Manual { offsets } => VolDynamics::Manual {
+                offsets: offsets
+                    .iter()
+                    .map(|o| {
+                        let expiry = o
+                            .expiry
+                            .parse::<vega_domain::NaiveDate>()
+                            .map(Expiry::new)
+                            .map_err(|_| format!("{} is not a date", o.expiry))?;
+                        if !o.points.is_finite() {
+                            return Err(format!("the {} offset is not a number", o.expiry));
+                        }
+                        Ok((expiry, o.points / 100.0))
+                    })
+                    .collect::<Result<_, String>>()?,
+            },
+        };
+        Ok(ModelChoice {
+            vol_dynamics,
+            band: self.band_points / 100.0,
+        })
+    }
 }
 
 /// Where the strategy and its chain come from.
@@ -65,11 +157,21 @@ pub struct PresetView {
     pub label: String,
 }
 
+/// An offline market the symbol bar can switch to.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct FixtureChoice {
+    pub id: String,
+    pub underlying: String,
+}
+
 /// An offline market as the symbol bar and date control need it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct FixtureView {
     pub id: String,
+    /// Every offline market, this one included.
+    pub fixtures: Vec<FixtureChoice>,
     pub underlying: String,
     pub spot: f64,
     /// RFC 3339, UTC.
@@ -80,9 +182,16 @@ pub struct FixtureView {
 }
 
 impl FixtureView {
-    pub fn of(fixture: &Fixture) -> Self {
+    pub fn of(fixture: &Fixture, all: &Fixtures) -> Self {
         Self {
             id: fixture.id.to_string(),
+            fixtures: all
+                .iter()
+                .map(|f| FixtureChoice {
+                    id: f.id.to_string(),
+                    underlying: f.chain.underlying().to_string(),
+                })
+                .collect(),
             underlying: fixture.chain.underlying().to_string(),
             spot: fixture.chain.spot().as_f64(),
             as_of: rfc3339(fixture.chain.as_of()),
@@ -212,6 +321,28 @@ pub struct GreeksView {
     pub theta: f64,
 }
 
+/// One expiry's Greeks, in the units of [`GreeksView`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiryGreeksView {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    /// Calendar days from the evaluation date; 0 once expired.
+    pub days: i64,
+    pub greeks: GreeksView,
+}
+
+impl From<vega_analytics::profile::PositionGreeks> for GreeksView {
+    fn from(g: vega_analytics::profile::PositionGreeks) -> Self {
+        Self {
+            delta: g.delta_shares,
+            gamma: g.gamma_shares_per_dollar,
+            vega: g.vega_per_point,
+            theta: g.theta_per_day,
+        }
+    }
+}
+
 /// The ±1σ lines and median at the horizon.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -234,7 +365,9 @@ pub enum ExpectedMoveView {
 }
 
 /// Everything about an analysis except its curves, which follow it as
-/// binary arrays (see `payload`).
+/// binary arrays (see `payload`): the grid, the evaluated curve, the horizon
+/// curve and the density, then the band's low and high edges when
+/// `band_points` is set.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct AnalysisView {
@@ -255,14 +388,25 @@ pub struct AnalysisView {
     /// Calendar days from the chain's date to the horizon: the date
     /// control's range.
     pub days_to_horizon: u32,
+    /// Under the chosen vol dynamics.
     pub max_profit: ExtremeView,
     pub max_loss: ExtremeView,
-    /// At the horizon, exact.
+    /// Across the IV band, when legs survive the horizon.
+    pub max_profit_range: Option<ExtremeView>,
+    pub max_loss_range: Option<ExtremeView>,
+    /// The IV band's half-width in vol points; null when there is no band.
+    pub band_points: Option<f64>,
+    /// At the horizon: exact for one expiry, located on the grid for more.
     pub breakevens: Vec<f64>,
     /// On the evaluated curve.
     pub breakevens_evaluated: Vec<f64>,
     pub pnl_at_spot: f64,
     pub greeks: GreeksView,
+    /// The same Greeks by expiry, earliest first; with any shares' delta
+    /// they sum to `greeks`.
+    pub greeks_by_expiry: Vec<ExpiryGreeksView>,
+    /// Vega weighted by √(30 / days) per expiry, in dollars per vol point.
+    pub tenor_weighted_vega: f64,
     pub pop: f64,
     pub percentiles: PercentilesView,
     pub expected_move: ExpectedMoveView,
@@ -282,8 +426,14 @@ impl AnalysisView {
                 distribution: match a.distribution {
                     Distribution::L0 => "L0 lognormal".into(),
                 },
-                vol_dynamics: match a.vol_dynamics {
+                vol_dynamics: match &a.vol_dynamics {
                     VolDynamics::StickyStrike => "Sticky strike".into(),
+                    VolDynamics::StickyMoneyness => "Sticky moneyness".into(),
+                    VolDynamics::SpotVolBeta { beta_30_days } => {
+                        format!("Spot-vol beta {beta_30_days:+.2}")
+                    }
+                    VolDynamics::TermRoll => "Term roll".into(),
+                    VolDynamics::Manual { .. } => "Manual offsets".into(),
                 },
                 pricer: match a.pricer {
                     PricerModel::Black76 => "Black-76".into(),
@@ -302,15 +452,23 @@ impl AnalysisView {
                 .unwrap_or(0),
             max_profit: analysis.max_profit.into(),
             max_loss: analysis.max_loss.into(),
+            max_profit_range: analysis.max_profit_range.map(Into::into),
+            max_loss_range: analysis.max_loss_range.map(Into::into),
+            band_points: analysis.band.as_ref().map(|b| b.width * 100.0),
             breakevens: analysis.breakevens.iter().map(|b| to_f64(*b)).collect(),
             breakevens_evaluated: analysis.breakevens_evaluated.clone(),
             pnl_at_spot: analysis.pnl_at_spot,
-            greeks: GreeksView {
-                delta: analysis.greeks.delta_shares,
-                gamma: analysis.greeks.gamma_shares_per_dollar,
-                vega: analysis.greeks.vega_per_point,
-                theta: analysis.greeks.theta_per_day,
-            },
+            greeks: analysis.greeks.into(),
+            greeks_by_expiry: analysis
+                .greeks_by_expiry
+                .iter()
+                .map(|b| ExpiryGreeksView {
+                    expiry: b.expiry.to_string(),
+                    days: b.days,
+                    greeks: b.greeks.into(),
+                })
+                .collect(),
+            tenor_weighted_vega: analysis.tenor_weighted_vega,
             pop: analysis.pop,
             percentiles: PercentilesView {
                 low: analysis.percentiles.low,

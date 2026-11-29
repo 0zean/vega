@@ -1,12 +1,19 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Viewport, chartModel } from "../chart/model";
+import { type Ghost, type Viewport, chartModel } from "../chart/model";
 import { hitTest, renderChart, sizeCanvas } from "../chart/render";
 import type { DecodedAnalysis } from "../payload";
 
 const DEFAULT_SIZE = { width: 880, height: 520 };
 
 /** The risk-profile chart, sized to its container, with a hover crosshair. */
-export function ChartPanel({ analysis }: { analysis: DecodedAnalysis | null }) {
+export function ChartPanel({
+  analysis,
+  ghost,
+}: {
+  analysis: DecodedAnalysis | null;
+  /** While a what-if is active: the position it is compared against. */
+  ghost?: Ghost;
+}) {
   const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const [size, setSize] = useState(DEFAULT_SIZE);
@@ -29,8 +36,8 @@ export function ChartPanel({ analysis }: { analysis: DecodedAnalysis | null }) {
     [size],
   );
   const model = useMemo(
-    () => (analysis ? chartModel(analysis, crosshair) : null),
-    [analysis, crosshair],
+    () => (analysis ? chartModel(analysis, crosshair, ghost) : null),
+    [analysis, crosshair, ghost],
   );
 
   useEffect(() => {

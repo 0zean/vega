@@ -6,7 +6,7 @@
 
 use std::time::{Duration, Instant};
 
-use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, analyze};
+use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice, analyze};
 use vega_domain::Right::{Call, Put};
 use vega_domain::{Money, Strategy, TimeDelta};
 use vega_testkit::fixtures::test_chain;
@@ -26,6 +26,7 @@ fn request(strategy: Strategy, cost: &str) -> AnalysisRequest {
         },
         stale_after: TimeDelta::minutes(15),
         evaluate_on: None,
+        model: ModelChoice::default(),
     }
 }
 

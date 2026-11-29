@@ -13,6 +13,8 @@ export interface Curves {
   horizon: Float64Array;
   /** Density of the price distribution at the horizon, per $1. */
   density: Float64Array;
+  /** Profit and loss at the horizon at the IV band's edges, when it has one. */
+  band?: { low: Float64Array; high: Float64Array };
 }
 
 export interface DecodedAnalysis {
@@ -60,9 +62,13 @@ export function decodeAnalysis(buffer: ArrayBuffer): DecodedAnalysis {
   if (bytes.length < 8 + length) throw new PayloadError("truncated");
   const view = JSON.parse(new TextDecoder().decode(bytes.subarray(8, 8 + length))) as AnalysisView;
   const blockStart = Math.ceil((8 + length) / 8) * 8;
-  const [grid, evaluated, horizon, density] = decodeCurveBlock(buffer, blockStart);
-  if (!grid || !evaluated || !horizon || !density) {
-    throw new PayloadError(`an analysis carries ${PAYLOAD.analysisCurves.length} curves`);
+  const curves = decodeCurveBlock(buffer, blockStart);
+  const [grid, evaluated, horizon, density, low, high] = curves;
+  const banded = view.bandPoints !== null;
+  const expected = PAYLOAD.analysisCurves.length + (banded ? PAYLOAD.bandCurves.length : 0);
+  if (!grid || !evaluated || !horizon || !density || curves.length !== expected) {
+    throw new PayloadError(`this analysis carries ${expected} curves, not ${curves.length}`);
   }
-  return { view, curves: { grid, evaluated, horizon, density } };
+  const band = banded && low && high ? { low, high } : undefined;
+  return { view, curves: { grid, evaluated, horizon, density, ...(band ? { band } : {}) } };
 }

@@ -4,7 +4,7 @@
 use std::sync::Arc;
 use vega_analytics::baseline::{Rates, baseline};
 
-use vega_app::analysis::{AnalysisRequest, Entry, MarketParams};
+use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice};
 use vega_app::chain::{ChainListing, LiveChains, Series};
 use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
 use vega_app::service::Analyzer;
@@ -172,7 +172,7 @@ pub fn load_fixture<K: Clock, A>(shell: &Shell<K, A>, name: &str) -> Result<Fixt
     shell
         .fixtures
         .get(name)
-        .map(FixtureView::of)
+        .map(|f| FixtureView::of(f, &shell.fixtures))
         .ok_or_else(|| not_found(name))
 }
 
@@ -191,12 +191,13 @@ pub fn resolve<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &AnalyzeRequest,
 ) -> Result<Resolved, IpcError> {
+    let model = request.model.choice().map_err(invalid)?;
     match &request.source {
         AnalysisSource::Fixture { fixture, preset } => {
-            resolve_fixture(shell, fixture, preset, request.evaluate_days)
+            resolve_fixture(shell, fixture, preset, request.evaluate_days, model)
         }
         AnalysisSource::Live { underlying, legs } => {
-            resolve_live(shell, underlying, legs, request.evaluate_days)
+            resolve_live(shell, underlying, legs, request.evaluate_days, model)
         }
     }
 }
@@ -210,6 +211,7 @@ fn resolve_fixture<K: Clock, A>(
     fixture: &str,
     preset: &str,
     days: u32,
+    model: ModelChoice,
 ) -> Result<Resolved, IpcError> {
     let fixture = shell
         .fixtures
@@ -227,6 +229,7 @@ fn resolve_fixture<K: Clock, A>(
             market: fixture.market,
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(fixture.chain.as_of(), days),
+            model,
         },
         live_chain: None,
     })
@@ -245,6 +248,7 @@ fn resolve_live<K, A>(
     underlying: &str,
     legs: &[LegRequest],
     days: u32,
+    model: ModelChoice,
 ) -> Result<Resolved, IpcError> {
     let underlying =
         Symbol::parse(underlying.trim()).map_err(|e| invalid(format!("{underlying}: {e}")))?;
@@ -296,6 +300,7 @@ fn resolve_live<K, A>(
             },
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(chain.as_of(), days),
+            model,
         },
         live_chain: Some(chain),
     })
@@ -338,14 +343,14 @@ pub async fn analyze<K: Clock, A>(
         Some(chain) => shell.analyzer.analyze_on(&resolved.request, chain)?,
     };
     let view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
-    payload::encode_message(
-        &view,
-        &[
-            &analysis.grid,
-            &analysis.evaluated.pnl,
-            &analysis.at_horizon.pnl,
-            &analysis.density,
-        ],
-    )
-    .map_err(|e| invalid(e.to_string()))
+    let mut curves: Vec<&[f64]> = vec![
+        &analysis.grid,
+        &analysis.evaluated.pnl,
+        &analysis.at_horizon.pnl,
+        &analysis.density,
+    ];
+    if let Some(band) = &analysis.band {
+        curves.extend([band.low.as_slice(), band.high.as_slice()]);
+    }
+    payload::encode_message(&view, &curves).map_err(|e| invalid(e.to_string()))
 }

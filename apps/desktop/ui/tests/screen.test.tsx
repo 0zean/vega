@@ -15,6 +15,7 @@ import { readBinary } from "./fixtures";
 
 const FIXTURE: FixtureView = {
   id: "test",
+  fixtures: [{ id: "test", underlying: "TEST" }],
   underlying: "TEST",
   spot: 100,
   asOf: "2026-11-18T21:00:00Z",

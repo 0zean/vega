@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use vega_analytics::templates::{Direction, Template};
+use vega_analytics::templates::{Direction, RatioLeg, Template};
 use vega_app::analysis::{Entry, MarketParams};
 use vega_app::ports::{ChainSource, PortError};
 use vega_domain::{
@@ -160,14 +160,56 @@ fn test_fixture() -> Fixture {
     }
 }
 
+/// The `UVXY` market behind F3 and F4.
+fn uvxy_fixture() -> Fixture {
+    let (chain, market) = parse_chain(include_str!(
+        "../../../../fixtures/chains/uvxy_synthetic.json"
+    ));
+    let dec = Expiry::from_ymd(2026, 12, 18).expect("a valid date");
+    let jan = Expiry::from_ymd(2027, 1, 15).expect("a valid date");
+    Fixture {
+        id: "uvxy",
+        chain,
+        market,
+        presets: vec![Preset {
+            id: "calendar_back_ratio",
+            label: "Calendar back ratio 2:3",
+            template: Template::CalendarBackRatio {
+                right: Right::Call,
+                short: RatioLeg {
+                    expiry: dec,
+                    strike: strike(25),
+                    contracts: 2,
+                },
+                long: RatioLeg {
+                    expiry: jan,
+                    strike: strike(30),
+                    contracts: 3,
+                },
+            },
+            // F4: the unrounded model value on F3's parameters.
+            entry: Entry::Cost(Money::new(Decimal::new(113_853_768_501_257, 12))),
+        }],
+    }
+}
+
 /// Every offline market, by id.
 #[derive(Debug, Clone)]
 pub struct Fixtures(BTreeMap<&'static str, Fixture>);
 
 impl Fixtures {
     pub fn load() -> Self {
-        let fixture = test_fixture();
-        Self(BTreeMap::from([(fixture.id, fixture)]))
+        Self(
+            [test_fixture(), uvxy_fixture()]
+                .into_iter()
+                .map(|f| (f.id, f))
+                .collect(),
+        )
+    }
+
+    /// Every fixture, by id.
+    pub fn iter(&self) -> impl Iterator<Item = &Fixture> {
+        self.0.values()
     }
 
     pub fn get(&self, id: &str) -> Option<&Fixture> {

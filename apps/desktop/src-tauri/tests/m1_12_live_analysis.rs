@@ -230,6 +230,7 @@ fn m1_12_live_requests_cross_as_tagged_json() {
                 "legs": [{ "symbol": "UVXY261218C00025000", "quantity": -2 }],
             },
             "evaluateDays": 0,
+            "model": { "dynamics": { "kind": "stickyStrike" }, "bandPoints": 15.0 },
         })
     );
     assert_eq!(

@@ -12,7 +12,7 @@ use vega_domain::{Environment, Symbol, Timestamp};
 use crate::bindings;
 use crate::commands::{self, Shell};
 use crate::dto::{
-    AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, LegRequest,
+    AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, LegRequest, ModelRequest,
 };
 use crate::payload;
 
@@ -137,6 +137,7 @@ pub fn live_request(legs: &[(&str, i32)]) -> AnalyzeRequest {
                 .collect(),
         },
         evaluate_days: 0,
+        model: ModelRequest::default(),
     }
 }
 
@@ -187,13 +188,30 @@ pub fn fixture_shell() -> Shell<StoppedClock> {
 
 /// The analyze request for a preset on the `test` fixture, today.
 pub fn request(preset: &str) -> AnalyzeRequest {
+    fixture_request("test", preset)
+}
+
+/// The analyze request for a preset on any fixture, today, with the
+/// default model: sticky strike and a ±15-point band.
+pub fn fixture_request(fixture: &str, preset: &str) -> AnalyzeRequest {
     AnalyzeRequest {
         source: AnalysisSource::Fixture {
-            fixture: "test".into(),
+            fixture: fixture.into(),
             preset: preset.into(),
         },
         evaluate_days: 0,
+        model: ModelRequest::default(),
     }
+}
+
+/// F4's analysis message: the calendar back ratio on the UVXY fixture.
+pub fn f4_analysis() -> Vec<u8> {
+    let shell = Shell::new(StoppedClock(fixture_as_of()));
+    tauri::async_runtime::block_on(commands::analyze(
+        &shell,
+        &fixture_request("uvxy", "calendar_back_ratio"),
+    ))
+    .expect("F4 analyses")
 }
 
 /// Every generated file: path relative to the workspace root, and contents.
@@ -236,6 +254,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/account.json", account_json.into_bytes()),
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
+        ("fixtures/ipc/f4_analysis.bin", f4_analysis()),
     ]
 }
 

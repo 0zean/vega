@@ -14,7 +14,8 @@
 //! Analysis message: `VGA1`, the header length as a u32 little-endian, the
 //! header as UTF-8 JSON, zero bytes up to the next multiple of 8, then a
 //! curve block holding the grid, the evaluated curve, the horizon curve and
-//! the distribution's density, in that order.
+//! the distribution's density, in that order, then the IV band's low and
+//! high edges when the analysis has a band.
 
 use serde::Serialize;
 use serde::de::DeserializeOwned;

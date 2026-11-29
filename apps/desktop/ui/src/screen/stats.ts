@@ -1,13 +1,15 @@
 // The stats column's rows: labels and formatted values for an analysis.
 // Formatting only; every number arrives computed.
 
-import type { AnalysisView, ExtremeView, LegView, StatKey } from "../bindings";
+import type { AnalysisView, ExtremeView, GreeksView, LegView, StatKey } from "../bindings";
 import { formatMoney, formatPercent, formatPrice, formatSigned } from "../format";
 
 export interface StatRow {
   key: StatKey;
   label: string;
   value: string;
+  /** A second line beneath the value, such as a range across IV scenarios. */
+  detail?: string;
 }
 
 export interface StatGroup {
@@ -26,6 +28,13 @@ function extreme(value: ExtremeView): string {
     case "modelDependent":
       return `${formatMoney(value.low)} to ${formatMoney(value.high)}`;
   }
+}
+
+/** "−$294.73 to −$113.85 across IV scenarios", when the extreme depends on the vol. */
+function acrossScenarios(range: ExtremeView | null): string | undefined {
+  if (!range) return undefined;
+  if (range.kind === "unbounded") return undefined;
+  return `${extreme(range)} across IV scenarios`;
 }
 
 function entry(cost: number): string {
@@ -56,8 +65,18 @@ export function statGroups(view: AnalysisView): StatGroup[] {
     {
       title: "Outcome",
       rows: [
-        { key: "maxProfit", label: "Max profit", value: extreme(view.maxProfit) },
-        { key: "maxLoss", label: "Max loss", value: extreme(view.maxLoss) },
+        {
+          key: "maxProfit",
+          label: "Max profit",
+          value: extreme(view.maxProfit),
+          detail: acrossScenarios(view.maxProfitRange),
+        },
+        {
+          key: "maxLoss",
+          label: "Max loss",
+          value: extreme(view.maxLoss),
+          detail: acrossScenarios(view.maxLossRange),
+        },
         {
           key: "breakevens",
           label: "Breakevens",
@@ -76,6 +95,34 @@ export function statGroups(view: AnalysisView): StatGroup[] {
         { key: "vega", label: "Vega", value: formatSigned(view.greeks.vega) },
       ],
     },
+  ];
+}
+
+export interface GreeksRow {
+  /** `Dec18` for an expiry, `Net` for the total. */
+  label: string;
+  delta: string;
+  gamma: string;
+  theta: string;
+  vega: string;
+}
+
+function greeksRow(label: string, g: GreeksView): GreeksRow {
+  return {
+    label,
+    delta: formatSigned(g.delta),
+    gamma: formatSigned(g.gamma),
+    theta: formatSigned(g.theta),
+    vega: formatSigned(g.vega),
+  };
+}
+
+/** One row per expiry, then the net; empty for a single expiry, where the net says it all. */
+export function greeksTable(view: AnalysisView): GreeksRow[] {
+  if (view.greeksByExpiry.length < 2) return [];
+  return [
+    ...view.greeksByExpiry.map((b) => greeksRow(shortDate(b.expiry), b.greeks)),
+    greeksRow("Net", view.greeks),
   ];
 }
 

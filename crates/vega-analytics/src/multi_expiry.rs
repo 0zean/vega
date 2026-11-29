@@ -15,7 +15,7 @@ use vega_domain::{
     Decimal, Deliverable, ExerciseStyle, Expiry, Instrument, Leg, Money, NaiveDate, Price,
     Quantity, Right, Strategy, StrategyError,
 };
-use vega_quant::rates::RateCurve;
+pub use vega_quant::rates::{RateCurve, RateCurveError};
 use vega_quant::roots::minimize;
 
 use crate::dynamics::{ImpliedVols, MIN_VOL, VolDynamics, VolQuery};
@@ -482,7 +482,7 @@ fn add(a: PositionGreeks, b: PositionGreeks) -> PositionGreeks {
 pub const TENOR_WEIGHT_DAYS: f64 = 30.0;
 
 /// One expiry's share of a position's sensitivities.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, serde::Serialize)]
 pub struct ExpiryGreeks {
     pub expiry: Expiry,
     /// Calendar days from the horizon to expiry; zero once expired.
