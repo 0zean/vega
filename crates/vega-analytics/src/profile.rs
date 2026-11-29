@@ -28,6 +28,8 @@ pub enum ProfileError {
     HorizonBeforeAsOf,
     #[error("the horizon is after the options expire")]
     HorizonPastExpiry,
+    #[error("the horizon is after the first option expires; roll the position forward first")]
+    HorizonPastFirstExpiry,
 }
 
 /// Everything except spot that a flat-volatility valuation needs.
@@ -252,52 +254,55 @@ impl<P: Pricer> HorizonProfile<'_, P> {
     }
 
     /// Spot prices within `grid` at which profit and loss is zero, ascending.
-    ///
-    /// Each sign change between neighbouring grid points is refined by
-    /// bisection on the exact profit and loss. Where it is exactly zero along
-    /// a run of grid points, the run's two ends are reported.
+    /// See [`zeros`].
     pub fn breakevens(&self, grid: &SpotGrid) -> Vec<f64> {
         let curve = self.curve(grid);
-        let (spots, pnl) = (&curve.spots, &curve.pnl);
-        let mut found: Vec<f64> = Vec::new();
-        for i in 0..spots.len() {
-            if pnl[i] == 0.0 {
-                let starts_run = i == 0 || pnl[i - 1] != 0.0;
-                let ends_run = i + 1 == spots.len() || pnl[i + 1] != 0.0;
-                if starts_run || ends_run {
-                    found.push(spots[i]);
-                }
-            } else if i + 1 < spots.len()
-                && pnl[i + 1] != 0.0
-                && (pnl[i] < 0.0) != (pnl[i + 1] < 0.0)
-            {
-                found.push(self.bisect(spots[i], spots[i + 1], pnl[i]));
-            }
-        }
-        found
+        zeros(&curve, |spot| self.pnl_at(spot))
     }
+}
 
-    /// A zero of profit and loss between `low` and `high`, where the sign at
-    /// `low` is that of `pnl_low` and the sign at `high` is the opposite.
-    fn bisect(&self, mut low: f64, mut high: f64, pnl_low: f64) -> f64 {
-        let low_negative = pnl_low < 0.0;
-        for _ in 0..200 {
-            let mid = 0.5 * (low + high);
-            if mid <= low || mid >= high {
-                break;
+/// Spot prices along `curve` at which `pnl` is zero, ascending.
+///
+/// Each sign change between neighbouring points is refined by bisection on
+/// `pnl` itself. Where it is exactly zero along a run of points, the run's
+/// two ends are reported.
+pub(crate) fn zeros(curve: &Curve, pnl_at: impl Fn(f64) -> f64) -> Vec<f64> {
+    let (spots, pnl) = (&curve.spots, &curve.pnl);
+    let mut found: Vec<f64> = Vec::new();
+    for i in 0..spots.len() {
+        if pnl[i] == 0.0 {
+            let starts_run = i == 0 || pnl[i - 1] != 0.0;
+            let ends_run = i + 1 == spots.len() || pnl[i + 1] != 0.0;
+            if starts_run || ends_run {
+                found.push(spots[i]);
             }
-            let pnl_mid = self.pnl_at(mid);
-            if pnl_mid == 0.0 {
-                return mid;
-            }
-            if (pnl_mid < 0.0) == low_negative {
-                low = mid;
-            } else {
-                high = mid;
-            }
+        } else if i + 1 < spots.len() && pnl[i + 1] != 0.0 && (pnl[i] < 0.0) != (pnl[i + 1] < 0.0) {
+            found.push(bisect(&pnl_at, spots[i], spots[i + 1], pnl[i]));
         }
-        0.5 * (low + high)
     }
+    found
+}
+
+/// A zero of `pnl_at` between `low` and `high`, where the sign at `low` is
+/// that of `pnl_low` and the sign at `high` is the opposite.
+fn bisect(pnl_at: impl Fn(f64) -> f64, mut low: f64, mut high: f64, pnl_low: f64) -> f64 {
+    let low_negative = pnl_low < 0.0;
+    for _ in 0..200 {
+        let mid = 0.5 * (low + high);
+        if mid <= low || mid >= high {
+            break;
+        }
+        let pnl_mid = pnl_at(mid);
+        if pnl_mid == 0.0 {
+            return mid;
+        }
+        if (pnl_mid < 0.0) == low_negative {
+            low = mid;
+        } else {
+            high = mid;
+        }
+    }
+    0.5 * (low + high)
 }
 
 /// A holding on a given date: still trading, expired, or shares.
@@ -344,6 +349,10 @@ pub struct Curve {
 }
 
 impl Curve {
+    pub(crate) fn new(spots: Vec<f64>, pnl: Vec<f64>) -> Self {
+        Self { spots, pnl }
+    }
+
     /// Spot prices, strictly increasing.
     pub fn spots(&self) -> &[f64] {
         &self.spots
