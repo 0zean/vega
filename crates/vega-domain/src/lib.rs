@@ -9,6 +9,7 @@
 mod chain;
 mod environment;
 mod error;
+mod history;
 mod money;
 mod occ;
 mod quantity;
@@ -24,6 +25,7 @@ pub use rust_decimal::Decimal;
 pub use chain::{ChainEntry, ChainError, ChainRow, ChainSide, ChainSnapshot, ExpirySlice};
 pub use environment::Environment;
 pub use error::DomainError;
+pub use history::{Bar, Split};
 pub use money::{Money, Multiplier, Price};
 pub use occ::{OccError, OccSymbol};
 pub use quantity::Quantity;

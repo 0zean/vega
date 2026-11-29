@@ -17,4 +17,8 @@ pub enum DomainError {
     InvalidDate { year: i32, month: u32, day: u32 },
     #[error("multiplier cannot be zero")]
     ZeroMultiplier,
+    #[error("a split's rates must both be positive: {0}")]
+    InvalidSplit(String),
+    #[error("a bar's prices must satisfy low ≤ open, close ≤ high: {0}")]
+    InvalidBar(String),
 }

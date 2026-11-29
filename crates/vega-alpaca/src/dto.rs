@@ -13,6 +13,30 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use vega_domain::Decimal;
 
+/// `GET /v1/corporate-actions`: one page, actions grouped by type. Only
+/// the split types are declared.
+#[derive(Debug, Deserialize)]
+pub(crate) struct CorporateActionsPage {
+    pub corporate_actions: Option<CorporateActions>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct CorporateActions {
+    pub reverse_splits: Option<Vec<SplitRecord>>,
+    pub forward_splits: Option<Vec<SplitRecord>>,
+}
+
+/// A reverse or forward split; both carry these fields.
+#[derive(Debug, Deserialize)]
+pub(crate) struct SplitRecord {
+    pub symbol: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub ex_date: Option<String>,
+    pub old_rate: Option<Decimal>,
+    pub new_rate: Option<Decimal>,
+}
+
 /// `GET /v1beta1/options/snapshots/{underlying}`: one page of snapshots
 /// keyed by OCC symbol.
 #[derive(Debug, Deserialize)]

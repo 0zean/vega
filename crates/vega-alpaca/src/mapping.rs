@@ -16,7 +16,7 @@ use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{Balances, NOT_REPORTED};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
-    Price, Quote, Right, Stat, Strike, Symbol, Timestamp,
+    Price, Quote, Right, Split, Stat, Strike, Symbol, Timestamp,
 };
 
 use crate::dto;
@@ -333,6 +333,40 @@ pub fn stock_snapshot(json: &str) -> Result<UnderlyingTrade, MappingError> {
         )
     })?;
     Ok(UnderlyingTrade { price, at })
+}
+
+/// Maps a page of `GET /v1/corporate-actions` to its splits, reverse and
+/// forward together, in ex-date order. Other action types are ignored.
+pub fn corporate_action_splits(json: &str) -> Result<Page<Split>, MappingError> {
+    let page: dto::CorporateActionsPage = decode(json)?;
+    let actions = required(page.corporate_actions, || "corporate_actions".to_string())?;
+    let mut items = Vec::new();
+    for (kind, records) in [
+        ("reverse_splits", actions.reverse_splits),
+        ("forward_splits", actions.forward_splits),
+    ] {
+        for (i, record) in records.unwrap_or_default().into_iter().enumerate() {
+            let path = |field: &str| format!("corporate_actions.{kind}[{i}].{field}");
+            let symbol = required(record.symbol, || path("symbol"))?;
+            let symbol = Symbol::parse(&symbol)
+                .map_err(|e| MappingError::invalid(path("symbol"), e.to_string()))?;
+            let ex_date = required(record.ex_date, || path("ex_date"))?;
+            let ex_date = NaiveDate::parse_from_str(&ex_date, "%Y-%m-%d").map_err(|_| {
+                MappingError::invalid(path("ex_date"), format!("`{ex_date}` is not a date"))
+            })?;
+            let old_rate = required(record.old_rate, || path("old_rate"))?;
+            let new_rate = required(record.new_rate, || path("new_rate"))?;
+            let split = Split::new(symbol, ex_date, old_rate, new_rate)
+                .map_err(|e| MappingError::invalid(path("old_rate"), e.to_string()))?;
+            items.push(split);
+        }
+    }
+    items.sort_by_key(|s| (s.ex_date(), s.symbol().to_string()));
+    Ok(Page {
+        items,
+        report: MappingReport::default(),
+        next_page_token: page.next_page_token,
+    })
 }
 
 /// What joining snapshots to contracts left out.

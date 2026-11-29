@@ -14,6 +14,13 @@ and the same tests then run against those.
   standard contracts, an adjusted `UVXY1` series delivering 10 shares plus cash,
   and an unparseable symbol.
 - `account.json`: `GET /v2/account` with every identifier blanked.
+- `corporate_actions.json` (plan unit M3-04): `GET /v1/corporate-actions`, as
+  the API reference documents it on 27 May 2026. A 1-for-10 reverse split of
+  UVXY (old rate 10, new rate 1), a 2-for-1 forward split of SRE, and a cash
+  dividend the split mapper ignores. Ids and CUSIPs are placeholders (CUSIPs
+  spelled out, so the M1-10 secret scan does not read them as account
+  numbers), and the
+  dates are illustrative, not UVXY's actual split history.
 - `chain_snapshots.json`, `chain_contracts.json` and `stock_snapshot.json`
   (plan unit M1-07): one consistent UVXY chain. It has two expiries and
   strikes 20, 25 and 30, calls and puts, plus an adjusted `UVXY1` call that
