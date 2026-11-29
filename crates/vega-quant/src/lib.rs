@@ -9,6 +9,7 @@ pub mod american;
 pub mod arbitrage;
 pub mod black;
 pub mod essvi;
+pub mod har;
 pub mod implied_vol;
 pub mod lognormal;
 pub mod normal;

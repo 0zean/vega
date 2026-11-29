@@ -424,6 +424,57 @@ def essvi_noisy():
     return {"half_width": half, "rmse_threshold": half / math.sqrt(3.0), "slices": slices}
 
 
+# M3-05 check 1: forty days of daily realised variance, in percent squared
+# (1.00 is a 1% day), written by hand with a calm spell, a shock and its
+# decay.
+HAR_HAND_RV = [
+    "0.82", "0.91", "0.77", "0.85", "1.02", "0.96", "0.88", "0.79", "0.83", "0.90",
+    "0.87", "0.95", "1.10", "0.99", "0.92", "0.86", "0.81", "0.84", "0.93", "0.89",
+    "0.85", "0.80", "2.85", "2.20", "1.75", "1.62", "1.40", "1.31", "1.18", "1.25",
+    "1.09", "1.02", "0.97", "1.06", "0.94", "0.90", "0.98", "0.88", "0.86", "0.91",
+]
+
+
+def har_hand():
+    """M3-05 check 1: the HAR regression on HAR_HAND_RV, solved exactly.
+
+    For each day t from 21 to n - 2 the regressors are 1, rv[t], the mean of
+    rv[t-4..t] and the mean of rv[t-21..t], and the target is rv[t+1]. The
+    normal equations are solved in exact rational arithmetic, so the
+    coefficients are the least-squares solution to the last bit of a double
+    and owe nothing to the Rust solver's method."""
+    from fractions import Fraction
+
+    rv = [Fraction(Decimal(v)) for v in HAR_HAND_RV]
+    rows, targets = [], []
+    for t in range(21, len(rv) - 1):
+        week = sum(rv[t - 4 : t + 1]) / 5
+        month = sum(rv[t - 21 : t + 1]) / 22
+        rows.append([Fraction(1), rv[t], week, month])
+        targets.append(rv[t + 1])
+    n = 4
+    a = [[sum(r[i] * r[j] for r in rows) for j in range(n)] for i in range(n)]
+    b = [sum(r[i] * y for r, y in zip(rows, targets)) for i in range(n)]
+    # Gauss-Jordan on exact fractions.
+    for col in range(n):
+        pivot = next(r for r in range(col, n) if a[r][col] != 0)
+        a[col], a[pivot] = a[pivot], a[col]
+        b[col], b[pivot] = b[pivot], b[col]
+        for r in range(n):
+            if r != col and a[r][col] != 0:
+                f = a[r][col] / a[col][col]
+                a[r] = [x - f * y for x, y in zip(a[r], a[col])]
+                b[r] -= f * b[col]
+    beta = [float(b[i] / a[i][i]) for i in range(n)]
+    return {
+        "rv": [float(Decimal(v)) for v in HAR_HAND_RV],
+        "intercept": beta[0],
+        "daily": beta[1],
+        "weekly": beta[2],
+        "monthly": beta[3],
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -453,6 +504,7 @@ def anchors():
         "f4": fixture_f4(),
         "m1_09": constant_maturity(),
         "m2_05": arbitrage_repair(),
+        "m3_05": har_hand(),
     }
 
 
