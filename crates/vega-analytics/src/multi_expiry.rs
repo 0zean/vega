@@ -22,7 +22,7 @@ use crate::dynamics::{ImpliedVols, MIN_VOL, VolDynamics, VolQuery};
 use crate::grid::SpotGrid;
 use crate::payoff::Extreme;
 use crate::pricer::{MarketPoint, OptionTerms, Pricer};
-use crate::profile::{Curve, ProfileError, zeros};
+use crate::profile::{Curve, PositionGreeks, ProfileError, zeros};
 
 /// Extremes are searched this far either side of today's spot, as a factor.
 const SEARCH_SPAN: f64 = 20.0;
@@ -187,48 +187,146 @@ impl<P: Pricer> Horizon<'_, P> {
     /// Profit (positive) or loss (negative) if the underlying is at `spot`
     /// on the horizon date.
     pub fn pnl_at(&self, spot: f64) -> f64 {
-        let market = &self.profile.market;
         let value: f64 = self
             .profile
             .holdings
             .iter()
-            .map(|holding| match *holding {
-                Holding::Shares { size } => size * spot,
-                Holding::Option {
+            .map(|holding| match self.state(holding, spot) {
+                State::Shares { size } => size * spot,
+                State::Expired {
                     right,
-                    style,
+                    strike,
+                    size,
+                    ..
+                } => size * intrinsic(right, spot, strike),
+                State::Live {
+                    terms, point, size, ..
+                } => size * self.profile.pricer.value(&terms, &point),
+            })
+            .sum();
+        value - self.profile.cost
+    }
+
+    /// Position sensitivities if the underlying is at `spot` on the horizon
+    /// date, by expiry and net, in the units shown on screen.
+    ///
+    /// Each surviving leg's Greeks are taken at the vol the dynamics give it
+    /// there, held fixed: delta is the Black-Scholes delta, not one adjusted
+    /// for vol moving with spot. An option expiring on the horizon
+    /// contributes the slope of its intrinsic value to delta and nothing
+    /// else; shares contribute delta only.
+    pub fn greeks_at(&self, spot: f64) -> GreeksByExpiry {
+        let mut buckets: Vec<ExpiryGreeks> = Vec::new();
+        let mut shares = PositionGreeks::default();
+        for holding in &self.profile.holdings {
+            let (expiry, greeks) = match self.state(holding, spot) {
+                State::Shares { size } => {
+                    shares.delta_shares += size;
+                    continue;
+                }
+                State::Expired {
+                    right,
+                    strike,
+                    size,
+                    expiry,
+                } => {
+                    let slope = match right {
+                        Right::Call if spot > strike => 1.0,
+                        Right::Put if spot < strike => -1.0,
+                        _ => 0.0,
+                    };
+                    let greeks = PositionGreeks {
+                        delta_shares: size * slope,
+                        ..PositionGreeks::default()
+                    };
+                    (expiry, greeks)
+                }
+                State::Live {
+                    terms,
+                    point,
+                    size,
+                    expiry,
+                } => {
+                    let g = self.profile.pricer.greeks(&terms, &point);
+                    let greeks = PositionGreeks {
+                        delta_shares: size * g.delta,
+                        gamma_shares_per_dollar: size * g.gamma,
+                        vega_per_point: size * g.vega / 100.0,
+                        theta_per_day: size * g.theta / Expiry::DAYS_PER_YEAR,
+                    };
+                    (expiry, greeks)
+                }
+            };
+            match buckets.iter_mut().find(|b| b.expiry == expiry) {
+                Some(bucket) => bucket.greeks = add(bucket.greeks, greeks),
+                None => buckets.push(ExpiryGreeks {
+                    expiry,
+                    days: expiry.days_from(self.horizon).max(0),
+                    greeks,
+                }),
+            }
+        }
+        buckets.sort_by_key(|b| b.expiry);
+        let net = buckets.iter().fold(shares, |sum, b| add(sum, b.greeks));
+        let tenor_weighted_vega = buckets
+            .iter()
+            .filter(|b| b.days > 0)
+            .map(|b| b.greeks.vega_per_point * (TENOR_WEIGHT_DAYS / b.days as f64).sqrt())
+            .sum();
+        GreeksByExpiry {
+            by_expiry: buckets,
+            shares,
+            net,
+            tenor_weighted_vega,
+        }
+    }
+
+    /// What a holding is on the horizon date with the underlying at `spot`.
+    fn state(&self, holding: &Holding, spot: f64) -> State {
+        let market = &self.profile.market;
+        match *holding {
+            Holding::Shares { size } => State::Shares { size },
+            Holding::Option {
+                right,
+                style,
+                strike,
+                expiry,
+                size,
+            } => {
+                let days = expiry.days_from(self.horizon);
+                if days <= 0 {
+                    return State::Expired {
+                        right,
+                        strike,
+                        size,
+                        expiry,
+                    };
+                }
+                let query = VolQuery {
                     strike,
                     expiry,
-                    size,
-                } => {
-                    let days = expiry.days_from(self.horizon);
-                    if days <= 0 {
-                        return size * intrinsic(right, spot, strike);
-                    }
-                    let query = VolQuery {
-                        strike,
-                        expiry,
-                        spot,
-                        at: self.horizon,
-                    };
-                    let vol = market.dynamics.vol(&query, market.vols).vol + self.shift;
-                    let terms = OptionTerms {
+                    spot,
+                    at: self.horizon,
+                };
+                let vol = market.dynamics.vol(&query, market.vols).vol + self.shift;
+                State::Live {
+                    terms: OptionTerms {
                         right,
                         style,
                         strike,
                         years: days as f64 / Expiry::DAYS_PER_YEAR,
-                    };
-                    let point = MarketPoint {
+                    },
+                    point: MarketPoint {
                         spot,
                         rate: market.rates.rate(days as f64),
                         carry_yield: market.carry_yield,
                         vol: vol.max(MIN_VOL),
-                    };
-                    size * self.profile.pricer.value(&terms, &point)
+                    },
+                    size,
+                    expiry,
                 }
-            })
-            .sum();
-        value - self.profile.cost
+            }
+        }
     }
 
     /// Profit and loss at every point of `grid`.
@@ -348,6 +446,61 @@ impl<P: Pricer> Horizon<'_, P> {
             at: decimal(best.0),
         }
     }
+}
+
+/// A holding on the horizon date: shares, expired, or still trading.
+enum State {
+    Shares {
+        size: f64,
+    },
+    Expired {
+        right: Right,
+        strike: f64,
+        size: f64,
+        expiry: Expiry,
+    },
+    Live {
+        terms: OptionTerms,
+        point: MarketPoint,
+        size: f64,
+        expiry: Expiry,
+    },
+}
+
+fn add(a: PositionGreeks, b: PositionGreeks) -> PositionGreeks {
+    PositionGreeks {
+        delta_shares: a.delta_shares + b.delta_shares,
+        gamma_shares_per_dollar: a.gamma_shares_per_dollar + b.gamma_shares_per_dollar,
+        vega_per_point: a.vega_per_point + b.vega_per_point,
+        theta_per_day: a.theta_per_day + b.theta_per_day,
+    }
+}
+
+/// Vega is tenor-weighted by the square root of this over the days to
+/// expiry: a 30-day vol move counts one-for-one, shorter tenors more,
+/// longer ones less.
+pub const TENOR_WEIGHT_DAYS: f64 = 30.0;
+
+/// One expiry's share of a position's sensitivities.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ExpiryGreeks {
+    pub expiry: Expiry,
+    /// Calendar days from the horizon to expiry; zero once expired.
+    pub days: i64,
+    pub greeks: PositionGreeks,
+}
+
+/// A position's sensitivities by expiry, the shares' delta, and the net,
+/// which the buckets and the shares sum to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GreeksByExpiry {
+    /// Earliest expiry first.
+    pub by_expiry: Vec<ExpiryGreeks>,
+    pub shares: PositionGreeks,
+    pub net: PositionGreeks,
+    /// The sum over live expiries of vega per point times the square root
+    /// of 30 over its days: front and back vols do not move one-for-one.
+    pub tenor_weighted_vega: f64,
 }
 
 fn intrinsic(right: Right, spot: f64, strike: f64) -> f64 {
