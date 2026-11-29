@@ -9,6 +9,7 @@
 use vega_domain::{ChainSnapshot, Decimal, Expiry, Price, Right, Stat, Strike, TimeDelta};
 pub use vega_quant::lognormal::{Lognormal, LognormalError};
 
+use crate::distribution::TerminalDistribution;
 use crate::payoff::ExpiryPayoff;
 
 /// Reason code: the chain has no slice for the requested expiry.
@@ -27,11 +28,11 @@ pub const NO_STRANGLE_QUOTE: &str = "no_strangle_quote";
 pub fn probability_of_profit(
     breakevens: &[f64],
     pnl_at: impl Fn(f64) -> f64,
-    distribution: &Lognormal,
+    distribution: &impl TerminalDistribution,
 ) -> f64 {
     let Some((&first, &last)) = breakevens.first().zip(breakevens.last()) else {
-        // One sign everywhere: test at the forward.
-        return if pnl_at(distribution.forward()) > 0.0 {
+        // One sign everywhere: test at the mean.
+        return if pnl_at(distribution.mean()) > 0.0 {
             1.0
         } else {
             0.0
@@ -39,23 +40,23 @@ pub fn probability_of_profit(
     };
     let mut pop = 0.0;
     if pnl_at(0.5 * first) > 0.0 {
-        pop += distribution.prob_below(first);
+        pop += distribution.cdf(first);
     }
     for pair in breakevens.windows(2) {
         let (low, high) = (pair[0], pair[1]);
         if pnl_at(0.5 * (low + high)) > 0.0 {
-            pop += distribution.prob_below(high) - distribution.prob_below(low);
+            pop += distribution.cdf(high) - distribution.cdf(low);
         }
     }
     if pnl_at(2.0 * last) > 0.0 {
-        pop += distribution.prob_above(last);
+        pop += distribution.sf(last);
     }
     pop
 }
 
 /// Probability of profit at expiry for a single-expiry payoff, using its
 /// exact breakevens.
-pub fn pop_at_expiry(payoff: &ExpiryPayoff, distribution: &Lognormal) -> f64 {
+pub fn pop_at_expiry(payoff: &ExpiryPayoff, distribution: &impl TerminalDistribution) -> f64 {
     let breakevens: Vec<f64> = payoff
         .breakevens()
         .iter()

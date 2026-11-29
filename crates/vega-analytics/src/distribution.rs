@@ -16,6 +16,12 @@ pub trait TerminalDistribution {
     fn pdf(&self, x: f64) -> f64;
     /// Probability the price ends at or below `x`.
     fn cdf(&self, x: f64) -> f64;
+    /// Probability the price ends above `x`. A model whose upper tail can
+    /// be computed directly overrides this, so a small tail keeps its
+    /// precision.
+    fn sf(&self, x: f64) -> f64 {
+        1.0 - self.cdf(x)
+    }
     /// The price below which the outcome falls with probability `p`, for p
     /// in (0, 1).
     fn quantile(&self, p: f64) -> f64;
@@ -32,6 +38,10 @@ impl TerminalDistribution for Lognormal {
 
     fn cdf(&self, x: f64) -> f64 {
         self.prob_below(x)
+    }
+
+    fn sf(&self, x: f64) -> f64 {
+        self.prob_above(x)
     }
 
     fn quantile(&self, p: f64) -> f64 {
