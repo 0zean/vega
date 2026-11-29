@@ -7,7 +7,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::OnceLock;
+use std::sync::{Mutex, OnceLock};
 
 use crate::workspace_root;
 
@@ -46,7 +46,15 @@ fn python() -> Result<&'static Path, String> {
 
 /// Runs the generator into `out` and returns the files it wrote, relative to
 /// `out`, with forward slashes.
+///
+/// One run at a time per process: on the development machine, copies of
+/// the interpreter running at once crash (access violations, impossible
+/// `TypeError`s) while sequential runs never do, so the goldens tests,
+/// which would otherwise run the generator in parallel, wait their turn.
 pub fn generate(out: &Path) -> Result<Vec<String>, String> {
+    static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    // A run that panicked holds nothing that needs repair.
+    let _turn = ONE_AT_A_TIME.lock().unwrap_or_else(|p| p.into_inner());
     let output = Command::new(python()?)
         // -I: isolated mode, so nothing in the environment or the current
         // directory can change what the script imports.
