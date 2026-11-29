@@ -10,7 +10,7 @@ use vega_app::ports::{AccountSource, Balances, LiveChainSource, PortError};
 use vega_app::secrets::Credentials;
 use vega_domain::{Environment, NaiveDate, Symbol};
 
-use crate::http::{Header, HttpRequest, Transport};
+use crate::http::{Header, HttpRequest, HttpResponse, Method, Transport};
 use crate::limiter::RateLimiter;
 use crate::mapping::{
     self, AccountFigures, ListedContract, MappingError, MappingReport, OptionSnapshot, Page,
@@ -322,7 +322,10 @@ impl<T: Transport> RestClient<T> {
         let mut attempt = 1;
         loop {
             limiter.acquire().await;
-            let outcome = self.transport.send(self.request(url.clone())).await;
+            let outcome = self
+                .transport
+                .send(HttpRequest::get(url.clone(), self.headers()))
+                .await;
             let retryable = match outcome {
                 Ok(response) if (200..300).contains(&response.status) => {
                     tracing::debug!(%path, attempt, status = response.status, "alpaca request");
@@ -363,22 +366,47 @@ impl<T: Transport> RestClient<T> {
         }
     }
 
-    fn request(&self, url: Url) -> HttpRequest {
-        HttpRequest {
+    /// One request to the trading host, sent once and never retried, with
+    /// whatever status came back. It exists for the M1-11 order probe,
+    /// which records rejections as well as acceptances; M4's order gateway
+    /// replaces it.
+    pub async fn trading_once(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<String>,
+    ) -> Result<HttpResponse, RestError> {
+        let mut url = self.config.trading_url.clone();
+        url.set_path(path);
+        self.trading_limiter.acquire().await;
+        let request = HttpRequest {
+            method,
             url,
-            headers: vec![
-                Header {
-                    name: KEY_ID_HEADER,
-                    value: self.keys.key_id().to_string(),
-                    sensitive: true,
-                },
-                Header {
-                    name: SECRET_KEY_HEADER,
-                    value: self.keys.secret_key().to_string(),
-                    sensitive: true,
-                },
-            ],
-        }
+            headers: self.headers(),
+            body,
+        };
+        self.transport
+            .send(request)
+            .await
+            .map_err(|e| RestError::Transport {
+                message: e.0,
+                attempts: 1,
+            })
+    }
+
+    fn headers(&self) -> Vec<Header> {
+        vec![
+            Header {
+                name: KEY_ID_HEADER,
+                value: self.keys.key_id().to_string(),
+                sensitive: true,
+            },
+            Header {
+                name: SECRET_KEY_HEADER,
+                value: self.keys.secret_key().to_string(),
+                sensitive: true,
+            },
+        ]
     }
 }
 

@@ -25,6 +25,9 @@ vega-app = { version = "0.1.0", path = "../vega-app" }
 vega-domain = { version = "0.1.0", path = "../vega-domain" }
 
 [dev-dependencies]
+# The M1-11 order probe checks New York market hours before it submits.
+chrono = { version = "0.4.45", default-features = false, features = ["clock", "std"] }
+chrono-tz = "0.10.4"
 proptest = "1.12.0"
 tokio = { version = "1.54.1", features = ["rt", "macros", "test-util", "net", "io-util"] }
 tracing-subscriber = { version = "0.3.23", default-features = false, features = ["fmt", "std"] }

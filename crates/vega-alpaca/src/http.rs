@@ -31,15 +31,36 @@ impl fmt::Debug for Header {
     }
 }
 
-/// An outgoing `GET` request. Only `GET` exists until orders arrive in M4,
-/// which is also why every request may be retried.
+/// An HTTP method. Market data and account reads are `GET`; only the M1-11
+/// order probe sends `POST` and `DELETE` until M4's order gateway.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
+pub enum Method {
+    #[default]
+    Get,
+    Post,
+    Delete,
+}
+
+/// An outgoing request. A `body` is sent as JSON.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpRequest {
+    pub method: Method,
     pub url: Url,
     pub headers: Vec<Header>,
+    pub body: Option<String>,
 }
 
 impl HttpRequest {
+    /// A `GET` of `url` with no body.
+    pub fn get(url: Url, headers: Vec<Header>) -> Self {
+        Self {
+            method: Method::Get,
+            url,
+            headers,
+            body: None,
+        }
+    }
+
     /// The value of the first header named `name`, ignoring case.
     pub fn header(&self, name: &str) -> Option<&str> {
         self.headers
@@ -90,7 +111,16 @@ impl ReqwestTransport {
 
 impl Transport for ReqwestTransport {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        let mut builder = self.client.get(request.url);
+        let mut builder = match request.method {
+            Method::Get => self.client.get(request.url),
+            Method::Post => self.client.post(request.url),
+            Method::Delete => self.client.delete(request.url),
+        };
+        if let Some(body) = request.body {
+            builder = builder
+                .header(reqwest::header::CONTENT_TYPE, "application/json")
+                .body(body);
+        }
         for header in request.headers {
             let mut value = reqwest::header::HeaderValue::from_str(&header.value)
                 .map_err(|_| TransportError(format!("header `{}` is not valid", header.name)))?;

@@ -32,5 +32,11 @@ replaced. A rerun replaces that underlying's files. The recorder refuses to
 write a body that contains either key or anything the scan in
 `vega_alpaca::record` flags, and the M1-10 tests scan every file again.
 
+The M1-11 probe (`cargo run -p vega-alpaca --example calendar_order --
+--submit`, run by the account owner) adds `order_request.json` (the F4
+order sent), `order_replies.json` (every reply: submit, each look, the
+cancel) and `order_summary.json` (the verdict, the statuses seen, the quotes
+and the limit). Order ids and client order ids are replaced at every depth.
+
 Every identifier in the hand-written files is a placeholder. Never paste a real account
 number, key or order id here.

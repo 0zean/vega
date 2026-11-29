@@ -446,10 +446,10 @@ impl Transport for Scripted {
 async fn m1_10_recording_transport_keeps_every_response_in_order() {
     let (transport, recordings) = RecordingTransport::new(Scripted(vec![429, 200].into()));
     for path in ["/a", "/b"] {
-        let request = HttpRequest {
-            url: format!("https://example.test{path}").parse().unwrap(),
-            headers: Vec::new(),
-        };
+        let request = HttpRequest::get(
+            format!("https://example.test{path}").parse().unwrap(),
+            Vec::new(),
+        );
         transport.send(request).await.unwrap();
     }
     let seen: Vec<_> = recordings
