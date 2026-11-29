@@ -147,6 +147,29 @@ impl Anchors {
             .collect()
     }
 
+    /// The whole number at a dotted path.
+    pub fn integer(&self, path: &str) -> u64 {
+        self.at(path)
+            .as_u64()
+            .unwrap_or_else(|| panic!("anchor `{path}` is not a whole number"))
+    }
+
+    /// The doubles at a dotted path written as their IEEE bit patterns,
+    /// for values that must survive the file exactly.
+    pub fn bits(&self, path: &str) -> Vec<f64> {
+        self.at(path)
+            .as_array()
+            .unwrap_or_else(|| panic!("anchor `{path}` is not a list"))
+            .iter()
+            .map(|v| {
+                f64::from_bits(
+                    v.as_u64()
+                        .unwrap_or_else(|| panic!("anchor `{path}` holds a non-integer")),
+                )
+            })
+            .collect()
+    }
+
     fn at(&self, path: &str) -> &serde_json::Value {
         path.split('.').fold(&self.0, |value, key| {
             value

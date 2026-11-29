@@ -9,6 +9,7 @@ pub mod distribution;
 pub mod dynamics;
 pub mod forward;
 pub mod grid;
+pub mod historical;
 pub mod history;
 pub mod implied;
 pub mod market;

@@ -132,6 +132,34 @@ impl Xoshiro {
     }
 }
 
+/// Uniform draws from one stream: the same generator [`Normals`] uses, for
+/// models that draw something other than normals (a bootstrap index, say).
+#[derive(Debug, Clone)]
+pub struct Uniforms(Xoshiro);
+
+impl Uniforms {
+    /// Stream `index` of the run seeded `seed`.
+    pub fn new(seed: u64, index: u64) -> Self {
+        Self(Xoshiro::stream(seed, index))
+    }
+
+    /// The generator's next 64 bits.
+    pub fn next_u64(&mut self) -> u64 {
+        self.0.next()
+    }
+
+    /// Uniform on (0, 1].
+    pub fn next_uniform(&mut self) -> f64 {
+        self.0.uniform()
+    }
+
+    /// An index in 0..n, as the high word of the next 64 bits times n
+    /// (Lemire's mapping without rejection: the bias is below n / 2⁶⁴).
+    pub fn next_index(&mut self, n: usize) -> usize {
+        ((u128::from(self.0.next()) * n as u128) >> 64) as usize
+    }
+}
+
 /// Standard normal draws from one stream, by Box–Muller in pairs.
 #[derive(Debug, Clone)]
 pub struct Normals {
@@ -213,6 +241,27 @@ pub fn simulate(
     spec: &PathSpec,
     threads: usize,
 ) -> Result<Paths, PathError> {
+    let dt = spec.dt();
+    simulate_with(spec, threads, |index, path| {
+        let z = draws(spec, index);
+        let mut x = model.start();
+        path[0] = x;
+        for (k, value) in path[1..].iter_mut().enumerate() {
+            x = model.step(x, dt, z[k]);
+            *value = x;
+        }
+    })
+}
+
+/// Runs `fill` over `spec`'s paths on `threads` threads: `fill(i, path)`
+/// writes path i's `steps + 1` values. For a model that is not a
+/// [`PathModel`]; it stays deterministic as long as path i depends only on
+/// i and the seed, by drawing from its own stream.
+pub fn simulate_with(
+    spec: &PathSpec,
+    threads: usize,
+    fill: impl Fn(usize, &mut [f64]) + Sync,
+) -> Result<Paths, PathError> {
     spec.check()?;
     if threads == 0 {
         return Err(PathError::NoThreads);
@@ -220,19 +269,12 @@ pub fn simulate(
     let width = spec.steps + 1;
     let mut values = vec![0.0; spec.paths * width];
     let per_thread = spec.paths.div_ceil(threads);
-    let dt = spec.dt();
+    let fill = &fill;
     thread::scope(|scope| {
         for (chunk, block) in values.chunks_mut(per_thread * width).enumerate() {
             scope.spawn(move || {
                 for (offset, path) in block.chunks_exact_mut(width).enumerate() {
-                    let index = chunk * per_thread + offset;
-                    let z = draws(spec, index);
-                    let mut x = model.start();
-                    path[0] = x;
-                    for (k, value) in path[1..].iter_mut().enumerate() {
-                        x = model.step(x, dt, z[k]);
-                        *value = x;
-                    }
+                    fill(chunk * per_thread + offset, path);
                 }
             });
         }

@@ -20,6 +20,7 @@ import argparse
 import json
 import math
 import random
+import struct
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
@@ -475,6 +476,113 @@ def har_hand():
     }
 
 
+# --- M3-06: filtered historical simulation ------------------------------
+
+MASK64 = (1 << 64) - 1
+
+
+def splitmix64(state):
+    state = (state + 0x9E3779B97F4A7C15) & MASK64
+    z = state
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & MASK64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & MASK64
+    return state, z ^ (z >> 31)
+
+
+def rotl(x, k):
+    return ((x << k) | (x >> (64 - k))) & MASK64
+
+
+class Xoshiro:
+    """xoshiro256++ seeded by SplitMix64, as `vega_quant::paths` seeds a
+    stream: the stream index is mixed through SplitMix64 and xored into the
+    seed, then four SplitMix64 outputs are the state."""
+
+    def __init__(self, seed, index):
+        _, mixed = splitmix64(index)
+        state = seed ^ mixed
+        self.s = []
+        for _ in range(4):
+            state, out = splitmix64(state)
+            self.s.append(out)
+
+    def next(self):
+        s = self.s
+        result = (rotl((s[0] + s[3]) & MASK64, 23) + s[0]) & MASK64
+        t = (s[1] << 17) & MASK64
+        s[2] ^= s[0]
+        s[3] ^= s[1]
+        s[1] ^= s[2]
+        s[0] ^= s[3]
+        s[2] ^= t
+        s[3] = rotl(s[3], 45)
+        return result
+
+    def index(self, n):
+        return (self.next() * n) >> 64
+
+
+def float_bits(x):
+    return struct.unpack("<Q", struct.pack("<d", x))[0]
+
+
+def fhs_bootstrap():
+    """M3-06 check 1: L2's bootstrap simulation replayed independently.
+
+    Only integer arithmetic and IEEE +, -, *, / and sqrt are used, each in
+    the Rust code's order, so every value is the exact double the Rust code
+    must produce; they are written as bit patterns, which rounding to 12
+    decimals would destroy. Inputs: 41 skewed raw residuals, standardised
+    to mean 0 and variance 1 (divisor n), and ten daily variances. Day k of
+    path i adds (drift / 252 - v(k) / 2) + sqrt(v(k)) * z[j], with j the
+    high word of stream i's next 64 bits times the number of residuals."""
+    raw = []
+    for i in range(41):
+        t = ((i * 17) % 41) / 8.0 - 2.5
+        raw.append(t + 0.15 * t * t - 0.04 * t * t * t)
+    variances = [1e-4 * (2.0 - 0.07 * k) for k in range(10)]
+    spot, drift, seed, paths = 100.0, 0.05, 20261129, 4000
+    percents = [1, 5, 25, 50, 75, 95, 99]
+
+    n = float(len(raw))
+    total = 0.0
+    for v in raw:
+        total += v
+    mean = total / n
+    centred = [v - mean for v in raw]
+    squares = 0.0
+    for d in centred:
+        squares += d * d
+    sd = math.sqrt(squares / n)
+    z = [d / sd for d in centred]
+
+    daily_drift = drift / 252.0
+    days = [(daily_drift - 0.5 * v, math.sqrt(v)) for v in variances]
+    terminal = []
+    for i in range(paths):
+        stream = Xoshiro(seed, i)
+        cumulative = 0.0
+        for step_drift, step_sd in days:
+            cumulative += step_drift + step_sd * z[stream.index(len(z))]
+        terminal.append(cumulative)
+    ordered = sorted(terminal)
+    quantiles = []
+    for percent in percents:
+        k = math.ceil(percent / 100.0 * paths)
+        quantiles.append(ordered[min(max(k, 1), paths) - 1])
+    return {
+        "raw_residuals": [float_bits(v) for v in raw],
+        "variances": [float_bits(v) for v in variances],
+        "spot": spot,
+        "drift": float_bits(drift),
+        "seed": seed,
+        "paths": paths,
+        "percents": percents,
+        "first_paths": [float_bits(v) for v in terminal[:3]],
+        "log_quantiles": [float_bits(v) for v in quantiles],
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -505,6 +613,7 @@ def anchors():
         "m1_09": constant_maturity(),
         "m2_05": arbitrage_repair(),
         "m3_05": har_hand(),
+        "m3_06": fhs_bootstrap(),
     }
 
 
