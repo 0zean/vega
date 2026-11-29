@@ -14,3 +14,4 @@ pub mod lognormal;
 pub mod normal;
 pub mod rates;
 pub mod roots;
+pub mod surface;
