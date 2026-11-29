@@ -2,9 +2,10 @@
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
-use vega_analytics::baseline::{Rates, baseline};
+use vega_analytics::baseline::{Baseline, Rates, baseline};
+use vega_analytics::iv_history::iv_standing;
 use vega_analytics::market::MarketModel;
 use vega_analytics::multi_expiry::RateCurve;
 
@@ -13,16 +14,17 @@ use vega_app::chain::{ChainListing, LiveChains, Series};
 use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
 use vega_app::service::Analyzer;
 use vega_domain::{
-    ChainSnapshot, Environment, Leg, OccSymbol, Quantity, Stat, Strategy, Symbol, TimeDelta,
-    Timestamp, market_date,
+    ChainSnapshot, Environment, Leg, NaiveDate, OccSymbol, Quantity, Stat, Strategy, Symbol,
+    TimeDelta, Timestamp, market_date,
 };
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
-    ChainView, FixtureView, IpcError, LegRequest,
+    ChainView, FixtureView, IpcError, IvStandingView, LegRequest,
 };
 use crate::fixtures::Fixtures;
 use crate::payload;
+use crate::store::Archive;
 
 /// Quotes older than this at the chain's as-of time are not used.
 pub const STALE_AFTER: TimeDelta = TimeDelta::minutes(15);
@@ -83,6 +85,9 @@ pub struct Shell<K, A = NoAccount> {
     live: LiveChains,
     /// Each underlying's market model, with the chain it was built from.
     models: Mutex<HashMap<Symbol, BuiltModel>>,
+    /// The snapshot archive, once opened: the job writes it, and chain
+    /// loads read IV history from it.
+    archive: OnceLock<Mutex<Archive>>,
 }
 
 impl<K: Clock> Shell<K> {
@@ -102,7 +107,21 @@ impl<K: Clock, A> Shell<K, A> {
             account,
             live: LiveChains::new(),
             models: Mutex::new(HashMap::new()),
+            archive: OnceLock::new(),
         }
+    }
+
+    /// Gives the shell its archive. Only the first one is kept; a second
+    /// is handed back.
+    pub fn attach_archive(&self, archive: Archive) -> Result<(), Archive> {
+        self.archive
+            .set(Mutex::new(archive))
+            .map_err(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// The archive, if one is attached.
+    pub fn archive(&self) -> Option<&Mutex<Archive>> {
+        self.archive.get()
     }
 
     pub fn fixtures(&self) -> &Fixtures {
@@ -193,7 +212,34 @@ pub async fn load_chain<K, A: LiveChainSource>(
     };
     let chain = shell.live.load(account, &underlying, series).await?;
     let figures = baseline(&chain.snapshot, LIVE_RATES, STALE_AFTER);
-    Ok(ChainView::of(&chain, &figures, LIVE_RATES))
+    let mut view = ChainView::of(&chain, &figures, LIVE_RATES);
+    view.iv_standing = shell.archive.get().and_then(|archive| {
+        let series = archive
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .atm_iv_series(&underlying)
+            // History is a nicety: an unreadable archive shows none.
+            .ok()?;
+        standing_against(&series, market_date(chain.snapshot.as_of()), &figures)
+    });
+    Ok(view)
+}
+
+/// Where `figures`' 30-day IV stands against the archived `series`, using
+/// only the days before `today`.
+pub fn standing_against(
+    series: &[(NaiveDate, Option<f64>)],
+    today: NaiveDate,
+    figures: &Baseline,
+) -> Option<IvStandingView> {
+    let history: Vec<Option<f64>> = series
+        .iter()
+        .filter(|(day, _)| *day < today)
+        .map(|(_, iv)| *iv)
+        .collect();
+    iv_standing(&history, figures.iv30.value().copied())
+        .value()
+        .map(IvStandingView::of)
 }
 
 fn not_found(name: &str) -> IpcError {

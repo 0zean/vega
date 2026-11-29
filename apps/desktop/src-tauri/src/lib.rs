@@ -100,16 +100,21 @@ fn start_archive(app: tauri::AppHandle) {
             store::Archive::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string())
         });
     let archive = match opened {
-        Ok(archive) => std::sync::Mutex::new(archive),
+        Ok(archive) => archive,
         Err(e) => {
             eprintln!("vega: the snapshot archive could not be opened: {e}");
             return;
         }
     };
+    if app.state::<AppShell>().attach_archive(archive).is_err() {
+        eprintln!("vega: the snapshot archive was already open");
+        return;
+    }
     tauri::async_runtime::spawn(async move {
         loop {
             let shell = app.state::<AppShell>();
-            for outcome in archive::run_due(&shell, &archive).await {
+            let archive = shell.archive().expect("the archive was attached above");
+            for outcome in archive::run_due(&shell, archive).await {
                 match outcome {
                     archive::JobOutcome::Archived {
                         underlying,

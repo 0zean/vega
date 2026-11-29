@@ -659,6 +659,28 @@ pub struct NonstandardView {
     pub ask: f64,
 }
 
+/// IV rank and percentile of the 30-day IV.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct IvStandingView {
+    /// (IV − low) / (high − low) over the lookback and today, in [0, 1].
+    pub rank: f64,
+    /// The share of lookback days with a lower IV, in [0, 1].
+    pub percentile: f64,
+    /// Trading days of history used, at most 252.
+    pub lookback_days: u32,
+}
+
+impl IvStandingView {
+    pub fn of(standing: &vega_analytics::iv_history::IvStanding) -> Self {
+        Self {
+            rank: standing.rank,
+            percentile: standing.percentile,
+            lookback_days: u32::try_from(standing.lookback_days).unwrap_or(u32::MAX),
+        }
+    }
+}
+
 /// A live chain as the chain drawer shows it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -670,6 +692,9 @@ pub struct ChainView {
     /// The 30-day constant-maturity implied vol; null when no expiry has
     /// an ATM vol.
     pub iv30: Option<f64>,
+    /// Where IV30 stands against the archived history; null with no
+    /// archive, no history or no IV30.
+    pub iv_standing: Option<IvStandingView>,
     /// The risk-free rate the forwards, and so the vols, assume.
     pub assumed_rate: f64,
     /// Standard contracts only, expiries ascending.
@@ -730,6 +755,7 @@ impl ChainView {
             spot: snapshot.spot().as_f64(),
             as_of: rfc3339(snapshot.as_of()),
             iv30: figures.iv30.value().copied(),
+            iv_standing: None,
             assumed_rate: rates.rate,
             expiries: snapshot
                 .slices()

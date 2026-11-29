@@ -311,6 +311,23 @@ atmIv: number | null,
 expectedMove: number | null, strikes: Array<StrikeRowView>, };
 
 /**
+ * IV rank and percentile of the 30-day IV.
+ */
+export type IvStandingView = { 
+/**
+ * (IV − low) / (high − low) over the lookback and today, in [0, 1].
+ */
+rank: number, 
+/**
+ * The share of lookback days with a lower IV, in [0, 1].
+ */
+percentile: number, 
+/**
+ * Trading days of history used, at most 252.
+ */
+lookbackDays: number, };
+
+/**
  * An adjusted series: it delivers something other than 100 shares, prices
  * differently, and Alpaca accepts only closing orders on it.
  */
@@ -337,6 +354,11 @@ asOf: string,
  * an ATM vol.
  */
 iv30: number | null, 
+/**
+ * Where IV30 stands against the archived history; null with no
+ * archive, no history or no IV30.
+ */
+ivStanding: IvStandingView | null, 
 /**
  * The risk-free rate the forwards, and so the vols, assume.
  */

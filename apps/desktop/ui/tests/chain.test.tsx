@@ -87,6 +87,7 @@ function bigChain(expiries: number, strikes: number): ChainView {
     spot: 50,
     asOf: "2026-11-27T20:59:59Z",
     iv30: 0.8,
+    ivStanding: null,
     assumedRate: 0.04,
     expiries: Array.from({ length: expiries }, (_, e) => {
       const expiry = `2027-0${e + 1}-15`;
@@ -247,6 +248,20 @@ describe("chain drawer", () => {
     cleanup();
     render(<ChainTable chain={withMove} onLeg={() => {}} />);
     expect(rowTexts()[0]).toBe("2026-12-18 · 21d · IV — · EM ±3.99 · 3 strikes");
+  });
+
+  test("M3-11 the drawer shows IV percentile before IV rank, with the lookback in its title", async () => {
+    const { ipc } = fakeIpc(() => standardOnly(CHAIN));
+    await openChain(ipc);
+    const status = screen.getByLabelText("Chain status");
+    // The fixture's synthetic year: 100 of 251 days below an IV30 of 99.9%.
+    const standing = within(status).getByText("IVP 40% · IVR 40");
+    expect(standing.getAttribute("title")).toContain("last 251 archived trading days");
+
+    cleanup();
+    const { ipc: bare } = fakeIpc(() => standardOnly({ ...CHAIN, ivStanding: null }));
+    await openChain(bare);
+    expect(within(screen.getByLabelText("Chain status")).queryByText(/IVP/)).toBeNull();
   });
 
   test("M1-12 1: drawer legs reach analyze as OCC symbols with signed quantities and are analysed live", async () => {

@@ -116,8 +116,24 @@ pub fn chain_request() -> ChainRequest {
 
 /// What `load_chain` answers for the fixture chain, adjusted series included.
 pub fn chain_view() -> ChainView {
-    tauri::async_runtime::block_on(commands::load_chain(&live_shell(), &chain_request()))
-        .expect("the fixture broker lists UVXY")
+    let mut view =
+        tauri::async_runtime::block_on(commands::load_chain(&live_shell(), &chain_request()))
+            .expect("the fixture broker lists UVXY");
+    let standing = vega_analytics::iv_history::iv_standing(&fixture_iv_history(), view.iv30);
+    view.iv_standing = standing.value().map(crate::dto::IvStandingView::of);
+    view
+}
+
+/// A year of made-up 30-day IVs for the UI fixture chain, so the drawer's
+/// IV rank and percentile are drawn: 252 days spread evenly over 0.60 to
+/// 1.60, in a scrambled order, one of them missing.
+pub fn fixture_iv_history() -> Vec<Option<f64>> {
+    (0..252u32)
+        .map(|i| {
+            let j = (i * 97) % 252;
+            (j != 100).then(|| 0.60 + f64::from(j) / 251.0)
+        })
+        .collect()
 }
 
 /// The live legs the UI fixture analyses: a Dec-18 25/30 call spread.

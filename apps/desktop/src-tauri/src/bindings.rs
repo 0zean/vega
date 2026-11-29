@@ -7,8 +7,8 @@ use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
     ChainRequest, ChainView, DynamicsRequest, EnvironmentView, ExpectedMoveView, ExpiryGreeksView,
     ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView, GreeksView, IpcError,
-    LegRequest, LegView, ModelRequest, NonstandardView, OffsetRequest, PercentilesView, PresetView,
-    QuoteCellView, RightView, StrikeRowView,
+    IvStandingView, LegRequest, LegView, ModelRequest, NonstandardView, OffsetRequest,
+    PercentilesView, PresetView, QuoteCellView, RightView, StrikeRowView,
 };
 use crate::payload;
 
@@ -118,6 +118,7 @@ pub fn render() -> String {
     declare::<QuoteCellView>(&cfg, &mut out);
     declare::<StrikeRowView>(&cfg, &mut out);
     declare::<ExpiryView>(&cfg, &mut out);
+    declare::<IvStandingView>(&cfg, &mut out);
     declare::<NonstandardView>(&cfg, &mut out);
     declare::<ChainView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);

@@ -1,5 +1,5 @@
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import type { ChainView, ExpiryView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+import type { ChainView, ExpiryView, IvStandingView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
 import { type ChainRow, chainRows, visibleRange } from "../chain/rows";
 import { describeError, type Ipc } from "../ipc";
 import { shortDate } from "./stats";
@@ -34,6 +34,11 @@ const timeInNewYork = new Intl.DateTimeFormat("en-US", {
 /** A vol as a percentage to one decimal, or a dash when there is none. */
 export function formatVol(vol: number | null): string {
   return vol === null ? "—" : `${(vol * 100).toFixed(1)}%`;
+}
+
+/** `IVP 71% · IVR 44`: percentile first, since one spike distorts rank for a year. */
+export function standingText(standing: IvStandingView): string {
+  return `IVP ${Math.round(standing.percentile * 100)}% · IVR ${Math.round(standing.rank * 100)}`;
 }
 
 /** `2026-12-18 · 21d · IV 103.3% · EM ±3.99 · 41 strikes`. */
@@ -146,6 +151,16 @@ export function ChainDrawer({
           >
             IV30 {formatVol(chain.iv30)}
           </span>{" "}
+          {chain.ivStanding && (
+            <>
+              <span
+                className="iv-standing"
+                title={`IV percentile: the share of the last ${chain.ivStanding.lookbackDays} archived trading days with a lower IV30. IV rank: where IV30 sits between their low and high.`}
+              >
+                {standingText(chain.ivStanding)}
+              </span>{" "}
+            </>
+          )}
           <span className="muted">
             quotes as of {timeInNewYork.format(new Date(chain.asOf))} ET{loading ? " · refreshing…" : ""}
           </span>

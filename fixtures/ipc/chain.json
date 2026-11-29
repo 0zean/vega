@@ -3,6 +3,11 @@
   "spot": 23.41,
   "asOf": "2026-11-27T20:59:51Z",
   "iv30": 0.9989566249767388,
+  "ivStanding": {
+    "rank": 0.3989566249767388,
+    "percentile": 0.398406374501992,
+    "lookbackDays": 251
+  },
   "assumedRate": 0.04,
   "expiries": [
     {
