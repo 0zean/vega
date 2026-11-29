@@ -11,3 +11,4 @@ pub mod implied_vol;
 pub mod lognormal;
 pub mod normal;
 pub mod rates;
+pub mod roots;

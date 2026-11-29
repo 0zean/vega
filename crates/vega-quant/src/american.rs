@@ -19,6 +19,7 @@ use vega_domain::Right;
 
 use crate::black::{self, Greeks, Market};
 use crate::implied_vol::{self, ImpliedVolError, Solution};
+use crate::roots;
 
 /// Value of an American option, per share: the [`extrapolated`] tree value,
 /// and never less than the European or the intrinsic value.
@@ -380,67 +381,14 @@ pub fn implied_vol(
             }
         }
     }
-    brent(&mut excess, (low, f_low), (high, f_high), tolerance)
-        .map(|vol| Solution { vol, evaluations })
-        .ok_or(ImpliedVolError::NoConvergence)
-}
-
-/// Brent's method on a bracket whose ends straddle zero. `None` if the
-/// evaluation budget runs out first.
-fn brent(
-    f: &mut impl FnMut(f64) -> f64,
-    (mut a, mut fa): (f64, f64),
-    (mut b, mut fb): (f64, f64),
-    tolerance: f64,
-) -> Option<f64> {
-    let mut evaluations = 0;
-    if fa.abs() < fb.abs() {
-        std::mem::swap(&mut a, &mut b);
-        std::mem::swap(&mut fa, &mut fb);
-    }
-    let (mut c, mut fc) = (a, fa);
-    let mut bisected = true;
-    let mut d = 0.0;
-    while evaluations < MAX_IV_EVALUATIONS {
-        if fb.abs() <= tolerance || (b - a).abs() <= 1e-12 * b.abs() {
-            return Some(b);
-        }
-        let mut s = if fa != fc && fb != fc {
-            // Inverse quadratic interpolation.
-            a * fb * fc / ((fa - fb) * (fa - fc))
-                + b * fa * fc / ((fb - fa) * (fb - fc))
-                + c * fa * fb / ((fc - fa) * (fc - fb))
-        } else {
-            b - fb * (b - a) / (fb - fa)
-        };
-        let between = {
-            let edge = (3.0 * a + b) / 4.0;
-            (s > edge.min(b)) && (s < edge.max(b))
-        };
-        let slow = if bisected {
-            (s - b).abs() >= (b - c).abs() / 2.0
-        } else {
-            (s - b).abs() >= (c - d).abs() / 2.0
-        };
-        if !between || slow {
-            s = 0.5 * (a + b);
-            bisected = true;
-        } else {
-            bisected = false;
-        }
-        let fs = f(s);
-        evaluations += 1;
-        d = c;
-        (c, fc) = (b, fb);
-        if fa * fs < 0.0 {
-            (b, fb) = (s, fs);
-        } else {
-            (a, fa) = (s, fs);
-        }
-        if fa.abs() < fb.abs() {
-            std::mem::swap(&mut a, &mut b);
-            std::mem::swap(&mut fa, &mut fb);
-        }
-    }
-    None
+    roots::brent(
+        &mut excess,
+        (low, f_low),
+        (high, f_high),
+        tolerance,
+        1e-12,
+        MAX_IV_EVALUATIONS,
+    )
+    .map(|vol| Solution { vol, evaluations })
+    .ok_or(ImpliedVolError::NoConvergence)
 }
