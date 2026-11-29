@@ -19,6 +19,7 @@ pub use vega_quant::rates::{RateCurve, RateCurveError};
 use vega_quant::roots::minimize;
 
 use crate::dynamics::{ImpliedVols, MIN_VOL, VolDynamics, VolQuery};
+use crate::forward::CarryCurve;
 use crate::grid::SpotGrid;
 use crate::payoff::Extreme;
 use crate::pricer::{MarketPoint, OptionTerms, Pricer};
@@ -37,8 +38,9 @@ const NEAR_INFINITY: f64 = 1e6;
 #[derive(Clone, Copy)]
 pub struct SurfaceMarket<'a> {
     pub rates: &'a RateCurve,
-    /// Dividends less borrow cost, as a yield.
-    pub carry_yield: f64,
+    /// Dividends less borrow cost, as a yield, by tenor from today: each leg
+    /// carries its own expiry's.
+    pub carry: &'a CarryCurve,
     pub vols: &'a dyn ImpliedVols,
     pub dynamics: &'a dyn VolDynamics,
 }
@@ -79,7 +81,7 @@ impl<'a, P: Pricer> MultiExpiryProfile<'a, P> {
         pricer: P,
     ) -> Result<Self, ProfileError> {
         let spot = market.vols.spot();
-        if !(market.carry_yield.is_finite() && spot.is_finite() && spot > 0.0) {
+        if !(spot.is_finite() && spot > 0.0) {
             return Err(ProfileError::InvalidMarket);
         }
         let cost = cost.as_f64();
@@ -319,7 +321,9 @@ impl<P: Pricer> Horizon<'_, P> {
                     point: MarketPoint {
                         spot,
                         rate: market.rates.rate(days as f64),
-                        carry_yield: market.carry_yield,
+                        carry_yield: market
+                            .carry
+                            .at(expiry.days_from(market.vols.today()) as f64),
                         vol: vol.max(MIN_VOL),
                     },
                     size,
@@ -391,9 +395,9 @@ impl<P: Pricer> Horizon<'_, P> {
     /// The largest value of `sign`·P&L over spot in (0, ∞), with `sign` 1
     /// for profit and −1 for loss, when the upside does not run away.
     ///
-    /// Candidates: spot → 0; spot → ∞ when the upside flattens; and every
-    /// local extreme on a log grid across today's spot ÷ and × 20 with the
-    /// strikes inserted, refined by Brent's method.
+    /// Candidates: spot → 0; spot → ∞ when the upside flattens; and the
+    /// best point of a log grid across today's spot ÷ and × 20 with the
+    /// strikes inserted, refined by Brent's method between its neighbours.
     fn extreme(&self, sign: f64) -> Extreme {
         let spot = self.profile.market.vols.spot();
         let value = |s: f64| sign * self.pnl_at(s);
@@ -417,24 +421,22 @@ impl<P: Pricer> Horizon<'_, P> {
         }));
         spots.sort_by(f64::total_cmp);
         spots.dedup();
+        // Only the best grid point is refined: a tree pricer's small ripples
+        // make many shallow local extremes, and refining each costs a
+        // hundred valuations for nothing.
         let values: Vec<f64> = spots.iter().map(|&s| value(s)).collect();
-        for i in 0..spots.len() {
-            let left = i == 0 || values[i] >= values[i - 1];
-            let right = i + 1 == spots.len() || values[i] >= values[i + 1];
-            if !(left && right) {
-                continue;
+        let i = (0..spots.len())
+            .max_by(|&a, &b| values[a].total_cmp(&values[b]))
+            .expect("the search grid has points");
+        let (mut at, mut v) = (spots[i], values[i]);
+        if i > 0 && i + 1 < spots.len() {
+            let (x, fx) = minimize(&mut |s| -value(s), (spots[i - 1], spots[i + 1]), 1e-10, 100);
+            if -fx > v {
+                (at, v) = (x, -fx);
             }
-            let (mut at, mut v) = (spots[i], values[i]);
-            if i > 0 && i + 1 < spots.len() {
-                let (x, fx) =
-                    minimize(&mut |s| -value(s), (spots[i - 1], spots[i + 1]), 1e-10, 100);
-                if -fx > v {
-                    (at, v) = (x, -fx);
-                }
-            }
-            if v > best.1 {
-                best = (at, v);
-            }
+        }
+        if v > best.1 {
+            best = (at, v);
         }
         let decimal = |x: f64| {
             Decimal::try_from(x)

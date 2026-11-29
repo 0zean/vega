@@ -6,9 +6,9 @@ use ts_rs::{Config, TS};
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
     ChainRequest, ChainView, DynamicsRequest, EnvironmentView, ExpectedMoveView, ExpiryGreeksView,
-    ExpiryView, ExtremeView, FixtureChoice, FixtureView, GreeksView, IpcError, LegRequest, LegView,
-    ModelRequest, NonstandardView, OffsetRequest, PercentilesView, PresetView, QuoteCellView,
-    RightView, StrikeRowView,
+    ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView, GreeksView, IpcError,
+    LegRequest, LegView, ModelRequest, NonstandardView, OffsetRequest, PercentilesView, PresetView,
+    QuoteCellView, RightView, StrikeRowView,
 };
 use crate::payload;
 
@@ -104,6 +104,7 @@ pub fn render() -> String {
     declare::<RightView>(&cfg, &mut out);
     declare::<LegView>(&cfg, &mut out);
     declare::<ExtremeView>(&cfg, &mut out);
+    declare::<ExpiryMarketView>(&cfg, &mut out);
     declare::<AssumptionsView>(&cfg, &mut out);
     declare::<GreeksView>(&cfg, &mut out);
     declare::<ExpiryGreeksView>(&cfg, &mut out);

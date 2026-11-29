@@ -8,6 +8,7 @@ pub mod baseline;
 pub mod dynamics;
 pub mod forward;
 pub mod grid;
+pub mod market;
 pub mod multi_expiry;
 pub mod payoff;
 pub mod pricer;

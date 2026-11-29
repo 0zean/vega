@@ -1,8 +1,12 @@
 //! Command handlers as plain functions of the shell state, so they can be
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+
 use vega_analytics::baseline::{Rates, baseline};
+use vega_analytics::market::MarketModel;
+use vega_analytics::multi_expiry::RateCurve;
 
 use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice};
 use vega_app::chain::{ChainListing, LiveChains, Series};
@@ -65,6 +69,9 @@ impl LiveChainSource for NoAccount {
     }
 }
 
+/// A market model and the chain it was built from.
+type BuiltModel = (Arc<ChainSnapshot>, Arc<MarketModel>);
+
 /// Everything the commands share.
 pub struct Shell<K, A = NoAccount> {
     fixtures: Fixtures,
@@ -74,6 +81,8 @@ pub struct Shell<K, A = NoAccount> {
     /// no API keys are saved for `environment`.
     account: Option<A>,
     live: LiveChains,
+    /// Each underlying's market model, with the chain it was built from.
+    models: Mutex<HashMap<Symbol, BuiltModel>>,
 }
 
 impl<K: Clock> Shell<K> {
@@ -92,6 +101,7 @@ impl<K: Clock, A> Shell<K, A> {
             environment,
             account,
             live: LiveChains::new(),
+            models: Mutex::new(HashMap::new()),
         }
     }
 
@@ -111,6 +121,31 @@ impl<K: Clock, A> Shell<K, A> {
     /// The live chains loaded so far, shared by the drawer and the archive.
     pub fn live(&self) -> &LiveChains {
         &self.live
+    }
+
+    /// The market model of `chain`: built the first time it is asked for,
+    /// then reused until a refresh replaces the chain.
+    pub fn market_model(
+        &self,
+        underlying: &Symbol,
+        chain: &Arc<ChainSnapshot>,
+    ) -> Result<Arc<MarketModel>, IpcError> {
+        let mut models = self
+            .models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((built_on, model)) = models.get(underlying)
+            && Arc::ptr_eq(built_on, chain)
+        {
+            return Ok(Arc::clone(model));
+        }
+        let rates = RateCurve::flat(LIVE_RATES.rate).map_err(|e| invalid(e.to_string()))?;
+        let model = MarketModel::build(chain, rates, STALE_AFTER).map_err(|e| IpcError::Data {
+            message: format!("{underlying}: {e}"),
+        })?;
+        let model = Arc::new(model);
+        models.insert(underlying.clone(), (Arc::clone(chain), Arc::clone(&model)));
+        Ok(model)
     }
 }
 
@@ -230,6 +265,7 @@ fn resolve_fixture<K: Clock, A>(
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(fixture.chain.as_of(), days),
             model,
+            market_model: None,
         },
         live_chain: None,
     })
@@ -242,8 +278,10 @@ fn invalid(message: impl Into<String>) -> IpcError {
 }
 
 /// Explicit legs on the live chain last loaded for `underlying`, entered at
-/// mid, with the vol M1-09 measures at their expiry.
-fn resolve_live<K, A>(
+/// mid and priced on the chain's market model (M2-12). The distribution and
+/// grid take the vol M1-09 measures at the first expiry, on that expiry's
+/// implied carry.
+fn resolve_live<K: Clock, A>(
     shell: &Shell<K, A>,
     underlying: &str,
     legs: &[LegRequest],
@@ -266,12 +304,17 @@ fn resolve_live<K, A>(
         .map(|leg| live_leg(&chain, &underlying, leg))
         .collect::<Result<Vec<_>, _>>()?;
     let strategy = Strategy::new(legs).map_err(|e| invalid(e.to_string()))?;
-    let expiry = match strategy.expiries()[..] {
-        [expiry] => expiry,
-        _ => {
-            return Err(invalid("legs on more than one expiry are not analysed yet"));
-        }
-    };
+    let expiry = *strategy
+        .expiries()
+        .first()
+        .ok_or_else(|| invalid("there are no option legs to analyse"))?;
+    let model_of_chain = shell.market_model(&underlying, &chain)?;
+    let carry_yield = model_of_chain
+        .expiries()
+        .iter()
+        .find(|e| e.expiry == expiry)
+        .and_then(|e| e.carry_yield.value().copied())
+        .unwrap_or(0.0);
 
     let figures = baseline(&chain, LIVE_RATES, STALE_AFTER);
     let atm = figures
@@ -296,11 +339,12 @@ fn resolve_live<K, A>(
             market: MarketParams {
                 vol,
                 rate: LIVE_RATES.rate,
-                carry_yield: LIVE_RATES.carry_yield,
+                carry_yield,
             },
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(chain.as_of(), days),
             model,
+            market_model: Some(model_of_chain),
         },
         live_chain: Some(chain),
     })

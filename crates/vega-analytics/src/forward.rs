@@ -238,6 +238,51 @@ fn pair_carry(pair: &Pair, spot: f64, rate: f64, years: f64, guess: f64) -> Opti
     (!failed).then_some(q)
 }
 
+/// Carry yields by tenor: each expiry's implied carry (zero where it was
+/// assumed), linear in calendar days between expiries and flat beyond them.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct CarryCurve {
+    /// (days, carry yield), days ascending; never empty.
+    points: Vec<(f64, f64)>,
+}
+
+impl CarryCurve {
+    /// One carry yield at every tenor.
+    pub fn flat(carry_yield: f64) -> Self {
+        Self {
+            points: vec![(0.0, carry_yield)],
+        }
+    }
+
+    /// From implied forwards; expiries already past are left out.
+    pub fn of(forwards: &[ExpiryForward]) -> Self {
+        let mut points: Vec<(f64, f64)> = forwards
+            .iter()
+            .filter(|f| f.days > 0)
+            .map(|f| (f.days as f64, f.carry_yield.value().copied().unwrap_or(0.0)))
+            .collect();
+        points.sort_by(|a, b| a.0.total_cmp(&b.0));
+        if points.is_empty() {
+            points.push((0.0, 0.0));
+        }
+        Self { points }
+    }
+
+    /// The carry yield to a tenor of `days`.
+    pub fn at(&self, days: f64) -> f64 {
+        let (first, last) = (self.points[0], self.points[self.points.len() - 1]);
+        if days <= first.0 {
+            return first.1;
+        }
+        if days >= last.0 {
+            return last.1;
+        }
+        let i = self.points.partition_point(|&(d, _)| d <= days);
+        let ((d1, q1), (d2, q2)) = (self.points[i - 1], self.points[i]);
+        q1 + (days - d1) / (d2 - d1) * (q2 - q1)
+    }
+}
+
 /// The median, or `None` for no values.
 fn median(mut values: Vec<f64>) -> Option<f64> {
     if values.is_empty() {

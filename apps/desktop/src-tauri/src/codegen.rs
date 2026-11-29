@@ -141,16 +141,24 @@ pub fn live_request(legs: &[(&str, i32)]) -> AnalyzeRequest {
     }
 }
 
-/// The analysis message for [`LIVE_LEGS`] after the chain drawer loads.
-pub fn live_analysis() -> Vec<u8> {
+/// The live legs of an F4-shaped calendar back ratio on the fixture chain.
+pub const LIVE_F4_LEGS: &[(&str, i32)] = &[("UVXY261218C00025000", -2), ("UVXY270115C00030000", 3)];
+
+/// The analysis message for `legs` after the chain drawer loads.
+pub fn live_analysis_of(legs: &[(&str, i32)]) -> Vec<u8> {
     let shell = live_shell();
     tauri::async_runtime::block_on(async {
         commands::load_chain(&shell, &chain_request())
             .await
             .expect("the fixture broker lists UVXY");
-        commands::analyze(&shell, &live_request(LIVE_LEGS)).await
+        commands::analyze(&shell, &live_request(legs)).await
     })
-    .expect("the fixture call spread analyses")
+    .expect("the fixture legs analyse")
+}
+
+/// The analysis message for [`LIVE_LEGS`] after the chain drawer loads.
+pub fn live_analysis() -> Vec<u8> {
+    live_analysis_of(LIVE_LEGS)
 }
 
 /// What `load_account` answers for the fixture account on paper.
@@ -255,6 +263,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
         ("fixtures/ipc/f4_analysis.bin", f4_analysis()),
+        (
+            "fixtures/ipc/live_f4_analysis.bin",
+            live_analysis_of(LIVE_F4_LEGS),
+        ),
     ]
 }
 

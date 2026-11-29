@@ -105,9 +105,32 @@ expiry: string | null, strike: number | null, right: RightView | null, };
 export type ExtremeView = { "kind": "bounded", amount: number, at: number, } | { "kind": "unbounded" } | { "kind": "modelDependent", low: number, high: number, };
 
 /**
+ * One expiry of the market model behind a live analysis.
+ */
+export type ExpiryMarketView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, 
+/**
+ * `fitted`, `fallback` (the smile is its quotes) or `missing` (not on
+ * the surface).
+ */
+quality: string, 
+/**
+ * The implied carry; zero when assumed.
+ */
+carryYield: number, carryAssumed: boolean, };
+
+/**
  * The model choices behind every number.
  */
-export type AssumptionsView = { distribution: string, volDynamics: string, pricer: string, asOf: string, vol: number, rate: number, carryYield: number, };
+export type AssumptionsView = { distribution: string, volDynamics: string, pricer: string, asOf: string, vol: number, rate: number, carryYield: number, 
+/**
+ * The chain's own surface and carries, expiry by expiry; null when the
+ * analysis used the fixture's flat parameters.
+ */
+market: Array<ExpiryMarketView> | null, };
 
 /**
  * Position sensitivities in screen units.

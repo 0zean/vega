@@ -27,6 +27,7 @@ fn request(strategy: Strategy, cost: &str) -> AnalysisRequest {
         stale_after: TimeDelta::minutes(15),
         evaluate_on: None,
         model: ModelChoice::default(),
+        market_model: None,
     }
 }
 

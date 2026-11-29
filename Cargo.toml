@@ -7,3 +7,9 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.98"
 publish = false
+
+# The numerics run in every test; unoptimised, the American tree makes the
+# market-model tests (M2-12) take tens of seconds. Optimising the one pure
+# crate changes no result: Rust never reorders or fuses float operations.
+[profile.dev.package.vega-quant]
+opt-level = 2

@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { type AnalysisView, STAT_DEFINITIONS, type StatKey } from "../bindings";
 import { formatSigned } from "../format";
-import { greeksTable, statGroups } from "./stats";
+import { greeksTable, marketLine, statGroups } from "./stats";
 
 function assumptionsLine(view: AnalysisView): string {
   const a = view.assumptions;
@@ -10,6 +10,7 @@ function assumptionsLine(view: AnalysisView): string {
     a.volDynamics,
     a.pricer,
     `σ ${(a.vol * 100).toFixed(0)}%`,
+    ...marketLine(view),
     `as of ${view.assumptions.asOf.replace("T", " ").replace("Z", " UTC")}`,
   ].join(" · ");
 }

@@ -21,6 +21,7 @@ fn request(entry: Entry, evaluate_on: Option<NaiveDate>) -> AnalysisRequest {
         stale_after: TimeDelta::minutes(15),
         evaluate_on,
         model: ModelChoice::default(),
+        market_model: None,
     }
 }
 

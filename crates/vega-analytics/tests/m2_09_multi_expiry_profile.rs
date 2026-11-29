@@ -6,6 +6,7 @@
 //! q = 0. With q = 0 the Black-Scholes pricer is Black-76 on the forward.
 
 use vega_analytics::dynamics::{StickyStrike, VolFn};
+use vega_analytics::forward::CarryCurve;
 use vega_analytics::grid::SpotGrid;
 use vega_analytics::multi_expiry::{MultiExpiryProfile, SurfaceMarket, roll_forward};
 use vega_analytics::payoff::Extreme;
@@ -51,7 +52,7 @@ fn with_profile<P: Pricer, R>(
     let vols = flat_vols();
     let market = SurfaceMarket {
         rates: &rates,
-        carry_yield: 0.0,
+        carry: &CarryCurve::flat(0.0),
         vols: &vols,
         dynamics: &StickyStrike,
     };

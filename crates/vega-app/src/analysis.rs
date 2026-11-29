@@ -4,15 +4,18 @@
 //! inputs always give the same [`Analysis`] (docs/DESIGN.md section 4).
 
 use std::collections::BTreeMap;
+use std::sync::Arc;
 
 use serde::Serialize;
-use vega_analytics::dynamics::{self, VolFn};
+use vega_analytics::dynamics::{self, ImpliedVols, VolFn};
+use vega_analytics::forward::CarryCurve;
 use vega_analytics::grid::SpotGrid;
+use vega_analytics::market::{ExpiryMarket, MarketModel};
 use vega_analytics::multi_expiry::{
     ExpiryGreeks, Horizon, MultiExpiryProfile, RateCurve, SurfaceMarket, TENOR_WEIGHT_DAYS,
 };
 use vega_analytics::payoff::{ExpiryPayoff, Extreme};
-use vega_analytics::pricer::BlackScholes;
+use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
 use vega_analytics::profile::{FlatMarket, PositionGreeks, RiskProfile};
 use vega_analytics::stats::{
     ExpectedMove, Lognormal, expected_move, pop_at_expiry, probability_of_profit,
@@ -58,6 +61,11 @@ pub struct AnalysisRequest {
     pub evaluate_on: Option<NaiveDate>,
     /// How surviving legs' vols move, and the IV band around them.
     pub model: ModelChoice,
+    /// The chain's own forwards, carry and vol surface. With one, every
+    /// option is priced on it with the American pricer, and `market` sets
+    /// only the distribution and the grid; without one, `market`'s flat vol
+    /// and carry value everything with Black-76.
+    pub market_model: Option<Arc<MarketModel>>,
 }
 
 /// The default IV band: 15 vol points either side.
@@ -129,6 +137,8 @@ pub enum PricerModel {
     /// European closed form on the forward (equivalently Black-Scholes in
     /// spot terms with a rate and carry yield).
     Black76,
+    /// The American binomial tree of M2-02.
+    LeisenReimer,
 }
 
 /// How every number in an [`Analysis`] was produced.
@@ -144,6 +154,9 @@ pub struct ModelAssumptions {
     pub vol: f64,
     pub rate: f64,
     pub carry_yield: f64,
+    /// Each expiry's forward, carry and smile, when the chain's own market
+    /// model priced the analysis.
+    pub market: Option<Vec<ExpiryMarket>>,
 }
 
 /// Profit and loss across the grid on one date.
@@ -260,26 +273,47 @@ pub fn analyze(
     let distribution = Lognormal::new(forward, vol, years).map_err(invalid)?;
     let (low, high) = distribution.sigma_lines();
 
-    let shape = if expiries.len() == 1 {
-        single_expiry(
-            strategy,
-            cost,
-            request,
-            chain,
-            horizon,
-            &grid,
-            &distribution,
-        )?
-    } else {
-        multi_expiry(
-            strategy,
-            cost,
-            request,
-            chain,
-            horizon,
-            &grid,
-            &distribution,
-        )?
+    let inputs = Inputs {
+        strategy,
+        cost,
+        request,
+        chain,
+        horizon,
+        grid: &grid,
+        distribution: &distribution,
+    };
+    let (shape, pricer) = match (&request.market_model, expiries.len()) {
+        (None, 1) => (single_expiry(&inputs)?, PricerModel::Black76),
+        (None, _) => {
+            let rates = RateCurve::flat(rate).map_err(invalid)?;
+            let carry = CarryCurve::flat(carry_yield);
+            let vols = VolFn {
+                today,
+                spot,
+                vol: move |_: f64, _: f64| vol,
+            };
+            let valuation = Valuation {
+                vols: &vols,
+                carry: &carry,
+                rates: &rates,
+            };
+            (
+                on_surface(&inputs, valuation, BlackScholes)?,
+                PricerModel::Black76,
+            )
+        }
+        (Some(model), n) => {
+            let valuation = Valuation {
+                vols: model.as_ref(),
+                carry: model.carry(),
+                rates: model.rates(),
+            };
+            let mut shape = on_surface(&inputs, valuation, LeisenReimer::default())?;
+            if n == 1 {
+                exact_at_expiry(&mut shape, &inputs)?;
+            }
+            (shape, PricerModel::LeisenReimer)
+        }
     };
 
     Ok(Analysis {
@@ -287,11 +321,12 @@ pub fn analyze(
             distribution: Distribution::L0,
             vol_dynamics: request.model.vol_dynamics.clone(),
             band: shape.band.as_ref().map(|b| b.width),
-            pricer: PricerModel::Black76,
+            pricer,
             as_of: chain.as_of(),
             vol,
             rate,
             carry_yield,
+            market: request.market_model.as_ref().map(|m| m.expiries().to_vec()),
         },
         computed_at,
         underlying: strategy.underlying().clone(),
@@ -352,15 +387,16 @@ struct Shape {
 
 /// Every option expires together: the payoff is exact and one flat vol
 /// values what is left before then.
-fn single_expiry(
-    strategy: &Strategy,
-    cost: Money,
-    request: &AnalysisRequest,
-    chain: &ChainSnapshot,
-    horizon: NaiveDate,
-    grid: &SpotGrid,
-    distribution: &Lognormal,
-) -> Result<Shape, AppError> {
+fn single_expiry(inputs: &Inputs<'_>) -> Result<Shape, AppError> {
+    let Inputs {
+        strategy,
+        cost,
+        request,
+        chain,
+        horizon,
+        grid,
+        distribution,
+    } = *inputs;
     let MarketParams {
         vol,
         rate,
@@ -407,43 +443,57 @@ fn single_expiry(
     })
 }
 
-/// Legs expire on different dates: the horizon is the first expiry, and
-/// the legs still alive then are valued with the chosen vol dynamics on
-/// today's flat vol, with the IV band around them.
-fn multi_expiry(
-    strategy: &Strategy,
+/// What every analysis path is given.
+#[derive(Clone, Copy)]
+struct Inputs<'a> {
+    strategy: &'a Strategy,
     cost: Money,
-    request: &AnalysisRequest,
-    chain: &ChainSnapshot,
+    request: &'a AnalysisRequest,
+    chain: &'a ChainSnapshot,
     horizon: NaiveDate,
-    grid: &SpotGrid,
-    distribution: &Lognormal,
+    grid: &'a SpotGrid,
+    distribution: &'a Lognormal,
+}
+
+/// Today's vols, carry and rates for [`on_surface`].
+#[derive(Clone, Copy)]
+struct Valuation<'a> {
+    vols: &'a dyn ImpliedVols,
+    carry: &'a CarryCurve,
+    rates: &'a RateCurve,
+}
+
+/// The horizon is the first expiry, and the legs still alive then are
+/// valued with the chosen vol dynamics on today's vols, with the IV band
+/// around them.
+fn on_surface<P: Pricer>(
+    inputs: &Inputs<'_>,
+    valuation: Valuation<'_>,
+    pricer: P,
 ) -> Result<Shape, AppError> {
-    let MarketParams {
-        vol,
-        rate,
-        carry_yield,
-    } = request.market;
+    let Inputs {
+        strategy,
+        cost,
+        request,
+        chain,
+        horizon,
+        grid,
+        distribution,
+    } = *inputs;
     let today = market_date(chain.as_of());
     let spot = chain.spot().as_f64();
-    let rates = RateCurve::flat(rate).map_err(invalid)?;
-    let vols = VolFn {
-        today,
-        spot,
-        vol: move |_: f64, _: f64| vol,
-    };
     let model = request.model.vol_dynamics.model();
     let market = SurfaceMarket {
-        rates: &rates,
-        carry_yield,
-        vols: &vols,
+        rates: valuation.rates,
+        carry: valuation.carry,
+        vols: valuation.vols,
         dynamics: model.as_ref(),
     };
-    let profile = MultiExpiryProfile::new(strategy, cost, market, BlackScholes).map_err(invalid)?;
+    let profile = MultiExpiryProfile::new(strategy, cost, market, pricer).map_err(invalid)?;
     let evaluated_on = request.evaluate_on.unwrap_or(today);
     let now = profile.at(evaluated_on).map_err(invalid)?;
     let later = profile.at(horizon).map_err(invalid)?;
-    let curve = |h: &Horizon<'_, BlackScholes>| h.curve(grid).pnl().to_vec();
+    let curve = |h: &Horizon<'_, P>| h.curve(grid).pnl().to_vec();
     let width = request.model.band;
     let banded = width > 0.0 && later.has_surviving_legs();
     let band = banded.then(|| {
@@ -475,6 +525,17 @@ fn multi_expiry(
         greeks_by_expiry: greeks.by_expiry,
         pop: probability_of_profit(&breakevens, |s| later.pnl_at(s), distribution),
     })
+}
+
+/// One expiry on the market model: at expiry the payoff needs no model, so
+/// its extremes, breakevens and probability stay exact.
+fn exact_at_expiry(shape: &mut Shape, inputs: &Inputs<'_>) -> Result<(), AppError> {
+    let payoff = ExpiryPayoff::new(inputs.strategy, inputs.cost).map_err(invalid)?;
+    shape.max_profit = payoff.max_profit();
+    shape.max_loss = payoff.max_loss();
+    shape.breakevens = payoff.breakevens();
+    shape.pop = pop_at_expiry(&payoff, inputs.distribution);
+    Ok(())
 }
 
 /// Dollars per $1 from the strategy's shares.

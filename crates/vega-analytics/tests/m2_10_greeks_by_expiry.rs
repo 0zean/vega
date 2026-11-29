@@ -4,6 +4,7 @@
 //! F4 today on F3: flat 1.00 vols read sticky strike, r = 0.04, q = 0.
 
 use vega_analytics::dynamics::{StickyStrike, VolFn};
+use vega_analytics::forward::CarryCurve;
 use vega_analytics::multi_expiry::{GreeksByExpiry, MultiExpiryProfile, SurfaceMarket};
 use vega_analytics::pricer::BlackScholes;
 use vega_analytics::profile::PositionGreeks;
@@ -31,7 +32,7 @@ fn with_horizon<R>(
     };
     let market = SurfaceMarket {
         rates: &rates,
-        carry_yield: 0.0,
+        carry: &CarryCurve::flat(0.0),
         vols: &vols,
         dynamics: &StickyStrike,
     };

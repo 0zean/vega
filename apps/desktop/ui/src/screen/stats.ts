@@ -126,6 +126,31 @@ export function greeksTable(view: AnalysisView): GreeksRow[] {
   ];
 }
 
+/** `+0.24%`, `−1.00%`. */
+function signedPercent(x: number): string {
+  const text = `${Math.abs(x * 100).toFixed(2)}%`;
+  return x < 0 ? `${MINUS}${text}` : `+${text}`;
+}
+
+/**
+ * The chain's own model behind a live analysis, as parts of the assumptions
+ * line: `eSSVI surface: Dec18 fitted, Jan15 fallback` and
+ * `carry Dec18 −1.00%, Jan15 0.00% (assumed)`. Empty for a fixture's flat
+ * parameters.
+ */
+export function marketLine(view: AnalysisView): string[] {
+  const market = view.assumptions.market;
+  if (!market || market.length === 0) return [];
+  const surface = market.map((e) => `${shortDate(e.expiry)} ${e.quality}`).join(", ");
+  const carry = market
+    .map(
+      (e) =>
+        `${shortDate(e.expiry)} ${e.carryAssumed ? "0.00% (assumed)" : signedPercent(e.carryYield)}`,
+    )
+    .join(", ");
+  return [`eSSVI surface: ${surface}`, `carry ${carry}`];
+}
+
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
 /** `2026-12-18` → `Dec18`. */

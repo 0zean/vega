@@ -145,7 +145,13 @@ async fn m1_12_assumptions_carry_the_chain_time_and_its_atm_vol() {
     );
     assert_eq!(view.assumptions.as_of, chain_view.as_of);
     assert_eq!(view.assumptions.rate, LIVE_RATES.rate);
-    assert_eq!(view.assumptions.carry_yield, LIVE_RATES.carry_yield);
+    // Since M2-12 the carry is Dec 18's implied carry, not an assumed zero.
+    let market = view
+        .assumptions
+        .market
+        .as_ref()
+        .expect("a live market model");
+    assert_eq!(view.assumptions.carry_yield, market[0].carry_yield);
 
     // A put spread on the Jan expiry takes Jan's vol instead.
     let jan = [("UVXY270115P00025000", 1), ("UVXY270115P00020000", -1)];
@@ -199,7 +205,7 @@ async fn m1_12_an_adjusted_or_missing_leg_is_refused_before_any_analysis() {
 }
 
 #[tokio::test]
-async fn m1_12_live_legs_need_a_loaded_chain_one_expiry_and_an_atm_vol() {
+async fn m1_12_live_legs_need_a_loaded_chain_and_an_atm_vol() {
     let shell = live_shell();
     let before = commands::resolve(&shell, &live_request(LIVE_LEGS)).unwrap_err();
     assert!(
@@ -210,10 +216,7 @@ async fn m1_12_live_legs_need_a_loaded_chain_one_expiry_and_an_atm_vol() {
     commands::load_chain(&shell, &chain_request())
         .await
         .unwrap();
-    let calendar = [("UVXY261218C00025000", -2), ("UVXY270115C00030000", 3)];
-    let refused = invalid(commands::resolve(&shell, &live_request(&calendar)).unwrap_err());
-    assert!(refused.contains("more than one expiry"), "{refused}");
-
+    // Legs on more than one expiry were refused here until M2-12.
     let empty = invalid(commands::resolve(&shell, &live_request(&[])).unwrap_err());
     assert!(empty.contains("no legs"), "{empty}");
 }

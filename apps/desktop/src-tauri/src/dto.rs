@@ -8,6 +8,7 @@
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 use vega_analytics::baseline::{Baseline, Rates};
+use vega_analytics::market::SurfaceQuality;
 use vega_analytics::payoff::Extreme;
 use vega_app::AppError;
 use vega_app::analysis::{
@@ -294,6 +295,20 @@ impl From<Extreme> for ExtremeView {
     }
 }
 
+/// One expiry of the market model behind a live analysis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ExpiryMarketView {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    /// `fitted`, `fallback` (the smile is its quotes) or `missing` (not on
+    /// the surface).
+    pub quality: String,
+    /// The implied carry; zero when assumed.
+    pub carry_yield: f64,
+    pub carry_assumed: bool,
+}
+
 /// The model choices behind every number.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -305,6 +320,9 @@ pub struct AssumptionsView {
     pub vol: f64,
     pub rate: f64,
     pub carry_yield: f64,
+    /// The chain's own surface and carries, expiry by expiry; null when the
+    /// analysis used the fixture's flat parameters.
+    pub market: Option<Vec<ExpiryMarketView>>,
 }
 
 /// Position sensitivities in screen units.
@@ -437,11 +455,28 @@ impl AnalysisView {
                 },
                 pricer: match a.pricer {
                     PricerModel::Black76 => "Black-76".into(),
+                    PricerModel::LeisenReimer => "Leisen–Reimer".into(),
                 },
                 as_of: rfc3339(a.as_of),
                 vol: a.vol,
                 rate: a.rate,
                 carry_yield: a.carry_yield,
+                market: a.market.as_ref().map(|expiries| {
+                    expiries
+                        .iter()
+                        .map(|e| ExpiryMarketView {
+                            expiry: e.expiry.to_string(),
+                            quality: match e.quality {
+                                SurfaceQuality::Fitted => "fitted",
+                                SurfaceQuality::Fallback => "fallback",
+                                SurfaceQuality::Missing => "missing",
+                            }
+                            .into(),
+                            carry_yield: e.carry_yield.value().copied().unwrap_or(0.0),
+                            carry_assumed: e.carry_assumed,
+                        })
+                        .collect()
+                }),
             },
             computed_at: rfc3339(analysis.computed_at),
             entry_cost: analysis.entry_cost.as_f64(),

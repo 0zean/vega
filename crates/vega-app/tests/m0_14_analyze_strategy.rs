@@ -51,6 +51,7 @@ fn request(strategy: Strategy, entry: Entry) -> AnalysisRequest {
         stale_after: STALE_AFTER,
         evaluate_on: None,
         model: ModelChoice::default(),
+        market_model: None,
     }
 }
 
