@@ -65,3 +65,86 @@ pub fn brent(
     }
     None
 }
+
+/// Brent's method for a minimum of `f` on `[low, high]`: golden-section
+/// steps, with parabolic interpolation where it is safe.
+///
+/// Stops when the bracket around the best point has closed to
+/// `x_tolerance` (relative, with an absolute floor of the same size), or
+/// after `max_evaluations` calls of `f`. Returns the best point found and
+/// its value.
+pub fn minimize(
+    f: &mut impl FnMut(f64) -> f64,
+    (mut a, mut b): (f64, f64),
+    x_tolerance: f64,
+    max_evaluations: u32,
+) -> (f64, f64) {
+    const GOLDEN: f64 = 0.381_966_011_250_105_1;
+    let mut x = a + GOLDEN * (b - a);
+    let (mut w, mut v) = (x, x);
+    let mut fx = f(x);
+    let (mut fw, mut fv) = (fx, fx);
+    let mut evaluations = 1;
+    let (mut d, mut e) = (0.0_f64, 0.0_f64);
+    while evaluations < max_evaluations {
+        let mid = 0.5 * (a + b);
+        let tol1 = x_tolerance * x.abs() + x_tolerance;
+        let tol2 = 2.0 * tol1;
+        if (x - mid).abs() <= tol2 - 0.5 * (b - a) {
+            break;
+        }
+        let mut golden = true;
+        if e.abs() > tol1 {
+            // A parabola through x, w and v.
+            let r = (x - w) * (fx - fv);
+            let mut q = (x - v) * (fx - fw);
+            let mut p = (x - v) * q - (x - w) * r;
+            q = 2.0 * (q - r);
+            if q > 0.0 {
+                p = -p;
+            }
+            q = q.abs();
+            let previous = e;
+            e = d;
+            if p.abs() < (0.5 * q * previous).abs() && p > q * (a - x) && p < q * (b - x) {
+                d = p / q;
+                let u = x + d;
+                if u - a < tol2 || b - u < tol2 {
+                    d = if x < mid { tol1 } else { -tol1 };
+                }
+                golden = false;
+            }
+        }
+        if golden {
+            e = if x < mid { b - x } else { a - x };
+            d = GOLDEN * e;
+        }
+        let u = if d.abs() >= tol1 {
+            x + d
+        } else {
+            x + tol1.copysign(d)
+        };
+        let fu = f(u);
+        evaluations += 1;
+        if fu <= fx {
+            if u < x {
+                b = x;
+            } else {
+                a = x;
+            }
+            (v, fv, w, fw, x, fx) = (w, fw, x, fx, u, fu);
+        } else {
+            if u < x {
+                a = u;
+            } else {
+                b = u;
+            }
+            if fu <= fw || w == x {
+                (v, fv, w, fw) = (w, fw, u, fu);
+            } else if fu <= fv || v == x || v == w {
+                (v, fv) = (u, fu);
+            }
+        }
+    }
+    (x, fx)
+}

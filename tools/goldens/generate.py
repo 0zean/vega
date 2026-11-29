@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import random
 from datetime import date, timedelta
 from decimal import ROUND_HALF_EVEN, Decimal
 from pathlib import Path
@@ -383,6 +384,46 @@ def arbitrage_repair():
     return {"dec30_bump_0_20_optimum": float(bumped - (dec(29.0) + dec(31.0)) / 2)}
 
 
+def essvi_total_variance(theta, rho, psi, k):
+    """eSSVI total implied variance at log-moneyness k."""
+    root = math.sqrt((psi * k + rho * theta) ** 2 + theta * theta * (1.0 - rho * rho))
+    return 0.5 * (theta + rho * psi * k + root)
+
+
+def essvi_noisy():
+    """M2-06 check 3: two eSSVI slices quoted with a band one vol point
+    either side of the true vol, and a mid drawn uniformly from the inner
+    80% of the band (a seeded Mersenne Twister, so the file is the same
+    everywhere). `rmse_threshold` is h / sqrt(3), the root mean square of a
+    draw spread uniformly over the whole band: a fit must leave errors no
+    larger than quotes scattered at random across their bands would.
+    `rmse_true`, the true parameters' error against the mids, is kept for
+    reference. The anchored fit cannot always reach it: it is pinned to the
+    noisy at-the-money quote, and only then is θ let move inside that
+    quote's band."""
+    rng = random.Random(20261128)
+    half = 0.01
+    slices = []
+    for years, theta, rho, psi in ((0.1, 0.04, -0.4, 0.15), (0.3, 0.10, -0.35, 0.24)):
+        quotes = []
+        errors = []
+        for i in range(-12, 13):
+            k = 0.05 * i
+            vol = math.sqrt(essvi_total_variance(theta, rho, psi, k) / years)
+            mid = vol + rng.uniform(-0.8 * half, 0.8 * half)
+            quotes.append({"k": k, "bid": vol - half, "ask": vol + half, "mid": mid, "true": vol})
+            errors.append((mid - vol) ** 2)
+        slices.append(
+            {
+                "years": years,
+                "true": {"theta": theta, "rho": rho, "psi": psi},
+                "quotes": quotes,
+                "rmse_true": math.sqrt(sum(errors) / len(errors)),
+            }
+        )
+    return {"half_width": half, "rmse_threshold": half / math.sqrt(3.0), "slices": slices}
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -445,6 +486,7 @@ def generate(out: Path) -> list[str]:
             "UVXY", UVXY_AS_OF, Decimal("23.41"), UVXY_RATE, 0.0, UVXY_VOL, [UVXY_DEC, UVXY_JAN], range(10, 51)
         ),
         "goldens/anchors.json": anchors(),
+        "goldens/essvi_noisy.json": essvi_noisy(),
     }
     for relative, value in files.items():
         write_json(out / relative, value)
