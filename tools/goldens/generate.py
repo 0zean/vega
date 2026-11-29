@@ -364,6 +364,25 @@ def constant_maturity():
     return {"cm30_dec_1_00_jan_0_80": math.sqrt(w / (target / 365.0))}
 
 
+def quote_mid(spot, strike, rate, carry_yield, vol, years, call) -> Decimal:
+    """The mid of a quote as synthetic_chain writes it: (bid + ask) / 2."""
+    mid = q6(bs_price(spot, strike, rate, carry_yield, vol, years, call))
+    half = max(Decimal("0.01"), mid * Decimal("0.02"))
+    bid = max(Decimal(0), mid - half).quantize(PRICE_STEP, rounding=ROUND_HALF_EVEN)
+    ask = (mid + half).quantize(PRICE_STEP, rounding=ROUND_HALF_EVEN)
+    return (bid + ask) / 2
+
+
+def arbitrage_repair():
+    """M2-05 check 3: F3's Dec 30 call mid raised by 0.20 breaks only the
+    butterfly 29/30/31. Lowering that call alone mends it at half the cost
+    of raising its neighbours, so the least total absolute adjustment is
+    the bumped mid less the neighbours' average."""
+    dec = lambda strike: quote_mid(UVXY_SPOT, strike, UVXY_RATE, 0.0, UVXY_VOL, T_DEC, True)
+    bumped = dec(30.0) + Decimal("0.20")
+    return {"dec30_bump_0_20_optimum": float(bumped - (dec(29.0) + dec(31.0)) / 2)}
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -392,6 +411,7 @@ def anchors():
         "f3": fixture_f3(),
         "f4": fixture_f4(),
         "m1_09": constant_maturity(),
+        "m2_05": arbitrage_repair(),
     }
 
 

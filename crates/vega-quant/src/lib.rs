@@ -6,6 +6,7 @@
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
 pub mod american;
+pub mod arbitrage;
 pub mod black;
 pub mod implied_vol;
 pub mod lognormal;
