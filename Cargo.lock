@@ -5125,6 +5125,7 @@ version = "0.1.0"
 dependencies = [
  "libm",
  "proptest",
+ "serde_json",
  "thiserror 2.0.21",
  "vega-domain",
  "vega-testkit",

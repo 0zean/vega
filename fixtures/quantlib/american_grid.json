@@ -1,0 +1,607 @@
+{
+  "cases": [
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 24.5888303685,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 0.7235379102,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 16.6994461953,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 2.4722738677,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 10.4505832002,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 6.0903803965,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 6.0400880299,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 11.9728337575,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 3.2474765853,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 365,
+      "rate": 0.05,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 20.1361699131,
+      "vol": 0.2
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 23.41,
+      "strike": 18.728,
+      "value": 5.5102653539,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 23.41,
+      "strike": 18.728,
+      "value": 1.4391830346,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 23.41,
+      "strike": 21.069,
+      "value": 4.1131176576,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 23.41,
+      "strike": 21.069,
+      "value": 2.4499605729,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 23.41,
+      "strike": 23.41,
+      "value": 3.0263660732,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 23.41,
+      "strike": 23.41,
+      "value": 3.7408171586,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 23.41,
+      "strike": 25.751,
+      "value": 2.2014453652,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 23.41,
+      "strike": 25.751,
+      "value": 5.2750210366,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 23.41,
+      "strike": 28.092,
+      "value": 1.5874182552,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.3,
+      "days": 49,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 23.41,
+      "strike": 28.092,
+      "value": 7.0087304101,
+      "vol": 1.0
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 20.6085478587,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 1.5973238667,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 13.1100914471,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 4.3596789963,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 7.7201765135,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 9.0453540098,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 4.2332694445,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 15.5406771883,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 2.1813872008,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.05,
+      "days": 182,
+      "rate": 0.02,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 23.4260509352,
+      "vol": 0.3
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 35.391918718,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 8.1495876077,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 30.3950313044,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 12.1285471518,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 26.0619246756,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 16.9384115482,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 22.3287405013,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 22.5390717723,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 19.1270296491,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.02,
+      "days": 730,
+      "rate": 0.08,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 28.8827860781,
+      "vol": 0.4
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 50.0,
+      "strike": 40.0,
+      "value": 11.001722895,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 50.0,
+      "strike": 40.0,
+      "value": 0.8716794401,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 50.0,
+      "strike": 45.0,
+      "value": 7.3780613664,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 50.0,
+      "strike": 45.0,
+      "value": 2.2343111695,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 50.0,
+      "strike": 50.0,
+      "value": 4.6399517856,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 50.0,
+      "strike": 50.0,
+      "value": 4.4855614761,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 50.0,
+      "strike": 55.0,
+      "value": 2.7532531532,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 50.0,
+      "strike": 55.0,
+      "value": 7.5926797435,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "call",
+      "spot": 50.0,
+      "strike": 60.0,
+      "value": 1.5538152643,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.0,
+      "days": 30,
+      "rate": 0.04,
+      "right": "put",
+      "spot": 50.0,
+      "strike": 60.0,
+      "value": 11.3927300764,
+      "vol": 0.8
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 22.2228169598,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 80.0,
+      "value": 4.0080881972,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 15.7214395025,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 90.0,
+      "value": 7.7932295058,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 10.7944307568,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 100.0,
+      "value": 13.0322768709,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 7.226863479,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 110.0,
+      "value": 19.5605124047,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "call",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 4.7397748743,
+      "vol": 0.6
+    },
+    {
+      "carry_yield": 0.1,
+      "days": 91,
+      "rate": 0.0,
+      "right": "put",
+      "spot": 100.0,
+      "strike": 120.0,
+      "value": 27.1284605961,
+      "vol": 0.6
+    }
+  ],
+  "checked_against": "2 * FD(4000) - FD(2000), and BinomialVanillaEngine lr 4001 steps",
+  "largest_extrapolation_drift_per_100_spot": 3.411e-05,
+  "source": "QuantLib 1.44, FdBlackScholesVanillaEngine with 50 damping steps, Richardson-extrapolated: 2 * FD(8000 x 8000) - FD(4000 x 4000)"
+}

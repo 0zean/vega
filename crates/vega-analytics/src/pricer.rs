@@ -5,6 +5,7 @@
 //! interchangeable (docs/DESIGN.md sections 4 and 6.2).
 
 use vega_domain::{ExerciseStyle, Right};
+use vega_quant::american;
 pub use vega_quant::black::Greeks;
 use vega_quant::black::{self, Market};
 
@@ -57,5 +58,56 @@ impl Pricer for BlackScholes {
 
     fn greeks(&self, terms: &OptionTerms, at: &MarketPoint) -> Greeks {
         black::greeks(terms.right, &market(at), terms.strike, at.vol, terms.years)
+    }
+}
+
+/// American options on a Leisen–Reimer tree, extrapolated between `steps`
+/// and about half as many; European options in closed form.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct LeisenReimer {
+    /// The finer tree's step count, rounded up to odd.
+    pub steps: u32,
+}
+
+impl Default for LeisenReimer {
+    /// 201 steps: within 2e-3 per 100 of spot of QuantLib on the M2-02 grid.
+    fn default() -> Self {
+        Self { steps: 201 }
+    }
+}
+
+impl Pricer for LeisenReimer {
+    fn value(&self, terms: &OptionTerms, at: &MarketPoint) -> f64 {
+        let m = market(at);
+        match terms.style {
+            ExerciseStyle::American => american::value(
+                terms.right,
+                &m,
+                terms.strike,
+                at.vol,
+                terms.years,
+                self.steps,
+            ),
+            ExerciseStyle::European => {
+                black::price(terms.right, &m, terms.strike, at.vol, terms.years)
+            }
+        }
+    }
+
+    fn greeks(&self, terms: &OptionTerms, at: &MarketPoint) -> Greeks {
+        let m = market(at);
+        match terms.style {
+            ExerciseStyle::American => american::greeks(
+                terms.right,
+                &m,
+                terms.strike,
+                at.vol,
+                terms.years,
+                self.steps,
+            ),
+            ExerciseStyle::European => {
+                black::greeks(terms.right, &m, terms.strike, at.vol, terms.years)
+            }
+        }
     }
 }
