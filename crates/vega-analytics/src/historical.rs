@@ -383,6 +383,13 @@ impl TerminalDistribution for Historical {
         self.mean
     }
 
+    /// Exactly, from the simulated prices: the cdf is a step function, so
+    /// quadrature would only approximate it.
+    fn crps(&self, y: f64) -> f64 {
+        let prices: Vec<f64> = self.sorted.iter().map(|r| self.model.price(*r)).collect();
+        crate::scoring::crps_empirical(&prices, y)
+    }
+
     /// `n` fresh terminal prices from the same model.
     fn sample(&self, seed: u64, n: usize) -> Vec<f64> {
         self.model

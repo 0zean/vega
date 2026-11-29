@@ -28,6 +28,12 @@ pub trait TerminalDistribution {
     fn mean(&self) -> f64;
     /// `n` independent draws, the same for the same `seed`.
     fn sample(&self, seed: u64, n: usize) -> Vec<f64>;
+    /// The continuous ranked probability score of the outcome `y`, ∫ (F(x)
+    /// − 1{x ≥ y})² dx: by quadrature of the cdf unless a model knows it
+    /// exactly.
+    fn crps(&self, y: f64) -> f64 {
+        crate::scoring::crps_by_quadrature(self, y)
+    }
 }
 
 /// L0: lognormal, centred on the forward.
