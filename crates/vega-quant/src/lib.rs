@@ -12,6 +12,7 @@ pub mod essvi;
 pub mod implied_vol;
 pub mod lognormal;
 pub mod normal;
+pub mod paths;
 pub mod rates;
 pub mod roots;
 pub mod surface;
