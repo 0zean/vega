@@ -583,6 +583,51 @@ def fhs_bootstrap():
     }
 
 
+# --- M3-08: path statistics by quadrature -------------------------------
+
+
+def probability_quadrature(forward, vol, years, pnl, points=200_000, level=0.95):
+    """Expected value and CVaR of `pnl` at a lognormal terminal price.
+
+    Midpoints of `points` equal-probability cells, each mapped to its
+    price through the normal quantile: their mean is the expected value,
+    and sorting their P&L gives its quantile function on the same cells,
+    so the mean of the worst (1 - level) share is CVaR. Both are accurate
+    to well under a cent here."""
+    from statistics import NormalDist
+
+    unit = NormalDist()
+    sd = vol * math.sqrt(years)
+    values = []
+    for i in range(points):
+        z = unit.inv_cdf((i + 0.5) / points)
+        values.append(pnl(forward * math.exp(-0.5 * sd * sd + z * sd)))
+    ev = math.fsum(values) / points
+    values.sort()
+    k = round((1.0 - level) * points)
+    return {"ev": ev, "cvar_95": math.fsum(values[:k]) / k}
+
+
+def path_statistics():
+    """M3-08 checks 3 and 4: F2 at expiry and F4 at its front expiry, under
+    L0 with the fixtures' stated market."""
+    f2 = probability_quadrature(
+        TEST_SPOT, TEST_VOL, TEST_YEARS, lambda s: (abs(s - 100.0) - 8.0) * MULTIPLIER
+    )
+    spot, rate, vol = UVXY_SPOT, UVXY_RATE, UVXY_VOL
+    debit = (
+        3.0 * bs_price(spot, 30.0, rate, 0.0, vol, T_JAN, True)
+        - 2.0 * bs_price(spot, 25.0, rate, 0.0, vol, T_DEC, True)
+    ) * MULTIPLIER
+
+    def f4_pnl(s):
+        longs = 3.0 * MULTIPLIER * bs_price(s, 30.0, rate, 0.0, vol, T_JAN_AT_DEC, True)
+        return longs - 2.0 * MULTIPLIER * max(s - 25.0, 0.0) - debit
+
+    f4 = probability_quadrature(spot * math.exp(rate * T_DEC), vol, T_DEC, f4_pnl)
+    return {"f2_at_expiry": f2, "f4_at_front_expiry": f4}
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -614,6 +659,7 @@ def anchors():
         "m2_05": arbitrage_repair(),
         "m3_05": har_hand(),
         "m3_06": fhs_bootstrap(),
+        "m3_08": path_statistics(),
     }
 
 
