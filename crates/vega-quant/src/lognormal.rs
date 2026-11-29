@@ -77,7 +77,14 @@ impl Lognormal {
         (self.at_z(-1.0), self.at_z(1.0))
     }
 
-    fn at_z(&self, z: f64) -> f64 {
+    /// The price `z` standard deviations of log price from the median: a
+    /// standard normal draw `z` becomes a draw of the price.
+    pub fn at_z(&self, z: f64) -> f64 {
         self.forward * (-0.5 * self.sd * self.sd + z * self.sd).exp()
+    }
+
+    /// Standard deviation of the log price: vol × √years.
+    pub fn log_sd(&self) -> f64 {
+        self.sd
     }
 }

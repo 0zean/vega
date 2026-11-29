@@ -5,6 +5,7 @@
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
 pub mod baseline;
+pub mod distribution;
 pub mod dynamics;
 pub mod forward;
 pub mod grid;
