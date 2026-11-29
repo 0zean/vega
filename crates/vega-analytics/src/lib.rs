@@ -14,6 +14,7 @@ pub mod history;
 pub mod implied;
 pub mod market;
 pub mod multi_expiry;
+pub mod p50;
 pub mod path_stats;
 pub mod payoff;
 pub mod price_grid;

@@ -63,3 +63,13 @@ pub fn f4() -> Strategy {
     ])
     .expect("F4 is a valid strategy")
 }
+
+/// M3-09's short put spread on `TEST`, on F1's market: -1 put 95, +1 put
+/// 90, Dec expiry, entered at a 0.50 credit (model value 0.496142).
+pub fn short_put_spread() -> Strategy {
+    Strategy::new([
+        leg("TEST", dec_expiry(), "95", Right::Put, -1),
+        leg("TEST", dec_expiry(), "90", Right::Put, 1),
+    ])
+    .expect("the short put spread is a valid strategy")
+}

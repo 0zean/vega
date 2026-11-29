@@ -628,6 +628,124 @@ def path_statistics():
     return {"f2_at_expiry": f2, "f4_at_front_expiry": f4}
 
 
+# --- M3-09: P50 in comparable mode --------------------------------------
+
+
+class Normals:
+    """Box-Muller normals from one `Xoshiro` stream, as `vega_quant::paths`:
+    uniforms on (0, 1] from 53 bits, the cosine draw first and the sine one
+    kept for the next call."""
+
+    def __init__(self, seed, index):
+        self.rng = Xoshiro(seed, index)
+        self.spare = None
+
+    def uniform(self):
+        return ((self.rng.next() >> 11) + 1) * (1.0 / (1 << 53))
+
+    def next(self):
+        if self.spare is not None:
+            z, self.spare = self.spare, None
+            return z
+        radius = math.sqrt(-2.0 * math.log(self.uniform()))
+        angle = 2.0 * math.pi * self.uniform()
+        self.spare = radius * math.sin(angle)
+        return radius * math.cos(angle)
+
+
+class LegGrid:
+    """An M3-07 grid with the standard spec: 201 spot and 9 vol nodes, even
+    in their logs, every day left from `days` down to 1, cubic Lagrange on
+    the four nearest nodes along spot and vol."""
+
+    def __init__(self, call, strike, days, spot, vol, rate):
+        vol_high = 1.5 * vol
+        half_width = 3.0 * vol_high * math.sqrt(days / 365.0)
+        self.spot_axis = self.axis(spot * math.exp(-half_width), spot * math.exp(half_width), 201)
+        self.vol_axis = self.axis(vol / 1.5, vol_high, 9)
+        self.call, self.strike, self.days = call, strike, days
+        spots = [self.node(self.spot_axis, i) for i in range(201)]
+        vols = [self.node(self.vol_axis, j) for j in range(9)]
+        self.values = {}
+        for left in range(1, days + 1):
+            years = left / 365.0
+            for j, v in enumerate(vols):
+                self.values[(left, j)] = [
+                    bs_price(x, strike, rate, 0.0, v, years, call) for x in spots
+                ]
+
+    @staticmethod
+    def axis(low, high, points):
+        start = math.log(low)
+        return (start, (math.log(high) - start) / (points - 1), points)
+
+    @staticmethod
+    def node(axis, i):
+        start, step, _ = axis
+        return math.exp(start + i * step)
+
+    @staticmethod
+    def stencil(axis, x):
+        start, step, points = axis
+        position = min(max((math.log(x) - start) / step, 0.0), points - 1.0)
+        first = min(max(math.floor(position) - 1, 0), points - 4)
+        t = position - first
+        return first, [
+            -(t - 1.0) * (t - 2.0) * (t - 3.0) / 6.0,
+            t * (t - 2.0) * (t - 3.0) / 2.0,
+            -t * (t - 1.0) * (t - 3.0) / 2.0,
+            t * (t - 1.0) * (t - 2.0) / 6.0,
+        ]
+
+    def value(self, spot, left, vol):
+        if left == 0:
+            return max(spot - self.strike, 0.0) if self.call else max(self.strike - spot, 0.0)
+        i0, wx = self.stencil(self.spot_axis, spot)
+        j0, wv = self.stencil(self.vol_axis, vol)
+        total = 0.0
+        for dj, w_vol in enumerate(wv):
+            row = self.values[(left, j0 + dj)]
+            total += w_vol * sum(w * row[i0 + k] for k, w in enumerate(wx))
+        return total
+
+
+def p50_short_put_spread():
+    """M3-09 check 1: comparable-mode P50 for the short put spread fixture,
+    -1 TEST Dec 95 put and +1 Dec 90 put at a 0.50 credit, on F1's market
+    (spot 100, r = 0, vol 0.20, 30 days), replayed independently.
+
+    Each path is GBM stepped once per calendar day from its own normal
+    stream; at each close the position is valued through the legs' grids at
+    the entry vol, and the path counts once its P&L reaches half the max
+    profit, $25. Hits and the median day are integers, so platform
+    differences in the last bit of a price cannot reach them."""
+    spot, vol, rate, days, seed, paths = 100.0, 0.20, 0.0, 30, 20261129, 4000
+    credit = 0.50 * MULTIPLIER
+    legs = [(-1.0, LegGrid(False, 95.0, days, spot, vol, rate)), (1.0, LegGrid(False, 90.0, days, spot, vol, rate))]
+    target = 0.5 * credit
+    dt = (days / 365.0) / days
+    hit_days = []
+    for i in range(paths):
+        normals = Normals(seed, i)
+        x = spot
+        for day in range(1, days + 1):
+            x = x * math.exp((rate - 0.5 * vol * vol) * dt + vol * math.sqrt(dt) * normals.next())
+            value = 0.0
+            for quantity, grid in legs:
+                value += quantity * MULTIPLIER * grid.value(x, days - day, vol)
+            if value + credit >= target:
+                hit_days.append(day)
+                break
+    hit_days.sort()
+    return {
+        "seed": seed,
+        "paths": paths,
+        "hits": len(hit_days),
+        "p50": len(hit_days) / paths,
+        "median_days": hit_days[(len(hit_days) + 1) // 2 - 1],
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -660,6 +778,7 @@ def anchors():
         "m3_05": har_hand(),
         "m3_06": fhs_bootstrap(),
         "m3_08": path_statistics(),
+        "m3_09": p50_short_put_spread(),
     }
 
 
