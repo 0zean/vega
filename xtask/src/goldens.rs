@@ -30,21 +30,33 @@ const BYTE_EXACT: bool = cfg!(windows);
 /// Whether two JSON values have the same shape and strings, with every
 /// number within [`TOLERANCE`].
 pub fn json_close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    json_difference(a, b, "").is_none()
+}
+
+/// The first place, by dotted path, where two JSON values differ by more
+/// than [`TOLERANCE`], with both values.
+pub fn json_difference(a: &serde_json::Value, b: &serde_json::Value, at: &str) -> Option<String> {
     use serde_json::Value;
+    let here = || format!("{at}: {a} against {b}");
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(x), Some(y)) => (x - y).abs() <= TOLERANCE * y.abs().max(1.0),
-            _ => x == y,
+            (Some(x), Some(y)) if (x - y).abs() <= TOLERANCE * y.abs().max(1.0) => None,
+            _ if x == y => None,
+            _ => Some(here()),
         },
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_close(a, b))
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .find_map(|(i, (a, b))| json_difference(a, b, &format!("{at}.{i}"))),
+        (Value::Object(x), Value::Object(y)) if x.len() == y.len() => {
+            x.iter().find_map(|(key, a)| match y.get(key) {
+                Some(b) => json_difference(a, b, &format!("{at}.{key}")),
+                None => Some(format!("{at}.{key} is missing")),
+            })
         }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(key, a)| y.get(key).is_some_and(|b| json_close(a, b)))
-        }
-        _ => a == b,
+        _ if a == b => None,
+        _ => Some(here()),
     }
 }
 
@@ -151,8 +163,19 @@ pub fn differences(
                     .zip(&expected)
                     .position(|(a, b)| a != b)
                     .unwrap_or(actual.len().min(expected.len()));
+                let detail = if BYTE_EXACT {
+                    String::new()
+                } else {
+                    let parse = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).ok();
+                    match (parse(&actual), parse(&expected)) {
+                        (Some(a), Some(b)) => json_difference(&a, &b, "")
+                            .map(|d| format!(" (first beyond 1e-12: {d})"))
+                            .unwrap_or_default(),
+                        _ => String::new(),
+                    }
+                };
                 found.push(format!(
-                    "{relative} differs from the generator at byte {at}"
+                    "{relative} differs from the generator at byte {at}{detail}"
                 ));
             }
             Ok(_) => {}

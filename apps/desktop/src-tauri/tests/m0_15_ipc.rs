@@ -143,7 +143,8 @@ fn m0_15_f1_curve_payload_is_current() {
     let stale = codegen::stale();
     assert!(
         stale.iter().all(|p| !p.starts_with("fixtures/ipc/")),
-        "{stale:?} out of date; run `cargo xtask bindings`"
+        "{:#?} out of date; run `cargo xtask bindings`",
+        codegen::stale_details()
     );
 }
 

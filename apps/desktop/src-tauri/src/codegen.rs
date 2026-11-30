@@ -402,34 +402,60 @@ pub fn stale() -> Vec<&'static str> {
 /// exactly, or, unless `byte_exact`, as decoded numbers within
 /// [`TOLERANCE`] (curve blocks, analysis messages and JSON).
 pub fn same_payload(path: &str, committed: &[u8], fresh: &[u8], byte_exact: bool) -> bool {
+    committed == fresh || (!byte_exact && payload_difference(path, committed, fresh).is_none())
+}
+
+/// For each stale path, the first value beyond [`TOLERANCE`], with both
+/// values: what a failing check reports.
+pub fn stale_details() -> Vec<String> {
+    let root = workspace_root();
+    outputs()
+        .into_iter()
+        .filter_map(|(path, fresh)| {
+            let committed = match std::fs::read(root.join(path)) {
+                Ok(bytes) => bytes,
+                Err(_) => return Some(format!("{path} is missing")),
+            };
+            if same_payload(path, &committed, &fresh, BYTE_EXACT) {
+                return None;
+            }
+            let detail = payload_difference(path, &committed, &fresh)
+                .unwrap_or_else(|| "within the tolerance but not byte for byte".into());
+            Some(format!("{path}: {detail}"))
+        })
+        .collect()
+}
+
+/// The first place committed and fresh payloads differ beyond
+/// [`TOLERANCE`], or `None` if they agree within it.
+fn payload_difference(path: &str, committed: &[u8], fresh: &[u8]) -> Option<String> {
     if committed == fresh {
-        return true;
-    }
-    if byte_exact {
-        return false;
+        return None;
     }
     if path.ends_with(".json") {
         let parse = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).ok();
         return match (parse(committed), parse(fresh)) {
-            (Some(a), Some(b)) => json_close(&a, &b),
-            _ => false,
+            (Some(a), Some(b)) => json_difference(&a, &b, ""),
+            _ => Some("not JSON".into()),
         };
     }
     if !path.ends_with(".bin") {
-        return false;
+        return Some("differs byte for byte".into());
     }
     if let (Ok(a), Ok(b)) = (
         payload::decode_curves(committed),
         payload::decode_curves(fresh),
     ) {
-        return curves_close(&a, &b);
+        return curves_difference(&a, &b);
     }
     match (
         payload::decode_message::<serde_json::Value>(committed),
         payload::decode_message::<serde_json::Value>(fresh),
     ) {
-        (Ok((ha, ca)), Ok((hb, cb))) => json_close(&ha, &hb) && curves_close(&ca, &cb),
-        _ => false,
+        (Ok((ha, ca)), Ok((hb, cb))) => {
+            json_difference(&ha, &hb, "header").or_else(|| curves_difference(&ca, &cb))
+        }
+        _ => Some("does not decode".into()),
     }
 }
 
@@ -437,30 +463,45 @@ fn close(a: f64, b: f64) -> bool {
     a == b || (a - b).abs() <= TOLERANCE * b.abs().max(1.0)
 }
 
-fn curves_close(a: &[Vec<f64>], b: &[Vec<f64>]) -> bool {
-    a.len() == b.len()
-        && a.iter()
-            .zip(b)
-            .all(|(x, y)| x.len() == y.len() && x.iter().zip(y).all(|(p, q)| close(*p, *q)))
+fn curves_difference(a: &[Vec<f64>], b: &[Vec<f64>]) -> Option<String> {
+    if a.len() != b.len() {
+        return Some(format!("{} curves against {}", a.len(), b.len()));
+    }
+    a.iter().zip(b).enumerate().find_map(|(c, (x, y))| {
+        if x.len() != y.len() {
+            return Some(format!("curve {c}: {} points against {}", x.len(), y.len()));
+        }
+        x.iter()
+            .zip(y)
+            .position(|(p, q)| !close(*p, *q))
+            .map(|i| format!("curve {c} point {i}: {} against {}", x[i], y[i]))
+    })
 }
 
-/// The same shape and strings, every number within [`TOLERANCE`].
-fn json_close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+/// The first place two JSON values differ beyond [`TOLERANCE`], by dotted
+/// path, with both values.
+fn json_difference(a: &serde_json::Value, b: &serde_json::Value, at: &str) -> Option<String> {
     use serde_json::Value;
+    let here = || format!("{at}: {a} against {b}");
     match (a, b) {
         (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
-            (Some(x), Some(y)) => close(x, y),
-            _ => x == y,
+            (Some(p), Some(q)) if close(p, q) => None,
+            _ if x == y => None,
+            _ => Some(here()),
         },
-        (Value::Array(x), Value::Array(y)) => {
-            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_close(a, b))
+        (Value::Array(x), Value::Array(y)) if x.len() == y.len() => x
+            .iter()
+            .zip(y)
+            .enumerate()
+            .find_map(|(i, (a, b))| json_difference(a, b, &format!("{at}.{i}"))),
+        (Value::Object(x), Value::Object(y)) if x.len() == y.len() => {
+            x.iter().find_map(|(key, a)| match y.get(key) {
+                Some(b) => json_difference(a, b, &format!("{at}.{key}")),
+                None => Some(format!("{at}.{key} is missing")),
+            })
         }
-        (Value::Object(x), Value::Object(y)) => {
-            x.len() == y.len()
-                && x.iter()
-                    .all(|(key, a)| y.get(key).is_some_and(|b| json_close(a, b)))
-        }
-        _ => a == b,
+        _ if a == b => None,
+        _ => Some(here()),
     }
 }
 
