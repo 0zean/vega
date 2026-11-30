@@ -1,7 +1,13 @@
 import { useState } from "react";
 import { type AnalysisView, STAT_DEFINITIONS, type StatKey } from "../bindings";
 import { formatSigned } from "../format";
-import { greeksTable, marketLine, statGroups } from "./stats";
+import {
+  greeksTable,
+  marketLine,
+  scoreboardRows,
+  scoredFrom,
+  statGroups,
+} from "./stats";
 
 function assumptionsLine(view: AnalysisView): string {
   const a = view.assumptions;
@@ -22,7 +28,11 @@ function GreeksByExpiry({ view }: { view: AnalysisView }) {
   return (
     <section>
       <h2>By expiry</h2>
-      <table className="greeks" aria-label="Greeks by expiry" title={STAT_DEFINITIONS.greeksByExpiry}>
+      <table
+        className="greeks"
+        aria-label="Greeks by expiry"
+        title={STAT_DEFINITIONS.greeksByExpiry}
+      >
         <thead>
           <tr>
             <th scope="col">Expiry</th>
@@ -44,7 +54,60 @@ function GreeksByExpiry({ view }: { view: AnalysisView }) {
           ))}
         </tbody>
       </table>
-      <p className="muted tenor-vega">Tenor-weighted vega {formatSigned(view.tenorWeightedVega)}</p>
+      <p className="muted tenor-vega">
+        Tenor-weighted vega {formatSigned(view.tenorWeightedVega)}
+      </p>
+    </section>
+  );
+}
+
+/** Every model's past forecasts scored on what happened, best CRPS first. */
+function Scoreboard({ view }: { view: AnalysisView }) {
+  const board = view.scoreboard;
+  if (!board) return null;
+  return (
+    <section>
+      <h2>Scoreboard</h2>
+      <table
+        className="scoreboard"
+        aria-label="Scoreboard"
+        title={`${board.horizonDays}-trading-day forecasts on ${board.source}, scored on non-overlapping origins. CRPS is a share of the price at each origin; lower is better. Log score: higher is better.`}
+      >
+        <thead>
+          <tr>
+            <th scope="col">Model</th>
+            <th
+              scope="col"
+              title="Continuous ranked probability score, as a share of the price: lower is better"
+            >
+              CRPS
+            </th>
+            <th scope="col" title="Log score: higher is better">
+              Log
+            </th>
+            <th scope="col" title="Forecasts scored">
+              N
+            </th>
+          </tr>
+        </thead>
+        <tbody>
+          {scoreboardRows(view).map((row) => {
+            const from = scoredFrom(row);
+            return (
+              <tr key={row.key}>
+                <th scope="row">
+                  {row.label}
+                  {from && <span className="scored-from"> {from}</span>}
+                </th>
+                <td>{(row.crps * 100).toFixed(2)}%</td>
+                <td>{row.logScore.toFixed(2)}</td>
+                <td>{row.origins}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      <p className="muted">On {board.source}.</p>
     </section>
   );
 }
@@ -70,13 +133,19 @@ export function StatsColumn({ view }: { view: AnalysisView | null }) {
                 onMouseLeave={() => setOpen(null)}
                 onFocus={() => setOpen(row.key)}
                 onBlur={() => setOpen(null)}
-                aria-describedby={open === row.key ? `definition-${row.key}` : undefined}
+                aria-describedby={
+                  open === row.key ? `definition-${row.key}` : undefined
+                }
               >
                 <dt>{row.label}</dt>
                 <dd>{row.value}</dd>
                 {row.detail && <dd className="detail">{row.detail}</dd>}
                 {open === row.key && (
-                  <div role="tooltip" id={`definition-${row.key}`} className="tooltip">
+                  <div
+                    role="tooltip"
+                    id={`definition-${row.key}`}
+                    className="tooltip"
+                  >
                     <p className="definition">{STAT_DEFINITIONS[row.key]}</p>
                     <p className="assumptions">{assumptionsLine(view)}</p>
                   </div>
@@ -87,6 +156,7 @@ export function StatsColumn({ view }: { view: AnalysisView | null }) {
         </section>
       ))}
       <GreeksByExpiry view={view} />
+      <Scoreboard view={view} />
     </aside>
   );
 }

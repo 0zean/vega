@@ -20,9 +20,10 @@ use vega_domain::{
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
-    ChainView, FixtureView, IpcError, IvStandingView, LegRequest,
+    ChainView, FixtureView, IpcError, IvStandingView, LegRequest, ScoreboardView,
 };
 use crate::fixtures::Fixtures;
+use crate::history;
 use crate::payload;
 use crate::store::Archive;
 
@@ -312,6 +313,7 @@ fn resolve_fixture<K: Clock, A>(
             evaluate_on: evaluate_on(fixture.chain.as_of(), days),
             model,
             market_model: None,
+            history: Some(history::synthetic(fixture).filtered.clone()),
         },
         live_chain: None,
     })
@@ -391,6 +393,7 @@ fn resolve_live<K: Clock, A>(
             evaluate_on: evaluate_on(chain.as_of(), days),
             model,
             market_model: Some(model_of_chain),
+            history: None,
         },
         live_chain: Some(chain),
     })
@@ -432,7 +435,16 @@ pub async fn analyze<K: Clock, A>(
         None => shell.analyzer.analyze_strategy(&resolved.request).await?,
         Some(chain) => shell.analyzer.analyze_on(&resolved.request, chain)?,
     };
-    let view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
+    let mut view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
+    if let AnalysisSource::Fixture { fixture, .. } = &request.source
+        && let Some(fixture) = shell.fixtures.get(fixture)
+    {
+        view.scoreboard = Some(ScoreboardView::of(
+            &history::scoreboard(fixture),
+            history::SCORE_HORIZON,
+            "synthetic history",
+        ));
+    }
     let mut curves: Vec<&[f64]> = vec![
         &analysis.grid,
         &analysis.evaluated.pnl,

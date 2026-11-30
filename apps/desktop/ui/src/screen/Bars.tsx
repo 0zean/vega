@@ -1,4 +1,10 @@
-import type { AnalysisView, DynamicsRequest, FixtureView, ModelRequest } from "../bindings";
+import type {
+  AnalysisView,
+  DistributionKey,
+  DynamicsRequest,
+  FixtureView,
+  ModelRequest,
+} from "../bindings";
 import type { Draft } from "../chain/rows";
 import { legLabel } from "./stats";
 
@@ -21,7 +27,9 @@ export function SymbolBar({
   return (
     <header className="symbol-bar">
       {live || fixture.fixtures.length < 2 ? (
-        <span className="symbol">{live ? live.underlying : fixture.underlying}</span>
+        <span className="symbol">
+          {live ? live.underlying : fixture.underlying}
+        </span>
       ) : (
         <select
           className="symbol"
@@ -36,12 +44,23 @@ export function SymbolBar({
           ))}
         </select>
       )}
-      <span className="spot">{(live ? live.spot : fixture.spot).toFixed(2)}</span>
-      <span className="muted">
-        {live ? `as of ${asOf.slice(0, 10)} ${asOf.slice(11, 16)} UTC` : `as of ${fixture.asOfDate} 16:00 ET`}
+      <span className="spot">
+        {(live ? live.spot : fixture.spot).toFixed(2)}
       </span>
-      <span className="source">{live ? "Live chain" : "Offline · synthetic fixture"}</span>
-      <button type="button" className="drawer-toggle" aria-pressed={chainOpen} onClick={onChain}>
+      <span className="muted">
+        {live
+          ? `as of ${asOf.slice(0, 10)} ${asOf.slice(11, 16)} UTC`
+          : `as of ${fixture.asOfDate} 16:00 ET`}
+      </span>
+      <span className="source">
+        {live ? "Live chain" : "Offline · synthetic fixture"}
+      </span>
+      <button
+        type="button"
+        className="drawer-toggle"
+        aria-pressed={chainOpen}
+        onClick={onChain}
+      >
         Chain
       </button>
     </header>
@@ -54,14 +73,26 @@ function DraftLegs({ draft, onClear }: { draft: Draft; onClear: () => void }) {
   return (
     <div className="draft">
       <span className="muted">{draft.underlying} live</span>
-      <ul className="legs" aria-label="Live legs" title="Analysed on the chain last loaded, entered at mid">
+      <ul
+        className="legs"
+        aria-label="Live legs"
+        title="Analysed on the chain last loaded, entered at mid"
+      >
         {draft.legs.map(({ symbol, leg }) => (
-          <li key={symbol} className={leg.quantity < 0 ? "chip short" : "chip long"}>
+          <li
+            key={symbol}
+            className={leg.quantity < 0 ? "chip short" : "chip long"}
+          >
             {legLabel(leg)}
           </li>
         ))}
       </ul>
-      <button type="button" className="clear" aria-label="Clear live legs" onClick={onClear}>
+      <button
+        type="button"
+        className="clear"
+        aria-label="Clear live legs"
+        onClick={onClear}
+      >
         ×
       </button>
     </div>
@@ -109,14 +140,22 @@ export function StrategyBar({
         {(view?.legs ?? []).map((leg) => {
           const label = legLabel(leg);
           return (
-            <li key={label} className={leg.quantity < 0 ? "chip short" : "chip long"}>
+            <li
+              key={label}
+              className={leg.quantity < 0 ? "chip short" : "chip long"}
+            >
               {label}
             </li>
           );
         })}
       </ul>
       <DraftLegs draft={draft} onClear={onClearDraft} />
-      <button type="button" className="review" disabled title="Order entry arrives with trading (M4)">
+      <button
+        type="button"
+        className="review"
+        disabled
+        title="Order entry arrives with trading (M4)"
+      >
         Review order
       </button>
     </div>
@@ -135,15 +174,35 @@ export const DYNAMICS: { kind: DynamicsRequest["kind"]; label: string }[] = [
 /** Spot-vol beta at 30 days when first chosen: strongly positive, as for UVXY. */
 export const DEFAULT_BETA = 0.9;
 
-/** What the app asks for until the controls change: sticky strike, ±15 points. */
-export const DEFAULT_MODEL: ModelRequest = { dynamics: { kind: "stickyStrike" }, bandPoints: 15 };
+/** What the app asks for until the controls change: sticky strike, ±15 points, L0. */
+export const DEFAULT_MODEL: ModelRequest = {
+  dynamics: { kind: "stickyStrike" },
+  bandPoints: 15,
+  distribution: "l0",
+};
 
-function dynamicsOf(kind: DynamicsRequest["kind"], current: DynamicsRequest): DynamicsRequest {
+/** The distribution control's entries, in order. */
+export const DISTRIBUTIONS: { key: DistributionKey; label: string }[] = [
+  { key: "l0", label: "L0 lognormal" },
+  { key: "l1", label: "L1 market-implied" },
+  { key: "l2", label: "L2 historical" },
+];
+
+function dynamicsOf(
+  kind: DynamicsRequest["kind"],
+  current: DynamicsRequest,
+): DynamicsRequest {
   switch (kind) {
     case "spotVolBeta":
-      return { kind, beta: current.kind === "spotVolBeta" ? current.beta : DEFAULT_BETA };
+      return {
+        kind,
+        beta: current.kind === "spotVolBeta" ? current.beta : DEFAULT_BETA,
+      };
     case "manual":
-      return { kind, offsets: current.kind === "manual" ? current.offsets : [] };
+      return {
+        kind,
+        offsets: current.kind === "manual" ? current.offsets : [],
+      };
     default:
       return { kind };
   }
@@ -151,7 +210,9 @@ function dynamicsOf(kind: DynamicsRequest["kind"], current: DynamicsRequest): Dy
 
 /** Distinct option expiries of the legs shown, ascending. */
 function expiriesOf(view: AnalysisView | null): string[] {
-  const all = (view?.legs ?? []).flatMap((leg) => (leg.expiry ? [leg.expiry] : []));
+  const all = (view?.legs ?? []).flatMap((leg) =>
+    leg.expiry ? [leg.expiry] : [],
+  );
   return [...new Set(all)].sort();
 }
 
@@ -172,22 +233,56 @@ export function ModelControls({
 }) {
   const d = model.dynamics;
   const offset = (expiry: string) =>
-    d.kind === "manual" ? (d.offsets.find((o) => o.expiry === expiry)?.points ?? 0) : 0;
+    d.kind === "manual"
+      ? (d.offsets.find((o) => o.expiry === expiry)?.points ?? 0)
+      : 0;
   const setOffset = (expiry: string, points: number) => {
     if (d.kind !== "manual") return;
-    const offsets = [...d.offsets.filter((o) => o.expiry !== expiry), { expiry, points }];
+    const offsets = [
+      ...d.offsets.filter((o) => o.expiry !== expiry),
+      { expiry, points },
+    ];
     offsets.sort((a, b) => a.expiry.localeCompare(b.expiry));
     onModel({ ...model, dynamics: { kind: "manual", offsets } });
   };
+  // A model the analysis could not build is offered but disabled.
+  const unavailable = new Set(
+    (view?.comparison ?? []).filter((m) => m.pop === null).map((m) => m.key),
+  );
   return (
     <div className="model-controls">
+      <label>
+        Distribution
+        <select
+          aria-label="Distribution"
+          value={model.distribution}
+          onChange={(e) =>
+            onModel({
+              ...model,
+              distribution: e.target.value as DistributionKey,
+            })
+          }
+        >
+          {DISTRIBUTIONS.map((m) => (
+            <option key={m.key} value={m.key} disabled={unavailable.has(m.key)}>
+              {m.label}
+            </option>
+          ))}
+        </select>
+      </label>
       <label>
         Vol dynamics
         <select
           aria-label="Vol dynamics"
           value={d.kind}
           onChange={(e) =>
-            onModel({ ...model, dynamics: dynamicsOf(e.target.value as DynamicsRequest["kind"], d) })
+            onModel({
+              ...model,
+              dynamics: dynamicsOf(
+                e.target.value as DynamicsRequest["kind"],
+                d,
+              ),
+            })
           }
         >
           {DYNAMICS.map((m) => (
@@ -206,7 +301,13 @@ export function ModelControls({
             aria-label="Spot-vol beta"
             value={d.beta}
             onChange={(e) =>
-              onModel({ ...model, dynamics: { kind: "spotVolBeta", beta: numberOr(e.target.value, d.beta) } })
+              onModel({
+                ...model,
+                dynamics: {
+                  kind: "spotVolBeta",
+                  beta: numberOr(e.target.value, d.beta),
+                },
+              })
             }
           />
         </label>
@@ -220,7 +321,9 @@ export function ModelControls({
               step={1}
               aria-label={`Vol offset ${expiry}`}
               value={offset(expiry)}
-              onChange={(e) => setOffset(expiry, numberOr(e.target.value, offset(expiry)))}
+              onChange={(e) =>
+                setOffset(expiry, numberOr(e.target.value, offset(expiry)))
+              }
             />
           </label>
         ))}
@@ -233,7 +336,13 @@ export function ModelControls({
           aria-label="IV band"
           value={model.bandPoints}
           onChange={(e) =>
-            onModel({ ...model, bandPoints: Math.max(0, numberOr(e.target.value, model.bandPoints)) })
+            onModel({
+              ...model,
+              bandPoints: Math.max(
+                0,
+                numberOr(e.target.value, model.bandPoints),
+              ),
+            })
           }
         />
         pts
@@ -273,7 +382,9 @@ export function DateControl({
         onChange={(e) => onDays(Number(e.target.value))}
       />
       <output htmlFor="evaluate-at" aria-label="Evaluation date">
-        {view ? `${view.evaluatedOn} · ${shown === 0 ? "today" : `T+${shown}`}` : "—"}
+        {view
+          ? `${view.evaluatedOn} · ${shown === 0 ? "today" : `T+${shown}`}`
+          : "—"}
       </output>
       <button
         type="button"

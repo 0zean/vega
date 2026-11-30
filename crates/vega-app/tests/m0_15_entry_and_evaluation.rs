@@ -22,6 +22,7 @@ fn request(entry: Entry, evaluate_on: Option<NaiveDate>) -> AnalysisRequest {
         evaluate_on,
         model: ModelChoice::default(),
         market_model: None,
+        history: None,
     }
 }
 

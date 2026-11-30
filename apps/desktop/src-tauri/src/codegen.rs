@@ -230,12 +230,16 @@ pub fn fixture_request(fixture: &str, preset: &str) -> AnalyzeRequest {
 
 /// F4's analysis message: the calendar back ratio on the UVXY fixture.
 pub fn f4_analysis() -> Vec<u8> {
+    f4_analysis_under(crate::dto::DistributionKey::L0)
+}
+
+/// F4's analysis message with the probabilities, ±1σ lines and density
+/// from `distribution`.
+pub fn f4_analysis_under(distribution: crate::dto::DistributionKey) -> Vec<u8> {
     let shell = Shell::new(StoppedClock(fixture_as_of()));
-    tauri::async_runtime::block_on(commands::analyze(
-        &shell,
-        &fixture_request("uvxy", "calendar_back_ratio"),
-    ))
-    .expect("F4 analyses")
+    let mut request = fixture_request("uvxy", "calendar_back_ratio");
+    request.model.distribution = distribution;
+    tauri::async_runtime::block_on(commands::analyze(&shell, &request)).expect("F4 analyses")
 }
 
 /// Every generated file: path relative to the workspace root, and contents.
@@ -278,6 +282,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/account.json", account_json.into_bytes()),
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
+        (
+            "fixtures/ipc/f4_l2_analysis.bin",
+            f4_analysis_under(crate::dto::DistributionKey::L2),
+        ),
         ("fixtures/ipc/f4_analysis.bin", f4_analysis()),
         (
             "fixtures/ipc/live_f4_analysis.bin",

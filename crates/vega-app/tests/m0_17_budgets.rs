@@ -28,6 +28,7 @@ fn request(strategy: Strategy, cost: &str) -> AnalysisRequest {
         evaluate_on: None,
         model: ModelChoice::default(),
         market_model: None,
+        history: None,
     }
 }
 

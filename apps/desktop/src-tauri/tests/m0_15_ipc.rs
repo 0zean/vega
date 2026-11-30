@@ -5,7 +5,8 @@
 use vega_app::analysis::analyze;
 use vega_desktop::codegen::{self, fixture_shell, request};
 use vega_desktop::commands;
-use vega_desktop::dto::{AnalysisView, ExtremeView, IpcError};
+use vega_desktop::dto::{AnalysisView, ExtremeView, IpcError, ScoreboardView};
+use vega_desktop::history;
 use vega_desktop::payload::{self, PayloadError};
 
 // Check 1
@@ -22,10 +23,15 @@ async fn m0_15_handlers_return_the_use_case_results() {
         let resolved = commands::resolve(&shell, &request).unwrap().request;
         let chain = &shell.fixtures().get("test").unwrap().chain;
         let expected = analyze(&resolved, chain, chain.as_of()).unwrap();
-        assert_eq!(
-            view,
-            AnalysisView::of(&expected, &resolved.strategy, &request)
-        );
+        // A fixture's analysis also carries its scoreboard (M3-13).
+        let fixture = shell.fixtures().get("test").unwrap();
+        let mut want = AnalysisView::of(&expected, &resolved.strategy, &request);
+        want.scoreboard = Some(ScoreboardView::of(
+            &history::scoreboard(fixture),
+            history::SCORE_HORIZON,
+            "synthetic history",
+        ));
+        assert_eq!(view, want);
         assert_eq!(curves[0], expected.grid, "{preset} grid");
         assert_eq!(
             curves[1], expected.evaluated.pnl,

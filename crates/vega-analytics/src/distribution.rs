@@ -14,6 +14,11 @@ pub use vega_quant::lognormal::{Lognormal, LognormalError};
 pub trait TerminalDistribution {
     /// Density at `x`, per $1 of price.
     fn pdf(&self, x: f64) -> f64;
+    /// The log of the density at `x`. A model whose density can underflow
+    /// to zero far out (a kernel estimate) overrides this to stay finite.
+    fn log_pdf(&self, x: f64) -> f64 {
+        self.pdf(x).ln()
+    }
     /// Probability the price ends at or below `x`.
     fn cdf(&self, x: f64) -> f64;
     /// Probability the price ends above `x`. A model whose upper tail can

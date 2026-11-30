@@ -127,6 +127,7 @@ fn analysed(strategy: &Strategy, chain: &ChainSnapshot, model: MarketModel, q: f
         evaluate_on: None,
         model: ModelChoice::default(),
         market_model: Some(Arc::new(model)),
+        history: None,
     };
     analyze(&request, chain, as_of()).unwrap()
 }

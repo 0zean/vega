@@ -192,7 +192,7 @@ function drawZero(ctx: ChartContext, frame: Frame): void {
   ctx.stroke();
 }
 
-function drawDistribution(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+export function drawDistribution(ctx: ChartContext, frame: Frame, model: ChartModel): void {
   const density = model.density;
   if (!density) return;
   const peak = extent(density, [0, 0])[1];
@@ -223,7 +223,7 @@ function drawExpectedMove(ctx: ChartContext, frame: Frame, model: ChartModel): v
   ctx.fillRect(left, plot.top, right - left, plot.bottom - plot.top);
 }
 
-function drawPercentiles(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+export function drawPercentiles(ctx: ChartContext, frame: Frame, model: ChartModel): void {
   const lines = model.percentiles;
   if (!lines) return;
   ctx.strokeStyle = THEME.percentile;

@@ -8,6 +8,8 @@
 
 use vega_domain::{ChainSnapshot, Decimal, Expiry, Price, Right, Stat, Strike, TimeDelta};
 pub use vega_quant::lognormal::{Lognormal, LognormalError};
+/// Φ, the standard normal cdf.
+pub use vega_quant::normal::cdf as normal_cdf;
 
 use crate::distribution::TerminalDistribution;
 use crate::payoff::ExpiryPayoff;
@@ -28,7 +30,7 @@ pub const NO_STRANGLE_QUOTE: &str = "no_strangle_quote";
 pub fn probability_of_profit(
     breakevens: &[f64],
     pnl_at: impl Fn(f64) -> f64,
-    distribution: &impl TerminalDistribution,
+    distribution: &(impl TerminalDistribution + ?Sized),
 ) -> f64 {
     let Some((&first, &last)) = breakevens.first().zip(breakevens.last()) else {
         // One sign everywhere: test at the mean.
@@ -56,7 +58,10 @@ pub fn probability_of_profit(
 
 /// Probability of profit at expiry for a single-expiry payoff, using its
 /// exact breakevens.
-pub fn pop_at_expiry(payoff: &ExpiryPayoff, distribution: &impl TerminalDistribution) -> f64 {
+pub fn pop_at_expiry(
+    payoff: &ExpiryPayoff,
+    distribution: &(impl TerminalDistribution + ?Sized),
+) -> f64 {
     let breakevens: Vec<f64> = payoff
         .breakevens()
         .iter()

@@ -7,9 +7,12 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Serialize;
+use vega_analytics::distribution::TerminalDistribution;
 use vega_analytics::dynamics::{self, ImpliedVols, VolFn};
 use vega_analytics::forward::CarryCurve;
 use vega_analytics::grid::SpotGrid;
+use vega_analytics::historical::{FilteredHistory, HistoricalModel, TRADING_DAYS};
+use vega_analytics::implied::MarketImplied;
 use vega_analytics::market::{ExpiryMarket, MarketModel};
 use vega_analytics::multi_expiry::{
     ExpiryGreeks, Horizon, MultiExpiryProfile, RateCurve, SurfaceMarket, TENOR_WEIGHT_DAYS,
@@ -18,7 +21,7 @@ use vega_analytics::payoff::{ExpiryPayoff, Extreme};
 use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
 use vega_analytics::profile::{FlatMarket, PositionGreeks, RiskProfile};
 use vega_analytics::stats::{
-    ExpectedMove, Lognormal, expected_move, pop_at_expiry, probability_of_profit,
+    ExpectedMove, Lognormal, expected_move, normal_cdf, pop_at_expiry, probability_of_profit,
 };
 use vega_domain::{
     ChainSnapshot, Decimal, Expiry, Instrument, Money, NaiveDate, Price, Stat, Strategy, Symbol,
@@ -66,6 +69,9 @@ pub struct AnalysisRequest {
     /// only the distribution and the grid; without one, `market`'s flat vol
     /// and carry value everything with Black-76.
     pub market_model: Option<Arc<MarketModel>>,
+    /// The underlying's daily returns run through the HAR filter: what L2
+    /// is built from. Without it L2 is unavailable.
+    pub history: Option<Arc<FilteredHistory>>,
 }
 
 /// The default IV band: 15 vol points either side.
@@ -78,6 +84,8 @@ pub struct ModelChoice {
     pub vol_dynamics: VolDynamics,
     /// Half-width of the IV band, in vol (0.15 is 15 points); zero for none.
     pub band: f64,
+    /// The distribution POP, the ±1σ lines and the density come from.
+    pub distribution: Distribution,
 }
 
 impl Default for ModelChoice {
@@ -85,16 +93,49 @@ impl Default for ModelChoice {
         Self {
             vol_dynamics: VolDynamics::StickyStrike,
             band: DEFAULT_BAND,
+            distribution: Distribution::L0,
         }
     }
 }
 
-/// Which distribution the probabilities come from.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+/// Which distribution the probabilities come from (docs/DESIGN.md
+/// section 7).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Distribution {
-    /// Lognormal centred on the forward.
+    /// Lognormal centred on the forward, at the analysis vol.
     L0,
+    /// Market-implied: Breeden–Litzenberger on the chain's vol surface.
+    L1,
+    /// Historical: HAR scale and filtered historical residuals.
+    L2,
+}
+
+impl Distribution {
+    /// Every level, in order.
+    pub const ALL: [Self; 3] = [Self::L0, Self::L1, Self::L2];
+
+    /// Whether the level is read from option prices, which exist only from
+    /// 2024, so its scores start there.
+    pub fn implied_based(&self) -> bool {
+        matches!(self, Self::L1)
+    }
+}
+
+/// Reason code: no vol surface could be fitted, so L1 is unavailable.
+pub const NO_SURFACE: &str = "no_surface";
+/// Reason code: no price history, so L2 is unavailable.
+pub const NO_HISTORY: &str = "no_history";
+
+/// L2's simulation: paths, and the seed that makes it reproducible.
+pub const L2_PATHS: usize = 10_000;
+pub const L2_SEED: u64 = 20261129;
+
+/// Probability of profit under one distribution.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ModelPop {
+    pub distribution: Distribution,
+    pub pop: Stat<f64>,
 }
 
 /// How surviving legs' volatility moves as spot and time move
@@ -221,9 +262,14 @@ pub struct Analysis {
     pub greeks_by_expiry: Vec<ExpiryGreeks>,
     /// Vega weighted by √(30 / days) per expiry.
     pub tenor_weighted_vega: f64,
+    /// Under the chosen distribution.
     pub pop: f64,
+    /// POP under every distribution, L0 first, with why where one is
+    /// unavailable.
+    pub comparison: Vec<ModelPop>,
     pub percentiles: Percentiles,
-    /// Density of the distribution at the horizon at each grid point, per $1.
+    /// Density of the chosen distribution at the horizon at each grid
+    /// point, per $1.
     pub density: Vec<f64>,
     pub expected_move: Stat<ExpectedMove>,
 }
@@ -270,8 +316,65 @@ pub fn analyze(
     let grid = SpotGrid::for_strategy(strategy, spot, vol, years).map_err(invalid)?;
     let evaluated_on = request.evaluate_on.unwrap_or(today);
     let forward = spot * ((rate - carry_yield) * years).exp();
-    let distribution = Lognormal::new(forward, vol, years).map_err(invalid)?;
-    let (low, high) = distribution.sigma_lines();
+    let l0 = Lognormal::new(forward, vol, years).map_err(invalid)?;
+    // L1 reads the chain's own surface, or for a chain of European values
+    // on stated parameters (the offline fixtures), one fitted to them.
+    let european = match &request.market_model {
+        Some(_) => None,
+        None => MarketModel::european(chain, rate, carry_yield, request.stale_after).ok(),
+    };
+    let surface = request
+        .market_model
+        .as_deref()
+        .or(european.as_ref())
+        .map(MarketModel::surface);
+    let l1 = surface.and_then(|s| MarketImplied::new(s, forward, years).ok());
+    let l2 = request.history.as_ref().and_then(|history| {
+        let days = trading_days(first.days_from(today));
+        HistoricalModel::from_history(history, spot, rate - carry_yield, days)
+            .and_then(|m| m.distribution(L2_SEED, L2_PATHS))
+            .ok()
+    });
+    let models: Vec<(Distribution, Option<&dyn TerminalDistribution>)> = vec![
+        (Distribution::L0, Some(&l0)),
+        (
+            Distribution::L1,
+            l1.as_ref().map(|d| d as &dyn TerminalDistribution),
+        ),
+        (
+            Distribution::L2,
+            l2.as_ref().map(|d| d as &dyn TerminalDistribution),
+        ),
+    ];
+    let chosen = request.model.distribution;
+    let Some(chosen_index) = models
+        .iter()
+        .filter(|(_, m)| m.is_some())
+        .position(|(d, _)| *d == chosen)
+    else {
+        return Err(invalid(match chosen {
+            Distribution::L2 => "L2 needs the underlying's price history, and there is none",
+            _ => "L1 needs a vol surface, and none could be fitted to this chain",
+        }));
+    };
+    let available: Vec<&dyn TerminalDistribution> = models.iter().filter_map(|(_, m)| *m).collect();
+    let distribution = available[chosen_index];
+    let percentiles = match chosen {
+        // L0's lines are exact at ±1 log-sd, as M0-12 has them.
+        Distribution::L0 => {
+            let (low, high) = l0.sigma_lines();
+            Percentiles {
+                low,
+                median: l0.median(),
+                high,
+            }
+        }
+        _ => Percentiles {
+            low: distribution.quantile(normal_cdf(-1.0)),
+            median: distribution.quantile(0.5),
+            high: distribution.quantile(normal_cdf(1.0)),
+        },
+    };
 
     let inputs = Inputs {
         strategy,
@@ -280,7 +383,7 @@ pub fn analyze(
         chain,
         horizon,
         grid: &grid,
-        distribution: &distribution,
+        distributions: &available,
     };
     let (shape, pricer) = match (&request.market_model, expiries.len()) {
         (None, 1) => (single_expiry(&inputs)?, PricerModel::Black76),
@@ -318,7 +421,7 @@ pub fn analyze(
 
     Ok(Analysis {
         assumptions: ModelAssumptions {
-            distribution: Distribution::L0,
+            distribution: chosen,
             vol_dynamics: request.model.vol_dynamics.clone(),
             band: shape.band.as_ref().map(|b| b.width),
             pricer,
@@ -353,17 +456,25 @@ pub fn analyze(
         greeks: shape.greeks,
         tenor_weighted_vega: tenor_weighted(&shape.greeks_by_expiry),
         greeks_by_expiry: shape.greeks_by_expiry,
-        pop: shape.pop,
-        percentiles: Percentiles {
-            low,
-            median: distribution.median(),
-            high,
+        pop: shape.pops[chosen_index],
+        comparison: {
+            let mut pops = shape.pops.iter();
+            models
+                .iter()
+                .map(|(d, m)| ModelPop {
+                    distribution: *d,
+                    pop: match m {
+                        Some(_) => Stat::Value(*pops.next().expect("one POP per model")),
+                        None => Stat::unavailable(match d {
+                            Distribution::L2 => NO_HISTORY,
+                            _ => NO_SURFACE,
+                        }),
+                    },
+                })
+                .collect()
         },
-        density: grid
-            .points()
-            .iter()
-            .map(|&s| distribution.density(s))
-            .collect(),
+        percentiles,
+        density: grid.points().iter().map(|&s| distribution.pdf(s)).collect(),
         expected_move: expected_move(chain, first, request.stale_after),
     })
 }
@@ -382,7 +493,8 @@ struct Shape {
     pnl_at_spot: f64,
     greeks: PositionGreeks,
     greeks_by_expiry: Vec<ExpiryGreeks>,
-    pop: f64,
+    /// One per available distribution, in [`Inputs::distributions`] order.
+    pops: Vec<f64>,
 }
 
 /// Every option expires together: the payoff is exact and one flat vol
@@ -395,7 +507,7 @@ fn single_expiry(inputs: &Inputs<'_>) -> Result<Shape, AppError> {
         chain,
         horizon,
         grid,
-        distribution,
+        distributions,
     } = *inputs;
     let MarketParams {
         vol,
@@ -439,7 +551,10 @@ fn single_expiry(inputs: &Inputs<'_>) -> Result<Shape, AppError> {
             days: expiry.days_from(evaluated_on).max(0),
             greeks: options,
         }],
-        pop: pop_at_expiry(&payoff, distribution),
+        pops: distributions
+            .iter()
+            .map(|d| pop_at_expiry(&payoff, *d))
+            .collect(),
     })
 }
 
@@ -452,7 +567,8 @@ struct Inputs<'a> {
     chain: &'a ChainSnapshot,
     horizon: NaiveDate,
     grid: &'a SpotGrid,
-    distribution: &'a Lognormal,
+    /// Every available distribution, L0 first.
+    distributions: &'a [&'a dyn TerminalDistribution],
 }
 
 /// Today's vols, carry and rates for [`on_surface`].
@@ -478,7 +594,7 @@ fn on_surface<P: Pricer>(
         chain,
         horizon,
         grid,
-        distribution,
+        distributions,
     } = *inputs;
     let today = market_date(chain.as_of());
     let spot = chain.spot().as_f64();
@@ -523,7 +639,10 @@ fn on_surface<P: Pricer>(
         pnl_at_spot: now.pnl_at(spot),
         greeks: greeks.net,
         greeks_by_expiry: greeks.by_expiry,
-        pop: probability_of_profit(&breakevens, |s| later.pnl_at(s), distribution),
+        pops: distributions
+            .iter()
+            .map(|d| probability_of_profit(&breakevens, |s| later.pnl_at(s), *d))
+            .collect(),
     })
 }
 
@@ -534,8 +653,17 @@ fn exact_at_expiry(shape: &mut Shape, inputs: &Inputs<'_>) -> Result<(), AppErro
     shape.max_profit = payoff.max_profit();
     shape.max_loss = payoff.max_loss();
     shape.breakevens = payoff.breakevens();
-    shape.pop = pop_at_expiry(&payoff, inputs.distribution);
+    shape.pops = inputs
+        .distributions
+        .iter()
+        .map(|d| pop_at_expiry(&payoff, *d))
+        .collect();
     Ok(())
+}
+
+/// Trading days in `calendar` calendar days, for L2's daily steps.
+fn trading_days(calendar: i64) -> usize {
+    ((calendar.max(1) as f64 * TRADING_DAYS / 365.0).round() as usize).max(1)
 }
 
 /// Dollars per $1 from the strategy's shares.

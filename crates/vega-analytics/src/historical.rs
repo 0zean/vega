@@ -362,6 +362,26 @@ impl TerminalDistribution for Historical {
         sum / (self.sorted.len() as f64 * h * x)
     }
 
+    /// Where the kernel sum underflows, the nearest path's kernel alone,
+    /// in log form: it dominates the sum there, so the log score of an
+    /// outcome beyond every path is very negative but finite.
+    fn log_pdf(&self, x: f64) -> f64 {
+        let density = self.pdf(x);
+        if density > 0.0 || x.is_nan() || x <= 0.0 {
+            return density.ln();
+        }
+        let r = self.log_return(x);
+        let at = self.sorted.partition_point(|v| *v < r);
+        let nearest = [at.checked_sub(1), (at < self.sorted.len()).then_some(at)]
+            .into_iter()
+            .flatten()
+            .map(|i| (r - self.sorted[i]).abs())
+            .fold(f64::INFINITY, f64::min);
+        let h = self.bandwidth;
+        let z = nearest / h;
+        -0.5 * z * z - 0.5 * (std::f64::consts::TAU).ln() - (self.sorted.len() as f64 * h * x).ln()
+    }
+
     /// The share of simulated prices at or below `x`.
     fn cdf(&self, x: f64) -> f64 {
         if x.is_nan() || x <= 0.0 {

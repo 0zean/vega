@@ -37,7 +37,7 @@ pub fn score(forecast: &dyn TerminalDistribution, origin: usize, outcome: f64) -
         origin,
         outcome,
         crps: forecast.crps(outcome),
-        log_score: forecast.pdf(outcome).ln(),
+        log_score: forecast.log_pdf(outcome),
         pit: forecast.cdf(outcome),
     }
 }

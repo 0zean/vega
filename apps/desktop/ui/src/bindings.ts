@@ -38,7 +38,16 @@ export type ModelRequest = { dynamics: DynamicsRequest,
 /**
  * Half-width of the IV band, in vol points; 0 for none.
  */
-bandPoints: number, };
+bandPoints: number, 
+/**
+ * The distribution POP, the ±1σ lines and the density come from.
+ */
+distribution: DistributionKey, };
+
+/**
+ * A distribution level, as the UI names it.
+ */
+export type DistributionKey = "l0" | "l1" | "l2";
 
 /**
  * The vol-dynamics control's choices.
@@ -177,6 +186,51 @@ export type PercentilesView = { low: number, median: number, high: number, };
 export type ExpectedMoveView = { "kind": "value", atmStrike: number, amount: number, } | { "kind": "unavailable", reason: string, };
 
 /**
+ * POP under one distribution, for the comparison row.
+ */
+export type ModelPopView = { key: DistributionKey, label: string, 
+/**
+ * Null when the model is unavailable here.
+ */
+pop: number | null, 
+/**
+ * Why it is unavailable: `no_surface` or `no_history`.
+ */
+reason: string | null, };
+
+/**
+ * One model's record on the scoreboard.
+ */
+export type ScoreRowView = { key: DistributionKey, label: string, 
+/**
+ * Mean CRPS over origins, as a share of the price at each origin;
+ * lower is better.
+ */
+crps: number, crpsError: number, 
+/**
+ * Mean log score, per unit of relative price; higher is better.
+ */
+logScore: number, origins: number, 
+/**
+ * `YYYY-MM-DD` of the first scored origin, for implied-based models,
+ * which can only be scored from when option history begins.
+ */
+scoredFrom: string | null, };
+
+/**
+ * Every model's past forecasts scored on what happened, best CRPS first.
+ */
+export type ScoreboardView = { 
+/**
+ * Trading days between a forecast and its outcome.
+ */
+horizonDays: number, 
+/**
+ * Where the scored prices came from, e.g. "synthetic history".
+ */
+source: string, rows: Array<ScoreRowView>, };
+
+/**
  * Everything about an analysis except its curves, which follow it as
  * binary arrays (see `payload`): the grid, the evaluated curve, the horizon
  * curve and the density, then the band's low and high edges when
@@ -232,7 +286,20 @@ greeksByExpiry: Array<ExpiryGreeksView>,
 /**
  * Vega weighted by √(30 / days) per expiry, in dollars per vol point.
  */
-tenorWeightedVega: number, pop: number, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
+tenorWeightedVega: number, 
+/**
+ * Under the chosen distribution.
+ */
+pop: number, 
+/**
+ * POP under every distribution, L0 first.
+ */
+comparison: Array<ModelPopView>, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
+/**
+ * The underlying's scoreboard; null where there is no history to
+ * score on.
+ */
+scoreboard: ScoreboardView | null, 
 /**
  * Length of each curve array.
  */
@@ -386,6 +453,7 @@ export const STAT_DEFINITIONS = {
   entryCost: "Entry: the net amount paid to open the position. A credit is money received.",
   pnlAtSpot: "P&L at spot: profit or loss on the evaluation date if the underlying stays where it is now.",
   expectedMove: "Expected move: 0.6 × the at-the-money straddle + 0.3 × the first out-of-the-money strangle + 0.1 × the second, from mid prices.",
+  popByModel: "POP by model: the probability of profit under each distribution, side by side. L0 is the lognormal other platforms show; L1 reads the market's own smile; L2 the underlying's own history. A model left blank cannot be built here.",
   percentiles: "±1σ: the 15.9th and 84.1st percentiles of the underlying's price at the horizon under the selected distribution.",
   delta: "Delta: dollars gained per $1 rise in the underlying, which is the position's exposure in shares.",
   gamma: "Gamma: the change in delta, in shares, per $1 rise in the underlying.",

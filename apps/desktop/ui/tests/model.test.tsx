@@ -86,7 +86,11 @@ describe("model controls, band and ghost", () => {
 
   test("M2-11 1: changing the vol-dynamics control issues analyze with that model", async () => {
     const { requests } = await showF4();
-    expect(requests.at(-1)?.model).toEqual({ dynamics: { kind: "stickyStrike" }, bandPoints: 15 });
+    expect(requests.at(-1)?.model).toEqual({
+      dynamics: { kind: "stickyStrike" },
+      bandPoints: 15,
+      distribution: "l0",
+    });
     const control = screen.getByLabelText("Vol dynamics");
 
     fireEvent.change(control, { target: { value: "termRoll" } });

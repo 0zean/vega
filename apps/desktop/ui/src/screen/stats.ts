@@ -1,8 +1,20 @@
 // The stats column's rows: labels and formatted values for an analysis.
 // Formatting only; every number arrives computed.
 
-import type { AnalysisView, ExtremeView, GreeksView, LegView, StatKey } from "../bindings";
-import { formatMoney, formatPercent, formatPrice, formatSigned } from "../format";
+import type {
+  AnalysisView,
+  ExtremeView,
+  GreeksView,
+  LegView,
+  ScoreRowView,
+  StatKey,
+} from "../bindings";
+import {
+  formatMoney,
+  formatPercent,
+  formatPrice,
+  formatSigned,
+} from "../format";
 
 export interface StatRow {
   key: StatKey;
@@ -43,13 +55,44 @@ function entry(cost: number): string {
   return formatMoney(0);
 }
 
+/** `L0 41.7% · L1 41.7% · L2 —`: one probability per model, each labelled. */
+export function comparisonText(view: AnalysisView): string {
+  return view.comparison
+    .map(
+      (m) =>
+        `${m.key.toUpperCase()} ${m.pop === null ? "—" : formatPercent(m.pop)}`,
+    )
+    .join(" · ");
+}
+
+/** The scoreboard's rows, best (lowest) CRPS first. */
+export function scoreboardRows(view: AnalysisView): ScoreRowView[] {
+  return [...(view.scoreboard?.rows ?? [])].sort((a, b) => a.crps - b.crps);
+}
+
+/** `scored from 2024` for a model whose scores start when option history does. */
+export function scoredFrom(row: ScoreRowView): string | null {
+  return row.scoredFrom === null
+    ? null
+    : `scored from ${row.scoredFrom.slice(0, 4)}`;
+}
+
 export function statGroups(view: AnalysisView): StatGroup[] {
   const move = view.expectedMove;
   return [
     {
       title: "Probability",
       rows: [
-        { key: "pop", label: "Prob. of profit", value: formatPercent(view.pop) },
+        {
+          key: "pop",
+          label: "Prob. of profit",
+          value: formatPercent(view.pop),
+        },
+        {
+          key: "popByModel",
+          label: "POP by model",
+          value: comparisonText(view),
+        },
         {
           key: "percentiles",
           label: "±1σ range",
@@ -58,7 +101,10 @@ export function statGroups(view: AnalysisView): StatGroup[] {
         {
           key: "expectedMove",
           label: "Expected move",
-          value: move.kind === "value" ? `±${move.amount.toFixed(2)}` : "Unavailable",
+          value:
+            move.kind === "value"
+              ? `±${move.amount.toFixed(2)}`
+              : "Unavailable",
         },
       ],
     },
@@ -80,18 +126,36 @@ export function statGroups(view: AnalysisView): StatGroup[] {
         {
           key: "breakevens",
           label: "Breakevens",
-          value: view.breakevens.length ? view.breakevens.map(formatPrice).join(" · ") : "None",
+          value: view.breakevens.length
+            ? view.breakevens.map(formatPrice).join(" · ")
+            : "None",
         },
         { key: "entryCost", label: "Entry", value: entry(view.entryCost) },
-        { key: "pnlAtSpot", label: "P&L at spot", value: formatMoney(view.pnlAtSpot) },
+        {
+          key: "pnlAtSpot",
+          label: "P&L at spot",
+          value: formatMoney(view.pnlAtSpot),
+        },
       ],
     },
     {
       title: "Greeks",
       rows: [
-        { key: "delta", label: "Δ Delta", value: formatSigned(view.greeks.delta) },
-        { key: "gamma", label: "Γ Gamma", value: formatSigned(view.greeks.gamma) },
-        { key: "theta", label: "Θ Theta", value: formatSigned(view.greeks.theta) },
+        {
+          key: "delta",
+          label: "Δ Delta",
+          value: formatSigned(view.greeks.delta),
+        },
+        {
+          key: "gamma",
+          label: "Γ Gamma",
+          value: formatSigned(view.greeks.gamma),
+        },
+        {
+          key: "theta",
+          label: "Θ Theta",
+          value: formatSigned(view.greeks.theta),
+        },
         { key: "vega", label: "Vega", value: formatSigned(view.greeks.vega) },
       ],
     },
@@ -141,7 +205,9 @@ function signedPercent(x: number): string {
 export function marketLine(view: AnalysisView): string[] {
   const market = view.assumptions.market;
   if (!market || market.length === 0) return [];
-  const surface = market.map((e) => `${shortDate(e.expiry)} ${e.quality}`).join(", ");
+  const surface = market
+    .map((e) => `${shortDate(e.expiry)} ${e.quality}`)
+    .join(", ");
   const carry = market
     .map(
       (e) =>
@@ -151,7 +217,20 @@ export function marketLine(view: AnalysisView): string[] {
   return [`eSSVI surface: ${surface}`, `carry ${carry}`];
 }
 
-const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const MONTHS = [
+  "Jan",
+  "Feb",
+  "Mar",
+  "Apr",
+  "May",
+  "Jun",
+  "Jul",
+  "Aug",
+  "Sep",
+  "Oct",
+  "Nov",
+  "Dec",
+];
 
 /** `2026-12-18` → `Dec18`. */
 export function shortDate(iso: string): string {
@@ -162,10 +241,13 @@ export function shortDate(iso: string): string {
 /** `+1 Dec18 90P`, `−2 Dec18 25C`, `+100 sh`. */
 export function legLabel(leg: LegView): string {
   const quantity = `${leg.quantity < 0 ? MINUS : "+"}${Math.abs(leg.quantity)}`;
-  if (leg.right === null || leg.strike === null || leg.expiry === null) return `${quantity} sh`;
+  if (leg.right === null || leg.strike === null || leg.expiry === null)
+    return `${quantity} sh`;
   return `${quantity} ${shortDate(leg.expiry)} ${formatStrike(leg.strike)}${leg.right === "call" ? "C" : "P"}`;
 }
 
 function formatStrike(strike: number): string {
-  return Number.isInteger(strike) ? String(strike) : String(Number(strike.toFixed(3)));
+  return Number.isInteger(strike)
+    ? String(strike)
+    : String(Number(strike.toFixed(3)));
 }

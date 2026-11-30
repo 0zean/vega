@@ -32,6 +32,7 @@ use vega_quant::american;
 use vega_quant::black::Market;
 use vega_quant::essvi::EssviError;
 pub use vega_quant::essvi::{SliceQuotes, VolQuote};
+use vega_quant::implied_vol;
 use vega_quant::rates::RateCurve;
 use vega_quant::surface::SurfaceError;
 pub use vega_quant::surface::{ExpiryQuotes, SliceQuality, VolSurface};
@@ -97,7 +98,7 @@ impl MarketModel {
         let forwards = implied_forwards(chain, &rates, stale_after);
         let quotes = forwards
             .iter()
-            .map(|f| expiry_quotes(chain, f, stale_after))
+            .map(|f| expiry_quotes(chain, f, stale_after, Solver::American))
             .collect();
         Self::from_parts(
             market_date(chain.as_of()),
@@ -106,6 +107,43 @@ impl MarketModel {
             forwards,
             quotes,
         )
+    }
+
+    /// The model of a chain whose prices are European values on a stated
+    /// rate and carry yield, as the offline fixtures are: forwards spot ·
+    /// e^((r − q)t), vols solved in closed form. Reading such mids with the
+    /// American solver would mistake their missing early-exercise value for
+    /// lower put vols.
+    pub fn european(
+        chain: &ChainSnapshot,
+        rate: f64,
+        carry_yield: f64,
+        stale_after: TimeDelta,
+    ) -> Result<Self, MarketError> {
+        let today = market_date(chain.as_of());
+        let spot = chain.spot().as_f64();
+        let forwards: Vec<ExpiryForward> = chain
+            .expiries()
+            .map(|expiry| {
+                let days = expiry.days_from(today);
+                let years = days as f64 / Expiry::DAYS_PER_YEAR;
+                ExpiryForward {
+                    expiry,
+                    days,
+                    rate,
+                    carry_yield: Stat::Value(carry_yield),
+                    forward: spot * ((rate - carry_yield) * years).exp(),
+                    assumed: false,
+                    pairs: 0,
+                }
+            })
+            .collect();
+        let quotes = forwards
+            .iter()
+            .map(|f| expiry_quotes(chain, f, stale_after, Solver::European))
+            .collect();
+        let rates = RateCurve::flat(rate).map_err(|_| MarketError::NoVols)?;
+        Self::from_parts(today, spot, rates, forwards, quotes)
     }
 
     /// A model from forwards and each expiry's vol quotes (`None` where an
@@ -215,10 +253,18 @@ impl ImpliedVols for MarketModel {
 
 /// One expiry's out-of-the-money quotes as American implied vols on its
 /// forward and carry, or `None` if it has expired.
+/// How quoted prices are turned into vols.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Solver {
+    American,
+    European,
+}
+
 fn expiry_quotes(
     chain: &ChainSnapshot,
     forward: &ExpiryForward,
     stale_after: TimeDelta,
+    solver: Solver,
 ) -> Option<ExpiryQuotes> {
     let slice = chain.slice(forward.expiry)?;
     let years = forward.days as f64 / Expiry::DAYS_PER_YEAR;
@@ -249,10 +295,16 @@ fn expiry_quotes(
         .filter_map(|(right, r)| {
             let strike = r.contract.strike.as_f64();
             let q = r.quote;
-            let vol = |price: f64| {
-                american::implied_vol(right, price, &market, strike, years, STEPS)
-                    .ok()
-                    .map(|s| s.vol)
+            let discount = (-forward.rate * years).exp();
+            let vol = |price: f64| match solver {
+                Solver::American => {
+                    american::implied_vol(right, price, &market, strike, years, STEPS)
+                        .ok()
+                        .map(|s| s.vol)
+                }
+                Solver::European => {
+                    implied_vol::implied_vol(right, price, f, strike, years, discount).ok()
+                }
             };
             let mid = vol(q.mid().as_f64())?;
             let ask = vol(q.ask().as_f64())?.max(mid);

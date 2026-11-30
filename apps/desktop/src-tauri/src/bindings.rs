@@ -5,10 +5,11 @@ use ts_rs::{Config, TS};
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
-    ChainRequest, ChainView, DynamicsRequest, EnvironmentView, ExpectedMoveView, ExpiryGreeksView,
-    ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView, GreeksView, IpcError,
-    IvStandingView, LegRequest, LegView, ModelRequest, NonstandardView, OffsetRequest,
-    PercentilesView, PresetView, QuoteCellView, RightView, StrikeRowView,
+    ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView, ExpectedMoveView,
+    ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView,
+    GreeksView, IpcError, IvStandingView, LegRequest, LegView, ModelPopView, ModelRequest,
+    NonstandardView, OffsetRequest, PercentilesView, PresetView, QuoteCellView, RightView,
+    ScoreRowView, ScoreboardView, StrikeRowView,
 };
 use crate::payload;
 
@@ -45,6 +46,10 @@ pub const STAT_DEFINITIONS: &[(&str, &str)] = &[
     (
         "expectedMove",
         "Expected move: 0.6 × the at-the-money straddle + 0.3 × the first out-of-the-money strangle + 0.1 × the second, from mid prices.",
+    ),
+    (
+        "popByModel",
+        "POP by model: the probability of profit under each distribution, side by side. L0 is the lognormal other platforms show; L1 reads the market's own smile; L2 the underlying's own history. A model left blank cannot be built here.",
     ),
     (
         "percentiles",
@@ -96,6 +101,7 @@ pub fn render() -> String {
     declare::<AnalysisSource>(&cfg, &mut out);
     declare::<LegRequest>(&cfg, &mut out);
     declare::<ModelRequest>(&cfg, &mut out);
+    declare::<DistributionKey>(&cfg, &mut out);
     declare::<DynamicsRequest>(&cfg, &mut out);
     declare::<OffsetRequest>(&cfg, &mut out);
     declare::<PresetView>(&cfg, &mut out);
@@ -110,6 +116,9 @@ pub fn render() -> String {
     declare::<ExpiryGreeksView>(&cfg, &mut out);
     declare::<PercentilesView>(&cfg, &mut out);
     declare::<ExpectedMoveView>(&cfg, &mut out);
+    declare::<ModelPopView>(&cfg, &mut out);
+    declare::<ScoreRowView>(&cfg, &mut out);
+    declare::<ScoreboardView>(&cfg, &mut out);
     declare::<AnalysisView>(&cfg, &mut out);
     declare::<EnvironmentView>(&cfg, &mut out);
     declare::<BalancesView>(&cfg, &mut out);

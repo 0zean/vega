@@ -41,6 +41,8 @@ pub struct ModelRequest {
     pub dynamics: DynamicsRequest,
     /// Half-width of the IV band, in vol points; 0 for none.
     pub band_points: f64,
+    /// The distribution POP, the ±1σ lines and the density come from.
+    pub distribution: DistributionKey,
 }
 
 impl Default for ModelRequest {
@@ -48,7 +50,44 @@ impl Default for ModelRequest {
         Self {
             dynamics: DynamicsRequest::StickyStrike,
             band_points: DEFAULT_BAND * 100.0,
+            distribution: DistributionKey::L0,
         }
+    }
+}
+
+/// A distribution level, as the UI names it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum DistributionKey {
+    L0,
+    L1,
+    L2,
+}
+
+impl DistributionKey {
+    pub fn of(distribution: Distribution) -> Self {
+        match distribution {
+            Distribution::L0 => Self::L0,
+            Distribution::L1 => Self::L1,
+            Distribution::L2 => Self::L2,
+        }
+    }
+
+    pub fn distribution(self) -> Distribution {
+        match self {
+            Self::L0 => Distribution::L0,
+            Self::L1 => Distribution::L1,
+            Self::L2 => Distribution::L2,
+        }
+    }
+}
+
+/// How the screen names a distribution level.
+pub fn distribution_label(distribution: Distribution) -> &'static str {
+    match distribution {
+        Distribution::L0 => "L0 lognormal",
+        Distribution::L1 => "L1 market-implied",
+        Distribution::L2 => "L2 historical",
     }
 }
 
@@ -118,6 +157,7 @@ impl ModelRequest {
         Ok(ModelChoice {
             vol_dynamics,
             band: self.band_points / 100.0,
+            distribution: self.distribution.distribution(),
         })
     }
 }
@@ -382,6 +422,47 @@ pub enum ExpectedMoveView {
     Unavailable { reason: String },
 }
 
+/// POP under one distribution, for the comparison row.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelPopView {
+    pub key: DistributionKey,
+    pub label: String,
+    /// Null when the model is unavailable here.
+    pub pop: Option<f64>,
+    /// Why it is unavailable: `no_surface` or `no_history`.
+    pub reason: Option<String>,
+}
+
+/// One model's record on the scoreboard.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreRowView {
+    pub key: DistributionKey,
+    pub label: String,
+    /// Mean CRPS over origins, as a share of the price at each origin;
+    /// lower is better.
+    pub crps: f64,
+    pub crps_error: f64,
+    /// Mean log score, per unit of relative price; higher is better.
+    pub log_score: f64,
+    pub origins: u32,
+    /// `YYYY-MM-DD` of the first scored origin, for implied-based models,
+    /// which can only be scored from when option history begins.
+    pub scored_from: Option<String>,
+}
+
+/// Every model's past forecasts scored on what happened, best CRPS first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScoreboardView {
+    /// Trading days between a forecast and its outcome.
+    pub horizon_days: u32,
+    /// Where the scored prices came from, e.g. "synthetic history".
+    pub source: String,
+    pub rows: Vec<ScoreRowView>,
+}
+
 /// Everything about an analysis except its curves, which follow it as
 /// binary arrays (see `payload`): the grid, the evaluated curve, the horizon
 /// curve and the density, then the band's low and high edges when
@@ -425,9 +506,15 @@ pub struct AnalysisView {
     pub greeks_by_expiry: Vec<ExpiryGreeksView>,
     /// Vega weighted by √(30 / days) per expiry, in dollars per vol point.
     pub tenor_weighted_vega: f64,
+    /// Under the chosen distribution.
     pub pop: f64,
+    /// POP under every distribution, L0 first.
+    pub comparison: Vec<ModelPopView>,
     pub percentiles: PercentilesView,
     pub expected_move: ExpectedMoveView,
+    /// The underlying's scoreboard; null where there is no history to
+    /// score on.
+    pub scoreboard: Option<ScoreboardView>,
     /// Length of each curve array.
     pub points: u32,
 }
@@ -441,9 +528,7 @@ impl AnalysisView {
             spot: analysis.spot.as_f64(),
             legs: LegView::all(strategy),
             assumptions: AssumptionsView {
-                distribution: match a.distribution {
-                    Distribution::L0 => "L0 lognormal".into(),
-                },
+                distribution: distribution_label(a.distribution).into(),
                 vol_dynamics: match &a.vol_dynamics {
                     VolDynamics::StickyStrike => "Sticky strike".into(),
                     VolDynamics::StickyMoneyness => "Sticky moneyness".into(),
@@ -505,6 +590,16 @@ impl AnalysisView {
                 .collect(),
             tenor_weighted_vega: analysis.tenor_weighted_vega,
             pop: analysis.pop,
+            comparison: analysis
+                .comparison
+                .iter()
+                .map(|m| ModelPopView {
+                    key: DistributionKey::of(m.distribution),
+                    label: distribution_label(m.distribution).into(),
+                    pop: m.pop.value().copied(),
+                    reason: m.pop.reason().map(|r| r.code().to_string()),
+                })
+                .collect(),
             percentiles: PercentilesView {
                 low: analysis.percentiles.low,
                 median: analysis.percentiles.median,
@@ -519,7 +614,33 @@ impl AnalysisView {
                     reason: reason.code().to_string(),
                 },
             },
+            scoreboard: None,
             points: u32::try_from(analysis.grid.len()).expect("a grid has a few hundred points"),
+        }
+    }
+}
+
+impl ScoreboardView {
+    pub fn of(rows: &[crate::history::ScoreRow], horizon_days: usize, source: &str) -> Self {
+        Self {
+            horizon_days: u32::try_from(horizon_days).unwrap_or(u32::MAX),
+            source: source.into(),
+            rows: rows
+                .iter()
+                .map(|row| ScoreRowView {
+                    key: DistributionKey::of(row.distribution),
+                    label: distribution_label(row.distribution).into(),
+                    crps: row.record.crps().value,
+                    crps_error: row.record.crps().error,
+                    log_score: row.record.log_score().value,
+                    origins: u32::try_from(row.record.scores.len()).unwrap_or(u32::MAX),
+                    scored_from: row
+                        .distribution
+                        .implied_based()
+                        .then(|| row.scored_from.map(|d| d.to_string()))
+                        .flatten(),
+                })
+                .collect(),
         }
     }
 }

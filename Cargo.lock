@@ -5160,6 +5160,7 @@ dependencies = [
  "vega-analytics",
  "vega-app",
  "vega-domain",
+ "vega-quant",
  "vega-testkit",
 ]
 
