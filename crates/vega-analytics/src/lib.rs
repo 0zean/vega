@@ -19,6 +19,7 @@ pub mod multi_expiry;
 pub mod p50;
 pub mod path_stats;
 pub mod payoff;
+pub mod pnl;
 pub mod price_grid;
 pub mod pricer;
 pub mod profile;
