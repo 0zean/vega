@@ -6,6 +6,7 @@
 
 pub mod adjusted_delta;
 pub mod adjustments;
+pub mod backtest;
 pub mod band;
 pub mod baseline;
 pub mod buying_power;
