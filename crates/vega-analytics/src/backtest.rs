@@ -33,8 +33,8 @@ use std::borrow::Borrow;
 use chrono::{NaiveTime, TimeZone};
 use serde::Serialize;
 use vega_domain::{
-    ChainSnapshot, Decimal, Expiry, Instrument, Leg, Money, Price, Quantity, QuoteQuality, Reason,
-    Right, Stat, Strategy, Symbol, TimeDelta, Timestamp, market_date,
+    ChainSnapshot, Decimal, Expiry, Instrument, Leg, Money, NaiveDate, Price, Quantity,
+    QuoteQuality, Reason, Right, Stat, Strategy, Symbol, TimeDelta, Timestamp, market_date,
 };
 
 use crate::payoff::{ExpiryPayoff, Extreme, PayoffError};
@@ -462,9 +462,12 @@ fn step_open(
 /// 16:00 New York on the expiry date: when the expiry's options stop
 /// trading.
 fn expiry_close(expiry: Expiry) -> Timestamp {
-    let close = expiry
-        .date()
-        .and_time(NaiveTime::from_hms_opt(16, 0, 0).expect("a valid time"));
+    market_close(expiry.date())
+}
+
+/// 16:00 New York on `date`, the close: when a daily snapshot is taken.
+pub fn market_close(date: NaiveDate) -> Timestamp {
+    let close = date.and_time(NaiveTime::from_hms_opt(16, 0, 0).expect("a valid time"));
     chrono_tz::America::New_York
         .from_local_datetime(&close)
         .earliest()
