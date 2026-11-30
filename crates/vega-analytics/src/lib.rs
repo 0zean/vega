@@ -4,6 +4,7 @@
 //!
 //! See `docs/DESIGN.md` section 4 for what this crate may depend on.
 
+pub mod adjusted_delta;
 pub mod baseline;
 pub mod buying_power;
 pub mod distribution;
