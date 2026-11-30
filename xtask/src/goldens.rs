@@ -3,6 +3,13 @@
 //! `cargo xtask goldens` rewrites the generated files under `fixtures/`.
 //! `cargo xtask goldens --check` regenerates into a scratch directory and
 //! fails if any byte differs from what is committed.
+//!
+//! Byte for byte on Windows, where the files are generated. On another
+//! platform the generator's maths library (`exp`, `log`) differs in the
+//! last bits, and rounding to 12 decimals cannot hide every such bit: a
+//! value near a rounding boundary still flips a digit. There a JSON file
+//! matches when it has the same shape and strings and every number agrees
+//! within [`TOLERANCE`], relative above 1.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -12,6 +19,49 @@ use std::sync::{Mutex, OnceLock};
 use crate::workspace_root;
 
 const GENERATOR: &str = "tools/goldens/generate.py";
+
+/// How closely numbers must agree off Windows: absolute up to 1, relative
+/// above.
+pub const TOLERANCE: f64 = 1e-12;
+
+/// Whether files must match byte for byte on this platform.
+const BYTE_EXACT: bool = cfg!(windows);
+
+/// Whether two JSON values have the same shape and strings, with every
+/// number within [`TOLERANCE`].
+pub fn json_close(a: &serde_json::Value, b: &serde_json::Value) -> bool {
+    use serde_json::Value;
+    match (a, b) {
+        (Value::Number(x), Value::Number(y)) => match (x.as_f64(), y.as_f64()) {
+            (Some(x), Some(y)) => (x - y).abs() <= TOLERANCE * y.abs().max(1.0),
+            _ => x == y,
+        },
+        (Value::Array(x), Value::Array(y)) => {
+            x.len() == y.len() && x.iter().zip(y).all(|(a, b)| json_close(a, b))
+        }
+        (Value::Object(x), Value::Object(y)) => {
+            x.len() == y.len()
+                && x.iter()
+                    .all(|(key, a)| y.get(key).is_some_and(|b| json_close(a, b)))
+        }
+        _ => a == b,
+    }
+}
+
+/// Whether a committed file matches the generator's bytes on this platform.
+fn matches(relative: &str, committed: &[u8], fresh: &[u8], byte_exact: bool) -> bool {
+    if committed == fresh {
+        return true;
+    }
+    if byte_exact || !relative.ends_with(".json") {
+        return false;
+    }
+    let parse = |bytes: &[u8]| serde_json::from_slice::<serde_json::Value>(bytes).ok();
+    match (parse(committed), parse(fresh)) {
+        (Some(a), Some(b)) => json_close(&a, &b),
+        _ => false,
+    }
+}
 
 /// The real executable of the first Python 3 interpreter on PATH, found
 /// once per process.
@@ -95,7 +145,7 @@ pub fn differences(
             .map_err(|e| format!("generator did not produce {relative}: {e}"))?;
         match fs::read(committed.join(relative)) {
             Err(_) => found.push(format!("{relative} is missing")),
-            Ok(actual) if actual != expected => {
+            Ok(actual) if !matches(relative, &actual, &expected, BYTE_EXACT) => {
                 let at = actual
                     .iter()
                     .zip(&expected)
@@ -192,6 +242,19 @@ mod tests {
     }
 
     #[test]
+    fn m0_07_off_windows_numbers_match_within_the_tolerance() {
+        let a = br#"{"x": [1.000000000000001, "93.50"], "y": 1000.0}"#;
+        let b = br#"{"x": [1.0, "93.50"], "y": 1000.0000000001}"#;
+        assert!(matches("a.json", a, b, false));
+        assert!(!matches("a.json", a, b, true), "byte exact where generated");
+        let far = br#"{"x": [1.00001, "93.50"], "y": 1000.0}"#;
+        assert!(!matches("a.json", far, b, false));
+        let text = br#"{"x": [1.0, "93.51"], "y": 1000.0}"#;
+        assert!(!matches("a.json", text, b, false), "strings exactly");
+        assert!(!matches("a.bin", a, b, false), "only JSON is read back");
+    }
+
+    #[test]
     fn m0_07_committed_files_match_the_generator() {
         let fresh = Scratch::new("committed").unwrap();
         let files = generate(fresh.path()).unwrap();
@@ -210,9 +273,25 @@ mod tests {
 
         let path = copy.path().join(ANCHORS);
         let text = fs::read_to_string(&path).unwrap();
-        // F4's net debit, 113.853768501257, with its last digit changed.
-        assert!(text.contains("113.853768501257"));
-        fs::write(&path, text.replace("113.853768501257", "113.853768501258")).unwrap();
+        // F4's net debit, about 113.853768501257, with a digit changed: the
+        // last one where files must match byte for byte, else one the
+        // tolerance cannot absorb.
+        let key = "\"net_debit\": ";
+        let start = text.find(key).expect("F4's net debit") + key.len();
+        let end = start + text[start..].find([',', '\n']).unwrap();
+        let debit = &text[start..end];
+        assert!(debit.starts_with("113.85376850125"), "{debit}");
+        let altered = if BYTE_EXACT {
+            let last = debit.chars().last().unwrap().to_digit(10).unwrap();
+            format!("{}{}", &debit[..debit.len() - 1], (last + 1) % 10)
+        } else {
+            debit.replacen("113.8", "113.9", 1)
+        };
+        fs::write(
+            &path,
+            format!("{}{altered}{}", &text[..start], &text[end..]),
+        )
+        .unwrap();
 
         let found = differences(copy.path(), fresh.path(), &files).unwrap();
         assert_eq!(found.len(), 1, "{found:?}");

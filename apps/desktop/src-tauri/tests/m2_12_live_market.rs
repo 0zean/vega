@@ -9,9 +9,9 @@ use vega_desktop::codegen::{
     LIVE_F4_LEGS, chain_request, fixture_request, fixture_shell, live_request, live_shell,
     workspace_root,
 };
-use vega_desktop::commands;
 use vega_desktop::dto::{AnalysisView, ExtremeView};
 use vega_desktop::payload;
+use vega_desktop::{codegen, commands};
 use vega_domain::Symbol;
 
 fn uvxy() -> Symbol {
@@ -73,9 +73,15 @@ async fn m2_12_offline_analyses_keep_their_stated_parameters() {
     assert_eq!(view.assumptions.market, None);
     let refs: Vec<&[f64]> = curves.iter().map(Vec::as_slice).collect();
     let committed = std::fs::read(workspace_root().join("fixtures/ipc/f1_curves.bin")).unwrap();
-    assert_eq!(
-        payload::encode_curves(&refs).unwrap(),
-        committed,
+    // Byte for byte where the fixtures are generated (Windows); elsewhere
+    // within 1e-12, since another maths library differs in the last bits.
+    assert!(
+        codegen::same_payload(
+            "fixtures/ipc/f1_curves.bin",
+            &committed,
+            &payload::encode_curves(&refs).unwrap(),
+            codegen::BYTE_EXACT,
+        ),
         "F1's curves, byte for byte"
     );
 
