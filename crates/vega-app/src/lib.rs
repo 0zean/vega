@@ -9,6 +9,7 @@ pub mod ports;
 pub mod reconcile;
 pub mod secrets;
 pub mod service;
+pub mod tickets;
 
 /// Why a use case did not produce a result.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
