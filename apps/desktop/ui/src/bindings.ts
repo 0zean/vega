@@ -445,6 +445,12 @@ expiries: Array<ExpiryView>,
 nonstandard: Array<NonstandardView>, };
 
 /**
+ * One instrument traded: an OCC option symbol or the underlying's, and
+ * the quantity, positive bought.
+ */
+export type TradeRequest = { symbol: string, quantity: number, };
+
+/**
  * Asks for an order ticket on `source`'s strategy, opening it.
  */
 export type TicketRequest = { source: AnalysisSource, 
@@ -452,7 +458,18 @@ export type TicketRequest = { source: AnalysisSource,
  * The net limit per unit, dollars per share, positive a debit, as
  * typed. Null for the default: the mid, to the cent.
  */
-limit: string | null, };
+limit: string | null, 
+/**
+ * A trade against the position `source` names, such as an adjustment
+ * the explorer suggests, instead of opening it. Legs that reduce what
+ * is held close it.
+ */
+trades: Array<TradeRequest> | null, };
+
+/**
+ * The most an order's position can lose, as the ticket states it.
+ */
+export type MaxLossView = { "kind": "exact", amount: string, } | { "kind": "bound", amount: string, } | { "kind": "unbounded" } | { "kind": "notShown" };
 
 /**
  * One leg of a ticket.
@@ -497,16 +514,7 @@ warning: string | null,
  * The local buying-power estimate at the limit, in dollars; null when
  * it cannot be made.
  */
-buyingPower: string | null, 
-/**
- * The most the position can lose, in dollars; null when unbounded.
- * Exact at expiry when every leg expires together. Otherwise it is a
- * bound, and `maxLossIsBound` is true: the loss at the first expiry if
- * the later legs were worth only their intrinsic value, which is what
- * buying power is held against. The analysis gives the loss on the
- * model.
- */
-maxLoss: string | null, maxLossIsBound: boolean, 
+buyingPower: string | null, maxLoss: MaxLossView, 
 /**
  * Why review would refuse the order; null when it would pass.
  */
@@ -539,6 +547,89 @@ filled: string,
  * Why it was rejected, or what replaced it.
  */
 detail: string | null, };
+
+/**
+ * Asks for the hedge strip and explorer for `source`'s strategy.
+ */
+export type HedgeRequest = { source: AnalysisSource, 
+/**
+ * The chart's grid, on which each candidate's P&L change is returned.
+ */
+grid: Array<number>, 
+/**
+ * Proportional cost of trading the hedge: 0.002 is 20 basis points.
+ */
+cost: number, 
+/**
+ * Risk aversion: higher is a tighter band ("tight ↔ loose").
+ */
+riskAversion: number, 
+/**
+ * Expected change in IV per $1 move at the 30-day tenor (M5-02).
+ */
+spotVolPerDollar: number, hardToBorrow: boolean, };
+
+/**
+ * One adjustment, ranked.
+ */
+export type CandidateView = { 
+/**
+ * `shares`, `rollDown`, `rollUp`, `addLong`, `removeLong`,
+ * `closeHalf` or `closeAll`.
+ */
+kind: string, label: string, 
+/**
+ * What to trade: what a ticket is pre-filled with.
+ */
+trades: Array<TradeRequest>, 
+/**
+ * Dollars paid at a realistic fill, negative when received, and what
+ * that fill costs over mid; exact decimal text.
+ */
+cash: string, friction: string, 
+/**
+ * CVaR of the position afterwards, and the change from now: positive
+ * when tail risk falls.
+ */
+cvar: number, cvarReduction: number, 
+/**
+ * CVaR removed per dollar of friction; null when there is no friction.
+ */
+perDollar: number | null, 
+/**
+ * Added to the P&L at the first expiry, point by point on the request's
+ * grid, cash included: the candidate's curve is the current one plus
+ * this.
+ */
+change: Array<number>, };
+
+/**
+ * The hedge strip: deltas, band, triggers and prompts, and the explorer's
+ * candidates, best first.
+ */
+export type HedgeView = { 
+/**
+ * Black-Scholes and adjusted delta, in shares.
+ */
+delta: number, adjustedDelta: number, 
+/**
+ * The no-trade band's half-width, in shares.
+ */
+halfWidth: number, 
+/**
+ * The spot prices at which adjusted delta reaches the band's edge;
+ * null when it does not within half to one and a half times spot.
+ */
+triggerBelow: number | null, triggerAbove: number | null, 
+/**
+ * `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
+ * or `volOutsideBand`.
+ */
+prompts: Array<string>, 
+/**
+ * CVaR of the position as it stands, to the first expiry.
+ */
+cvarBefore: number, candidates: Array<CandidateView>, };
 
 /**
  * Why a command failed, for the UI to show or ignore.
@@ -589,4 +680,5 @@ export const COMMANDS = {
   cancelOrder: "cancel_order",
   orderStatus: "order_status",
   enableLiveTrading: "enable_live_trading",
+  hedge: "hedge",
 } as const;

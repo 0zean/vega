@@ -22,6 +22,8 @@ export interface ChartModel {
   band?: { low: Float64Array; high: Float64Array };
   /** The position a what-if is compared against: its horizon curve, on its own grid (grey). */
   ghost?: Ghost;
+  /** An adjustment the explorer suggests: the position's horizon curve after it (green). */
+  candidate?: Ghost;
   /** Grid index the crosshair is on. */
   crosshair?: number;
 }
@@ -43,6 +45,7 @@ export function chartModel(
   { view, curves }: DecodedAnalysis,
   crosshair?: number,
   ghost?: Ghost,
+  candidate?: Ghost,
 ): ChartModel {
   return {
     grid: curves.grid,
@@ -55,6 +58,7 @@ export function chartModel(
     expectedMove: view.expectedMove.kind === "value" ? view.expectedMove.amount : undefined,
     band: curves.band,
     ghost,
+    candidate,
     crosshair,
   };
 }

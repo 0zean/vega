@@ -9,6 +9,8 @@ import {
   type ChainView,
   COMMANDS,
   type FixtureView,
+  type HedgeRequest,
+  type HedgeView,
   type IpcError,
   type OrderStatusView,
   type ReviewedView,
@@ -25,6 +27,8 @@ export interface Ipc {
   loadChain(request: ChainRequest): Promise<ChainView>;
   /** Order tickets and submission; absent where orders cannot be sent. */
   trading?: TradingIpc;
+  /** The hedge strip and explorer; absent where hedging is not offered. */
+  hedge?(request: HedgeRequest): Promise<HedgeView>;
 }
 
 /** The order commands. Submit takes only the id a review returned. */
@@ -62,6 +66,7 @@ export const tauriIpc: Ipc = {
     decodeAnalysis(await invoke<ArrayBuffer>(COMMANDS.analyze, { request })),
   loadAccount: () => invoke<AccountView>(COMMANDS.loadAccount),
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
+  hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
   trading: {
     ticket: (request) => invoke<TicketView>(COMMANDS.ticket, { request }),
     reviewOrder: (request) => invoke<ReviewedView>(COMMANDS.reviewOrder, { request }),

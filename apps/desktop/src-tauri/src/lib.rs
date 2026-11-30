@@ -11,6 +11,7 @@ pub mod codegen;
 pub mod commands;
 pub mod dto;
 pub mod fixtures;
+pub mod hedging;
 pub mod history;
 pub mod journal;
 pub mod payload;
@@ -22,8 +23,8 @@ use std::time::Duration;
 
 use commands::{Shell, SystemClock};
 use dto::{
-    AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, IpcError, OrderStatusView,
-    ReviewedView, SubmittedView, TicketRequest, TicketView,
+    AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, HedgeRequest, HedgeView,
+    IpcError, OrderStatusView, ReviewedView, SubmittedView, TicketRequest, TicketView,
 };
 use tauri::Manager;
 use tauri::ipc::Response;
@@ -79,6 +80,11 @@ fn saved_keys(environment: Environment) -> Option<Credentials> {
             None
         }
     }
+}
+
+#[tauri::command]
+fn hedge(shell: tauri::State<'_, AppShell>, request: HedgeRequest) -> Result<HedgeView, IpcError> {
+    hedging::hedge(&shell, &request)
 }
 
 #[tauri::command]
@@ -254,7 +260,8 @@ pub fn run() {
             submit_order,
             cancel_order,
             order_status,
-            enable_live_trading
+            enable_live_trading,
+            hedge
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

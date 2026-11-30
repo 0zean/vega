@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { AnalysisSource } from "../bindings";
+import type { AnalysisSource, MaxLossView, TradeRequest } from "../bindings";
 import { formatMoney } from "../format";
 import { describeError, type TradingIpc } from "../ipc";
 import { canSubmit, INITIAL, reduce } from "../ticket/state";
@@ -10,6 +10,35 @@ const INTENT: Record<string, string> = { open: "to open", close: "to close" };
 /** What a loss bound is, for a strategy spanning several expiries. */
 const LOSS_BOUND =
   "The most it could lose by the first expiry if the later legs were worth only their intrinsic value: what buying power is held against. The statistics show the loss on the model.";
+
+/** The max loss as the shell states it: exact, a bound, unlimited, or not shown. */
+function MaxLoss({ view }: { view: MaxLossView }) {
+  switch (view.kind) {
+    case "exact":
+      return (
+        <div>
+          <dt>Max loss</dt>
+          <dd>{dollars(view.amount)}</dd>
+        </div>
+      );
+    case "bound":
+      return (
+        <div title={LOSS_BOUND}>
+          <dt>Loss bound</dt>
+          <dd>{dollars(view.amount)}</dd>
+        </div>
+      );
+    case "unbounded":
+      return (
+        <div>
+          <dt>Max loss</dt>
+          <dd>Unlimited</dd>
+        </div>
+      );
+    case "notShown":
+      return null;
+  }
+}
 
 /** Decimal text from the shell as dollars, `$1,114.00`. */
 function dollars(text: string): string {
@@ -29,10 +58,13 @@ const FINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced"])
 export function Ticket({
   trading,
   source,
+  trades,
   onClose,
 }: {
   trading: TradingIpc;
   source: AnalysisSource;
+  /** A trade against the position held, such as an adjustment, instead of opening it. */
+  trades?: TradeRequest[];
   onClose: () => void;
 }) {
   const [state, dispatch] = useReducer(reduce, INITIAL);
@@ -44,7 +76,7 @@ export function Ticket({
   useEffect(() => {
     if (step !== "pricing" && step !== "draft") return;
     const id = ++latest.current;
-    trading.ticket({ source, limit: limit === "" ? null : limit }).then(
+    trading.ticket({ source, limit: limit === "" ? null : limit, trades: trades ?? null }).then(
       (ticket) => {
         if (id !== latest.current) return;
         dispatch({ kind: "priced", ticket });
@@ -54,18 +86,18 @@ export function Ticket({
         if (id === latest.current) setError(describeError(e));
       },
     );
-  }, [trading, source, limit, step]);
+  }, [trading, source, trades, limit, step]);
 
   const review = useCallback(() => {
     if (state.step !== "draft") return;
-    trading.reviewOrder({ source, limit: state.limit }).then(
+    trading.reviewOrder({ source, limit: state.limit, trades: trades ?? null }).then(
       (reviewed) => {
         dispatch({ kind: "reviewed", ticket: reviewed.ticket, reviewId: reviewed.reviewId });
         setError(null);
       },
       (e: unknown) => setError(describeError(e)),
     );
-  }, [trading, source, state]);
+  }, [trading, source, trades, state]);
 
   const submit = useCallback(() => {
     if (!canSubmit(state)) return;
@@ -108,7 +140,9 @@ export function Ticket({
   return (
     <aside className={`ticket${live ? " live" : ""}`} aria-label="Order ticket">
       <header>
-        <h2>{live ? "Live order" : "Paper order"}</h2>
+        <h2>
+          {live ? "Live" : "Paper"} {trades ? "adjustment" : "order"}
+        </h2>
         <button type="button" onClick={onClose} aria-label="Close ticket">
           ×
         </button>
@@ -161,17 +195,7 @@ export function Ticket({
                 {ticket.buyingPower ? `≈ ${dollars(ticket.buyingPower)} (estimate)` : "—"}
               </dd>
             </div>
-            {ticket.maxLossIsBound ? (
-              <div title={LOSS_BOUND}>
-                <dt>Loss bound</dt>
-                <dd>{ticket.maxLoss ? dollars(ticket.maxLoss) : "Unlimited"}</dd>
-              </div>
-            ) : (
-              <div>
-                <dt>Max loss</dt>
-                <dd>{ticket.maxLoss ? dollars(ticket.maxLoss) : "Unlimited"}</dd>
-              </div>
-            )}
+            <MaxLoss view={ticket.maxLoss} />
           </dl>
           {ticket.problem && <p className="problem">{ticket.problem}</p>}
           <div className="ticket-actions">

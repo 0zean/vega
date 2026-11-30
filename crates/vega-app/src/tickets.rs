@@ -99,7 +99,7 @@ pub enum PriceError {
     /// sale) or offering (for a purchase).
     #[error("leg {leg} has no market on the side it trades")]
     NoMarket { leg: usize },
-    #[error("leg {leg} is shares, which the option chain does not quote")]
+    #[error("leg {leg} is shares beside options, which one net price cannot hold")]
     Shares { leg: usize },
 }
 
@@ -110,9 +110,27 @@ pub fn prices(draft: &OrderDraft, chain: &ChainSnapshot) -> Result<TicketPrices,
         mid: Decimal::ZERO,
         opposite: Decimal::ZERO,
     };
+    let only_shares = draft
+        .legs()
+        .iter()
+        .all(|l| matches!(l.instrument, Instrument::Shares(_)));
     for (i, leg) in draft.legs().iter().enumerate() {
         let Instrument::Option(contract) = &leg.instrument else {
-            return Err(PriceError::Shares { leg: i });
+            // An order of shares alone is priced at the chain's spot, which
+            // has no quoted spread; shares beside options would need a
+            // price per contract share, which no order here asks for.
+            if !only_shares {
+                return Err(PriceError::Shares { leg: i });
+            }
+            let sign = match leg.side {
+                Side::Buy => Decimal::ONE,
+                Side::Sell => -Decimal::ONE,
+            };
+            let at = sign * Decimal::from(leg.ratio) * chain.spot().value();
+            out.natural += at;
+            out.mid += at;
+            out.opposite += at;
+            continue;
         };
         let row = chain
             .get(contract.expiry, contract.strike, contract.right)

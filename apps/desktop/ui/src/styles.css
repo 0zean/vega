@@ -683,3 +683,62 @@ table.scoreboard .scored-from {
 .ticket .submit {
   font-weight: 650;
 }
+
+/* The hedge strip, under the strategy bar. */
+.hedge-strip {
+  padding: 6px 16px;
+  border-bottom: 1px solid var(--line);
+  font-variant-numeric: tabular-nums;
+}
+
+.hedge-figures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 14px;
+}
+
+.hedge-strip .prompt {
+  padding: 1px 8px;
+  border-radius: 999px;
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.explorer {
+  margin-top: 8px;
+  border-collapse: collapse;
+  width: 100%;
+  max-width: 720px;
+}
+
+.explorer caption {
+  text-align: left;
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+  padding-bottom: 4px;
+}
+
+.explorer th,
+.explorer td {
+  padding: 3px 8px;
+  text-align: right;
+}
+
+.explorer th[scope="row"] {
+  text-align: left;
+  font-weight: normal;
+}
+
+.explorer tbody tr {
+  cursor: pointer;
+}
+
+.explorer tbody tr.selected {
+  background: #dcfce7;
+}
+
+.explorer th[scope="row"] button {
+  all: unset;
+  cursor: pointer;
+}

@@ -26,6 +26,7 @@ export const THEME = {
   spot: "#64748b",
   band: "rgba(37, 99, 235, 0.12)",
   ghost: "#b4bac7",
+  candidate: "#16a34a",
   horizon: "#1b1f2a",
   evaluated: "#2563eb",
   crosshair: "#475569",
@@ -73,6 +74,7 @@ export function layout(model: ChartModel, viewport: Viewport): Frame {
   range = extent(model.evaluated, range);
   if (model.band) range = extent(model.band.high, extent(model.band.low, range));
   if (model.ghost) range = extent(model.ghost.values, range);
+  if (model.candidate) range = extent(model.candidate.values, range);
   let [y0, y1] = range;
   if (!(y1 > y0)) [y0, y1] = [y0 - 1, y1 + 1];
   const pad = (y1 - y0) * Y_PADDING;
@@ -275,6 +277,16 @@ export function drawGhost(ctx: ChartContext, frame: Frame, model: ChartModel): v
   polyline(ctx, frame, ghost.grid, ghost.values);
 }
 
+/** An explorer candidate: the position's horizon curve after it, in green. */
+export function drawCandidate(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+  const candidate = model.candidate;
+  if (!candidate) return;
+  ctx.strokeStyle = THEME.candidate;
+  ctx.lineWidth = 2;
+  ctx.setLineDash([]);
+  polyline(ctx, frame, candidate.grid, candidate.values);
+}
+
 function finiteOr(value: number | undefined, fallback: number): number {
   return value !== undefined && Number.isFinite(value) ? value : fallback;
 }
@@ -371,6 +383,7 @@ export function renderChart(ctx: ChartContext, model: ChartModel, viewport: View
   drawPercentiles(ctx, frame, model);
   drawSpot(ctx, frame, model);
   drawGhost(ctx, frame, model);
+  drawCandidate(ctx, frame, model);
   drawBand(ctx, frame, model);
   drawCurve(ctx, frame, model, model.horizon, THEME.horizon, []);
   drawCurve(ctx, frame, model, model.evaluated, THEME.evaluated, [6, 4]);

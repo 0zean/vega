@@ -48,8 +48,12 @@ fn m4_09_f4_on_f3s_quotes_prices_exactly() {
     // M4-02's estimate at 1.14. F4 spans two expiries, so its max loss
     // here is only that bound, and says so.
     assert_eq!(view.buying_power.as_deref(), Some("1114.00"));
-    assert_eq!(view.max_loss.as_deref(), Some("1114.00"));
-    assert!(view.max_loss_is_bound);
+    assert_eq!(
+        view.max_loss,
+        vega_desktop::dto::MaxLossView::Bound {
+            amount: "1114.00".into()
+        }
+    );
     let legs: Vec<_> = view
         .legs
         .iter()

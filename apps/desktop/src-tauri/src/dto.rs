@@ -731,6 +731,104 @@ pub struct TicketRequest {
     /// The net limit per unit, dollars per share, positive a debit, as
     /// typed. Null for the default: the mid, to the cent.
     pub limit: Option<String>,
+    /// A trade against the position `source` names, such as an adjustment
+    /// the explorer suggests, instead of opening it. Legs that reduce what
+    /// is held close it.
+    pub trades: Option<Vec<TradeRequest>>,
+}
+
+/// One instrument traded: an OCC option symbol or the underlying's, and
+/// the quantity, positive bought.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TradeRequest {
+    pub symbol: String,
+    pub quantity: i32,
+}
+
+/// Asks for the hedge strip and explorer for `source`'s strategy.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HedgeRequest {
+    pub source: AnalysisSource,
+    /// The chart's grid, on which each candidate's P&L change is returned.
+    pub grid: Vec<f64>,
+    /// Proportional cost of trading the hedge: 0.002 is 20 basis points.
+    pub cost: f64,
+    /// Risk aversion: higher is a tighter band ("tight ↔ loose").
+    pub risk_aversion: f64,
+    /// Expected change in IV per $1 move at the 30-day tenor (M5-02).
+    pub spot_vol_per_dollar: f64,
+    pub hard_to_borrow: bool,
+}
+
+/// One adjustment, ranked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CandidateView {
+    /// `shares`, `rollDown`, `rollUp`, `addLong`, `removeLong`,
+    /// `closeHalf` or `closeAll`.
+    pub kind: String,
+    pub label: String,
+    /// What to trade: what a ticket is pre-filled with.
+    pub trades: Vec<TradeRequest>,
+    /// Dollars paid at a realistic fill, negative when received, and what
+    /// that fill costs over mid; exact decimal text.
+    pub cash: String,
+    pub friction: String,
+    /// CVaR of the position afterwards, and the change from now: positive
+    /// when tail risk falls.
+    pub cvar: f64,
+    pub cvar_reduction: f64,
+    /// CVaR removed per dollar of friction; null when there is no friction.
+    pub per_dollar: Option<f64>,
+    /// Added to the P&L at the first expiry, point by point on the request's
+    /// grid, cash included: the candidate's curve is the current one plus
+    /// this.
+    pub change: Vec<f64>,
+}
+
+/// The hedge strip: deltas, band, triggers and prompts, and the explorer's
+/// candidates, best first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HedgeView {
+    /// Black-Scholes and adjusted delta, in shares.
+    pub delta: f64,
+    pub adjusted_delta: f64,
+    /// The no-trade band's half-width, in shares.
+    pub half_width: f64,
+    /// The spot prices at which adjusted delta reaches the band's edge;
+    /// null when it does not within half to one and a half times spot.
+    pub trigger_below: Option<f64>,
+    pub trigger_above: Option<f64>,
+    /// `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
+    /// or `volOutsideBand`.
+    pub prompts: Vec<String>,
+    /// CVaR of the position as it stands, to the first expiry.
+    pub cvar_before: f64,
+    pub candidates: Vec<CandidateView>,
+}
+
+/// The most an order's position can lose, as the ticket states it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum MaxLossView {
+    /// Exact at expiry: every leg expires together.
+    Exact {
+        amount: String,
+    },
+    /// A bound, for legs on several expiries: the loss at the first expiry
+    /// if the later legs were worth only their intrinsic value, which is
+    /// what buying power is held against. The analysis gives the loss on
+    /// the model.
+    Bound {
+        amount: String,
+    },
+    Unbounded,
+    /// Not stated: an adjustment changes a position, and its effect is
+    /// the candidate's curve on the chart.
+    NotShown,
 }
 
 /// One leg of a ticket.
@@ -767,14 +865,7 @@ pub struct TicketView {
     /// The local buying-power estimate at the limit, in dollars; null when
     /// it cannot be made.
     pub buying_power: Option<String>,
-    /// The most the position can lose, in dollars; null when unbounded.
-    /// Exact at expiry when every leg expires together. Otherwise it is a
-    /// bound, and `maxLossIsBound` is true: the loss at the first expiry if
-    /// the later legs were worth only their intrinsic value, which is what
-    /// buying power is held against. The analysis gives the loss on the
-    /// model.
-    pub max_loss: Option<String>,
-    pub max_loss_is_bound: bool,
+    pub max_loss: MaxLossView,
     /// Why review would refuse the order; null when it would pass.
     pub problem: Option<String>,
     pub environment: EnvironmentView,

@@ -9,10 +9,13 @@ const DEFAULT_SIZE = { width: 880, height: 520 };
 export function ChartPanel({
   analysis,
   ghost,
+  candidate,
 }: {
   analysis: DecodedAnalysis | null;
   /** While a what-if is active: the position it is compared against. */
   ghost?: Ghost;
+  /** While an adjustment is selected: the position after it. */
+  candidate?: Ghost;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -36,8 +39,8 @@ export function ChartPanel({
     [size],
   );
   const model = useMemo(
-    () => (analysis ? chartModel(analysis, crosshair, ghost) : null),
-    [analysis, crosshair, ghost],
+    () => (analysis ? chartModel(analysis, crosshair, ghost, candidate) : null),
+    [analysis, crosshair, ghost, candidate],
   );
 
   useEffect(() => {

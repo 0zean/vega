@@ -21,8 +21,10 @@
   "limit": "1.14",
   "warning": null,
   "buyingPower": "1114.00",
-  "maxLoss": "1114.00",
-  "maxLossIsBound": true,
+  "maxLoss": {
+    "kind": "bound",
+    "amount": "1114.00"
+  },
   "problem": null,
   "environment": "paper"
 }

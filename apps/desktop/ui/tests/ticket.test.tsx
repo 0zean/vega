@@ -23,6 +23,20 @@ function fakeTrading() {
     submit: [],
   };
   const priced = (request: TicketRequest): TicketView => {
+    // An adjustment's ticket carries its trades and states no max loss.
+    if (request.trades) {
+      return {
+        ...F4_TICKET,
+        legs: request.trades.map((t) => ({
+          symbol: t.symbol,
+          side: t.quantity > 0 ? "buy" : "sell",
+          intent: "open",
+          ratio: Math.abs(t.quantity),
+        })),
+        limit: request.limit ?? F4_TICKET.limit,
+        maxLoss: { kind: "notShown" },
+      };
+    }
     const limit = request.limit ?? F4_TICKET.limit;
     const beyond = Number(limit) > Number(F4_TICKET.natural);
     return {

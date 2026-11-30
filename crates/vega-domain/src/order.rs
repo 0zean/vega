@@ -76,7 +76,8 @@ pub struct Permissions {
 /// The risk you confirmed at review, carried by the order it was for.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 pub struct RiskSummary {
-    /// `None` when the loss is unbounded.
+    /// `None` when the loss is unbounded, or for an adjustment to a
+    /// position held, whose effect the explorer shows as a curve instead.
     pub max_loss: Option<Money>,
     /// The estimated change in buying power, when known.
     pub buying_power: Option<Money>,

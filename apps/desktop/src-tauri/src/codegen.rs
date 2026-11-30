@@ -12,8 +12,8 @@ use vega_domain::{Environment, ReviewedOrder, SubmittedOrder, Symbol, Timestamp}
 use crate::bindings;
 use crate::commands::{self, Shell};
 use crate::dto::{
-    AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, LegRequest, ModelRequest,
-    TicketRequest, TicketView,
+    AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, HedgeRequest, HedgeView,
+    LegRequest, ModelRequest, TicketRequest, TicketView,
 };
 use crate::payload;
 use crate::trading;
@@ -270,6 +270,7 @@ pub fn f4_ticket_request(limit: Option<&str>) -> TicketRequest {
     TicketRequest {
         source: fixture_request("uvxy", "calendar_back_ratio").source,
         limit: limit.map(str::to_string),
+        trades: None,
     }
 }
 
@@ -280,6 +281,31 @@ pub fn f4_ticket() -> TicketView {
         &f4_ticket_request(None),
     )
     .expect("F4 prices from the fixture chain")
+}
+
+/// The hedge request for F4 on the UVXY fixture: 20 basis points to trade
+/// shares, risk aversion 0.001, 0.02 of IV per $ at 30 days, borrowable,
+/// on F4's own analysis grid.
+pub fn f4_hedge_request() -> HedgeRequest {
+    let (_, curves): (serde_json::Value, _) =
+        payload::decode_message(&f4_analysis()).expect("F4's analysis decodes");
+    HedgeRequest {
+        source: fixture_request("uvxy", "calendar_back_ratio").source,
+        grid: curves[0].clone(),
+        cost: 0.002,
+        risk_aversion: 0.001,
+        spot_vol_per_dollar: 0.02,
+        hard_to_borrow: false,
+    }
+}
+
+/// F4's hedge strip and explorer.
+pub fn f4_hedge() -> HedgeView {
+    crate::hedging::hedge(
+        &Shell::new(StoppedClock(fixture_as_of())),
+        &f4_hedge_request(),
+    )
+    .expect("F4 hedges on the fixture chain")
 }
 
 /// Every generated file: path relative to the workspace root, and contents.
@@ -317,6 +343,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_ticket()).expect("a ticket view serialises");
     ticket_json.push('\n');
 
+    let mut hedge_json =
+        serde_json::to_string_pretty(&f4_hedge()).expect("a hedge view serialises");
+    hedge_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
@@ -326,6 +356,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/account.json", account_json.into_bytes()),
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
+        ("fixtures/ipc/f4_hedge.json", hedge_json.into_bytes()),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
         (
             "fixtures/ipc/f4_l2_analysis.bin",

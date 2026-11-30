@@ -5,12 +5,13 @@ use ts_rs::{Config, TS};
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
-    ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView, ExpectedMoveView,
-    ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView,
-    GreeksView, IpcError, IvStandingView, LegRequest, LegView, ModelPopView, ModelRequest,
-    NonstandardView, OffsetRequest, OrderStatusView, PercentilesView, PresetView, QuoteCellView,
-    ReviewedView, RightView, ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView,
-    TicketLegView, TicketRequest, TicketView,
+    CandidateView, ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView,
+    ExpectedMoveView, ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice,
+    FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
+    LegView, MaxLossView, ModelPopView, ModelRequest, NonstandardView, OffsetRequest,
+    OrderStatusView, PercentilesView, PresetView, QuoteCellView, ReviewedView, RightView,
+    ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView, TicketLegView, TicketRequest,
+    TicketView, TradeRequest,
 };
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
@@ -132,12 +133,17 @@ pub fn render() -> String {
     declare::<IvStandingView>(&cfg, &mut out);
     declare::<NonstandardView>(&cfg, &mut out);
     declare::<ChainView>(&cfg, &mut out);
+    declare::<TradeRequest>(&cfg, &mut out);
     declare::<TicketRequest>(&cfg, &mut out);
+    declare::<MaxLossView>(&cfg, &mut out);
     declare::<TicketLegView>(&cfg, &mut out);
     declare::<TicketView>(&cfg, &mut out);
     declare::<ReviewedView>(&cfg, &mut out);
     declare::<SubmittedView>(&cfg, &mut out);
     declare::<OrderStatusView>(&cfg, &mut out);
+    declare::<HedgeRequest>(&cfg, &mut out);
+    declare::<CandidateView>(&cfg, &mut out);
+    declare::<HedgeView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
 
     out.push_str("/** What must be sent to enable live trading for the session. */\n");
@@ -184,6 +190,7 @@ pub fn render() -> String {
     out.push_str("  cancelOrder: \"cancel_order\",\n");
     out.push_str("  orderStatus: \"order_status\",\n");
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
+    out.push_str("  hedge: \"hedge\",\n");
     out.push_str("} as const;\n");
     out
 }

@@ -1,5 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { type AnalysisSource, type FixtureView, LIVE_CONFIRMATION, type ModelRequest } from "./bindings";
+import {
+  type AnalysisSource,
+  type FixtureView,
+  type HedgeView,
+  LIVE_CONFIRMATION,
+  type ModelRequest,
+  type TradeRequest,
+} from "./bindings";
 import { addLeg, analysisSource, type Draft, EMPTY_DRAFT, sameSource } from "./chain/rows";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
@@ -7,9 +14,16 @@ import type { Ghost } from "./chart/model";
 import { DEFAULT_MODEL, DateControl, ModelControls, StrategyBar, SymbolBar } from "./screen/Bars";
 import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
+import { HedgeStrip } from "./screen/HedgeStrip";
 import { StatsColumn } from "./screen/StatsColumn";
 import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
+
+/** The hedge strip's defaults: 20 basis points to trade shares, a middling
+ * risk aversion, and no IV response to spot until one is fitted (M5-02). */
+const HEDGE_COST = 0.002;
+const HEDGE_RISK_AVERSION = 0.001;
+const SPOT_VOL_PER_DOLLAR = 0;
 
 /**
  * The one screen: symbol bar, strategy bar, chart with date control, and
@@ -26,6 +40,11 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [chainOpen, setChainOpen] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
+  // An adjustment's trades pre-fill the ticket instead of opening the strategy.
+  const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
+  const [hedge, setHedge] = useState<HedgeView | null>(null);
+  const [explorerOpen, setExplorerOpen] = useState(false);
+  const [selected, setSelected] = useState<number | null>(null);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [model, setModel] = useState<ModelRequest>(DEFAULT_MODEL);
   // While a what-if is active: the horizon curve it is compared against.
@@ -125,10 +144,71 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     if (source) request(source, days, model);
   }, [source, days, model, request]);
 
+  // The hedge strip follows the strategy on screen: asked for on the same
+  // grid as its analysis, so each candidate's change lines up with the curve.
+  useEffect(() => {
+    const ask = ipc.hedge;
+    if (!ask || !analysis || !source) {
+      setHedge(null);
+      return;
+    }
+    let current = true;
+    ask({
+      source,
+      grid: Array.from(analysis.curves.grid),
+      cost: HEDGE_COST,
+      riskAversion: HEDGE_RISK_AVERSION,
+      spotVolPerDollar: SPOT_VOL_PER_DOLLAR,
+      hardToBorrow: false,
+    }).then(
+      (answer) => {
+        if (current) setHedge(answer);
+      },
+      () => {
+        if (current) setHedge(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ipc, analysis, source]);
+
+  // A new strategy closes the explorer and any selection.
+  useEffect(() => {
+    setSelected(null);
+    setExplorerOpen(false);
+  }, [source]);
+
+  const onSelectCandidate = useCallback(
+    (index: number | null) => {
+      setSelected(index);
+      const trades = index !== null ? hedge?.candidates[index]?.trades : undefined;
+      if (trades && trading) {
+        // Pre-filled, in the draft state: review is still yours to do.
+        setTicketTrades(trades);
+        setTicketOpen(true);
+      }
+    },
+    [hedge, trading],
+  );
+
   if (!fixture) {
     return <main className="app loading">{error ? <p role="alert">{error}</p> : "Loading…"}</main>;
   }
   const view = analysis?.view ?? null;
+  // The selected adjustment: the current horizon curve as the ghost, and
+  // the curve after it.
+  const choice = selected !== null ? hedge?.candidates[selected] : undefined;
+  const selection =
+    choice && analysis
+      ? {
+          ghost: { grid: analysis.curves.grid, values: analysis.curves.horizon },
+          candidate: {
+            grid: analysis.curves.grid,
+            values: analysis.curves.horizon.map((v, i) => v + (choice.change[i] ?? 0)),
+          },
+        }
+      : undefined;
   return (
     <main className="app">
       <TopBar state={account} onEnableLive={onEnableLive} />
@@ -146,7 +226,24 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         onPreset={onPreset}
         draft={draft}
         onClearDraft={clearDraft}
-        onReview={trading && source ? () => setTicketOpen(true) : undefined}
+        onReview={
+          trading && source
+            ? () => {
+                setTicketTrades(undefined);
+                setTicketOpen(true);
+              }
+            : undefined
+        }
+      />
+      <HedgeStrip
+        view={hedge}
+        explorerOpen={explorerOpen}
+        onSuggest={() => {
+          setExplorerOpen((open) => !open);
+          setSelected(null);
+        }}
+        selected={selected}
+        onSelect={onSelectCandidate}
       />
       <div className="workspace">
         <section className="chart-panel" aria-label="Risk profile">
@@ -155,7 +252,11 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
               {error}
             </p>
           )}
-          <ChartPanel analysis={analysis} ghost={ghost} />
+          <ChartPanel
+            analysis={analysis}
+            ghost={selection?.ghost ?? ghost}
+            candidate={selection?.candidate}
+          />
           <DateControl
             days={days}
             view={view}
@@ -170,9 +271,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       {chainOpen && <ChainDrawer ipc={ipc} onLeg={onLeg} onClose={() => setChainOpen(false)} />}
       {trading && source && ticketOpen && (
         <Ticket
-          key={JSON.stringify(source)}
+          key={JSON.stringify([source, ticketTrades])}
           trading={trading}
           source={source}
+          trades={ticketTrades}
           onClose={() => setTicketOpen(false)}
         />
       )}

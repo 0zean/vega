@@ -30,15 +30,15 @@ use vega_analytics::payoff::ExpiryPayoff;
 use vega_app::ports::{Clock, OrderGateway};
 use vega_app::tickets;
 use vega_domain::{
-    ChainSnapshot, Decimal, Environment, Intent, Money, OrderDraft, OrderState, OrderTracker,
-    OrderUpdate, Permissions, ReviewId, ReviewedOrder, RiskSummary, Side, Strategy, SubmittedOrder,
-    Timestamp,
+    ChainSnapshot, Decimal, Environment, Instrument, Intent, Money, OccSymbol, OrderDraft,
+    OrderState, OrderTracker, OrderUpdate, Permissions, ReviewId, ReviewedOrder, RiskSummary, Side,
+    Strategy, SubmittedOrder, Timestamp,
 };
 
 use crate::commands::{Shell, resolve};
 use crate::dto::{
-    AnalysisSource, AnalyzeRequest, IpcError, ModelRequest, OrderStatusView, ReviewedView,
-    SubmittedView, TicketLegView, TicketRequest, TicketView,
+    AnalysisSource, AnalyzeRequest, IpcError, MaxLossView, ModelRequest, OrderStatusView,
+    ReviewedView, SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 
 /// What must be sent to enable live trading for the session.
@@ -145,7 +145,10 @@ pub fn ticket<K: Clock, A>(
 
 fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Built, IpcError> {
     let (strategy, chain) = strategy_and_chain(shell, &request.source)?;
-    let draft = OrderDraft::open(&strategy);
+    let draft = match &request.trades {
+        None => OrderDraft::open(&strategy),
+        Some(trades) => trade_draft(&strategy, &chain, trades)?,
+    };
     let prices = tickets::prices(&draft, &chain).map_err(|e| invalid(e.to_string()))?;
     let limit = match request.limit.as_deref().map(str::trim) {
         None | Some("") => to_cent(prices.mid),
@@ -161,8 +164,11 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         draft.validate(&permissions).err().map(|e| e.to_string())
     };
     let estimate = buying_power::estimate(&draft, &permissions).ok();
-    let (max_loss, max_loss_is_bound) =
-        max_loss(&strategy, &draft, limit, estimate.map(|e| e.amount()));
+    let (max_loss, max_loss_view) = if request.trades.is_some() {
+        (None, MaxLossView::NotShown)
+    } else {
+        max_loss(&strategy, &draft, limit, estimate.map(|e| e.amount()))
+    };
     let view = TicketView {
         underlying: draft.underlying().to_string(),
         legs: draft
@@ -188,8 +194,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         limit: limit.to_string(),
         warning: tickets::limit_warning(limit, &prices).map(|w| w.to_string()),
         buying_power: estimate.map(|e| e.amount().to_string()),
-        max_loss: max_loss.map(|m| m.to_string()),
-        max_loss_is_bound,
+        max_loss: max_loss_view,
         problem,
         environment: shell.environment().into(),
     };
@@ -224,12 +229,70 @@ fn max_loss(
     draft: &OrderDraft,
     limit: Decimal,
     estimate: Option<Money>,
-) -> (Option<Money>, bool) {
+) -> (Option<Money>, MaxLossView) {
     let cost = Money::new(limit * Decimal::from(draft.quantity()) * Decimal::ONE_HUNDRED);
-    match ExpiryPayoff::new(strategy, cost) {
+    let (amount, bound) = match ExpiryPayoff::new(strategy, cost) {
         Ok(payoff) => (payoff.max_loss().amount().map(|loss| -loss), false),
         Err(_) => (estimate, true),
+    };
+    let view = match (amount, bound) {
+        (None, _) => MaxLossView::Unbounded,
+        (Some(m), false) => MaxLossView::Exact {
+            amount: m.to_string(),
+        },
+        (Some(m), true) => MaxLossView::Bound {
+            amount: m.to_string(),
+        },
+    };
+    (amount, view)
+}
+
+/// An order of `trades` against `position`, held: each option symbol must
+/// be in the chain; a leg that reduces a holding closes it.
+fn trade_draft(
+    position: &Strategy,
+    chain: &ChainSnapshot,
+    trades: &[TradeRequest],
+) -> Result<OrderDraft, IpcError> {
+    if trades.is_empty() {
+        return Err(invalid("there is nothing to trade"));
     }
+    let underlying = position.underlying().clone();
+    let mut legs = Vec::with_capacity(trades.len());
+    for trade in trades {
+        if trade.quantity == 0 {
+            return Err(invalid(format!(
+                "{}: a trade needs a quantity",
+                trade.symbol
+            )));
+        }
+        let instrument = if trade.symbol.trim() == underlying.as_str() {
+            Instrument::Shares(underlying.clone())
+        } else {
+            let symbol = OccSymbol::parse(trade.symbol.trim())
+                .map_err(|e| invalid(format!("{}: {e}", trade.symbol)))?;
+            let row = chain
+                .get(symbol.expiry(), symbol.strike(), symbol.right())
+                .filter(|row| row.contract.underlying == underlying)
+                .ok_or_else(|| invalid(format!("{symbol} is not in the chain")))?;
+            Instrument::Option(row.contract.clone())
+        };
+        let n = i64::from(trade.quantity);
+        let held: i64 = position
+            .legs()
+            .iter()
+            .filter(|l| l.instrument == instrument)
+            .map(|l| i64::from(l.quantity.get()))
+            .sum();
+        let intent = if held != 0 && held.signum() != n.signum() && n.abs() <= held.abs() {
+            Intent::Close
+        } else {
+            Intent::Open
+        };
+        let side = if n > 0 { Side::Buy } else { Side::Sell };
+        legs.push((instrument, side, intent, n.unsigned_abs()));
+    }
+    Ok(OrderDraft::of_counts(underlying, legs).with_holding(position))
 }
 
 fn symbol_of(instrument: &vega_domain::Instrument) -> String {
@@ -243,7 +306,7 @@ fn symbol_of(instrument: &vega_domain::Instrument) -> String {
     }
 }
 
-fn strategy_and_chain<K: Clock, A>(
+pub(crate) fn strategy_and_chain<K: Clock, A>(
     shell: &Shell<K, A>,
     source: &AnalysisSource,
 ) -> Result<(Strategy, std::sync::Arc<ChainSnapshot>), IpcError> {
