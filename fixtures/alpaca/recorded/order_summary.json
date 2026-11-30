@@ -1,0 +1,28 @@
+{
+  "feed": "opra",
+  "limit_price": "1.94",
+  "message": null,
+  "net_mid": "3.88",
+  "quotes": [
+    {
+      "ask": "1.66",
+      "at": "2026-11-30T17:43:26.193668947+00:00",
+      "bid": "1.36",
+      "symbol": "UVXY261218C00025000"
+    },
+    {
+      "ask": "2.5",
+      "at": "2026-11-30T17:43:36.019420025+00:00",
+      "bid": "2.1",
+      "symbol": "UVXY270115C00030000"
+    }
+  ],
+  "statuses": [
+    "pending_new",
+    "new",
+    "canceled"
+  ],
+  "submit_http_status": 200,
+  "submitted_at": "2026-11-30T17:43:38.142038400+00:00",
+  "verdict": "accepted"
+}

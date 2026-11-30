@@ -3,9 +3,10 @@
 //! `cargo run -p vega-alpaca --example calendar_order -- --submit`. Check
 //! numbers refer to docs/PLAN.md.
 //!
-//! The two checks on the recorded order are ignored until the probe has
-//! run. The rest check the order the probe sends and how it watches and
-//! cancels it, against a scripted server on Tokio's paused clock.
+//! The two checks on the recorded order read what the account owner's run
+//! saved on 2026-11-30. The rest check the order the probe sends and how it
+//! watches and cancels it, against a scripted server on Tokio's paused
+//! clock.
 
 use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
@@ -323,7 +324,6 @@ fn read_json(name: &str) -> Value {
 }
 
 #[test]
-#[ignore = "needs the M1-11 order, submitted by the account owner"]
 fn m1_11_the_recorded_order_is_saved_redacted_and_not_left_open() {
     let request = read_json("order_request.json");
     let replies = read_json("order_replies.json");
@@ -357,7 +357,6 @@ fn m1_11_the_recorded_order_is_saved_redacted_and_not_left_open() {
 }
 
 #[test]
-#[ignore = "needs the M1-11 order, submitted by the account owner"]
 fn m1_11_a_rejection_adds_sequenced_entry_to_the_board_before_m4() {
     let summary = read_json("order_summary.json");
     let plan =

@@ -35,5 +35,5 @@ tauri-build = { version = "2.7.6", features = [] }
 
 [dev-dependencies]
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt", "macros"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync"] }
 vega-testkit = { path = "../../../crates/vega-testkit" }

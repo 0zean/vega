@@ -12,13 +12,16 @@ use serde_json::Value;
 use url::Url;
 use vega_domain::OccSymbol;
 
-use crate::http::{HttpRequest, HttpResponse, Transport, TransportError};
+use crate::http::{HttpRequest, HttpResponse, Method, Transport, TransportError};
 
-/// One response, as it came back.
+/// One response, as it came back, with the request it answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Recorded {
-    /// The request's URL. Keys travel in headers, so it holds none.
+    /// The request's method, URL and body. Keys travel in headers, so none
+    /// of these holds one.
+    pub method: Method,
     pub url: Url,
+    pub request_body: Option<String>,
     pub status: u16,
     pub body: String,
 }
@@ -65,10 +68,13 @@ impl<T: Transport> RecordingTransport<T> {
 
 impl<T: Transport> Transport for RecordingTransport<T> {
     async fn send(&self, request: HttpRequest) -> Result<HttpResponse, TransportError> {
-        let url = request.url.clone();
+        let (method, url, request_body) =
+            (request.method, request.url.clone(), request.body.clone());
         let response = self.inner.send(request).await?;
         self.recordings.push(Recorded {
+            method,
             url,
+            request_body,
             status: response.status,
             body: response.body.clone(),
         });

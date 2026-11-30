@@ -45,6 +45,16 @@ order sent), `order_replies.json` (every reply: submit, each look, the
 cancel) and `order_summary.json` (the verdict, the statuses seen, the quotes
 and the limit). Order ids and client order ids are replaced at every depth.
 
+The M4-10 probe (`cargo run -p vega-desktop --example round_trip --
+--submit`, run by the account owner) sends F4 through the desktop shell's
+own order path and adds `round_trip_request.json` (the body sent),
+`round_trip_replies.json` (every call to the order endpoints, request and
+reply), `round_trip_events.json` (every trading-stream message) and
+`round_trip_summary.json` (the verdict, the events seen, the ticket, its
+buying-power estimate and the account's options buying power before and
+after). Order ids are replaced as above. Recorded file names that are not
+an upper-case ticker are never read as market-data recordings by M1-10.
+
 `order_f4.json` (plan unit M4-03) is the `POST /v2/orders` body for F4
 reviewed at a 1.14 debit under review id 1, written from Alpaca's documented
 order fields and the M1-11 probe's body. M4-10 confirms the names against

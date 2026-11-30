@@ -53,6 +53,8 @@ pub struct TradeStream<C> {
     keys: Credentials,
     config: StreamConfig,
     stats: Arc<StreamStats>,
+    /// Every JSON message received, passed on as it came, for recording.
+    tap: Option<mpsc::UnboundedSender<Value>>,
 }
 
 impl<C> fmt::Debug for TradeStream<C> {
@@ -72,7 +74,16 @@ impl<C: Connector> TradeStream<C> {
             keys,
             config,
             stats: Arc::default(),
+            tap: None,
         }
+    }
+
+    /// The same stream, also handing every JSON message it receives,
+    /// control messages included, to `tap` as it came: how a probe records
+    /// Alpaca's own payloads (M4-10). Messages carry no keys.
+    pub fn with_tap(mut self, tap: mpsc::UnboundedSender<Value>) -> Self {
+        self.tap = Some(tap);
+        self
     }
 
     pub fn stats(&self) -> Arc<StreamStats> {
@@ -208,8 +219,13 @@ impl<C: Connector> TradeStream<C> {
             }
             Some(Ok(_)) => return Some(None),
         };
-        match serde_json::from_slice(&bytes) {
-            Ok(value) => Some(Some(value)),
+        match serde_json::from_slice::<Value>(&bytes) {
+            Ok(value) => {
+                if let Some(tap) = &self.tap {
+                    let _ = tap.send(value.clone());
+                }
+                Some(Some(value))
+            }
             Err(_) => {
                 self.stats.count_malformed();
                 Some(None)

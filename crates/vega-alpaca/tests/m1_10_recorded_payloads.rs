@@ -85,6 +85,14 @@ fn recordings() -> Vec<Recording> {
         .iter()
         .filter_map(|(name, text)| {
             let underlying = name.strip_suffix("_summary.json")?;
+            // Recordings are named by ticker, in capitals; the order probes'
+            // files (`order_summary.json`, M1-11) share the folder.
+            if !underlying
+                .chars()
+                .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '.')
+            {
+                return None;
+            }
             let stock = files
                 .iter()
                 .find(|(n, _)| *n == format!("{underlying}_stock_snapshot.json"))
