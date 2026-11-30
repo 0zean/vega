@@ -1,0 +1,26 @@
+{
+  "buying_power_after": "197634",
+  "buying_power_before": "200000",
+  "events": [
+    "pending_new",
+    "new",
+    "canceled"
+  ],
+  "feed": "opra",
+  "message": null,
+  "options_buying_power_after": "98817",
+  "options_buying_power_before": "100000",
+  "options_buying_power_change": "-1183",
+  "order_placed": true,
+  "submitted_at": "2026-11-30T18:00:08.203411300+00:00",
+  "ticket": {
+    "buying_power_estimate": "1183.00",
+    "limit": "1.83",
+    "mid": "3.67",
+    "natural": "4.51",
+    "opposite": "2.83",
+    "problem": null,
+    "warning": null
+  },
+  "verdict": "accepted"
+}

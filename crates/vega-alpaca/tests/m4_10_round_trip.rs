@@ -2,10 +2,10 @@
 //! `cargo run -p vega-desktop --example round_trip -- --submit`. Check
 //! numbers refer to docs/PLAN.md.
 //!
-//! The checks read what the run saves to `fixtures/alpaca/recorded/`, so
-//! they are ignored until it has run; then they confirm or correct, against
-//! Alpaca's real payloads, the order body M4-03 writes and the trade-stream
-//! fields M4-04 reads.
+//! The checks read what the account owner's run saved to
+//! `fixtures/alpaca/recorded/` on 2026-11-30, and confirm against Alpaca's
+//! real payloads the order body M4-03 writes and the trade-stream fields
+//! M4-04 reads.
 
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
@@ -37,7 +37,6 @@ fn keys(value: &Value) -> BTreeSet<String> {
 // Check 1
 
 #[test]
-#[ignore = "needs the M4-10 round trip, run by the account owner"]
 fn m4_10_the_order_reached_new_and_then_canceled() {
     let summary = read("round_trip_summary.json");
     assert_eq!(summary["verdict"], "accepted", "{summary}");
@@ -62,7 +61,6 @@ fn m4_10_the_order_reached_new_and_then_canceled() {
 // Check 2
 
 #[test]
-#[ignore = "needs the M4-10 round trip, run by the account owner"]
 fn m4_10_recorded_payloads_confirm_the_field_names() {
     // The body sent has M4-03's fields, top level and per leg, as the
     // hand-written golden does.
@@ -127,7 +125,6 @@ fn m4_10_recorded_payloads_confirm_the_field_names() {
 // Check 3
 
 #[test]
-#[ignore = "needs the M4-10 round trip, run by the account owner"]
 fn m4_10_the_buying_power_estimate_and_the_actual_change_are_recorded() {
     let summary = read("round_trip_summary.json");
     let estimate = summary["ticket"]["buying_power_estimate"].as_str();
