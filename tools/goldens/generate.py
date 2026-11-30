@@ -899,6 +899,45 @@ def adjustments_f4():
     }
 
 
+# --- M6-04: journal calibration ------------------------------------------
+
+# Thirty closed trades as (POP shown at entry, closed with a profit), written
+# by hand to spread across seven bins, with a bin edge (0.70) and 1.00.
+JOURNAL = [
+    ("0.62", True), ("0.71", True), ("0.55", False), ("0.83", True), ("0.68", False),
+    ("0.74", True), ("0.41", False), ("0.66", True), ("0.90", True), ("0.58", True),
+    ("0.77", False), ("0.35", False), ("0.81", True), ("0.69", True), ("0.52", False),
+    ("0.70", True), ("0.63", False), ("0.86", True), ("0.47", True), ("0.75", True),
+    ("0.60", False), ("0.92", True), ("0.57", False), ("0.79", True), ("0.44", False),
+    ("1.00", True), ("0.65", True), ("0.73", False), ("0.88", True), ("0.54", True),
+]
+
+
+def journal_calibration():
+    """M6-04 check 2: the Brier score and calibration rows of JOURNAL, in
+    exact rational arithmetic. Bins have width 0.1, the last including 1."""
+    from fractions import Fraction
+
+    entries = [(Fraction(Decimal(p)), won) for p, won in JOURNAL]
+    brier = sum((p - (1 if won else 0)) ** 2 for p, won in entries) / len(entries)
+    bins = {}
+    for p, won in entries:
+        bins.setdefault(min(int(p * 10), 9), []).append((p, won))
+    rows = [
+        {
+            "predicted": float(sum(p for p, _ in group) / len(group)),
+            "realised": float(Fraction(sum(1 for _, won in group if won), len(group))),
+            "count": len(group),
+        }
+        for _, group in sorted(bins.items())
+    ]
+    return {
+        "entries": [{"pop": float(Decimal(p)), "won": won} for p, won in JOURNAL],
+        "brier": float(brier),
+        "rows": rows,
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -934,6 +973,7 @@ def anchors():
         "m3_09": p50_short_put_spread(),
         "m5_01": scenario_grid_f4(),
         "m5_04": adjustments_f4(),
+        "m6_04": journal_calibration(),
     }
 
 

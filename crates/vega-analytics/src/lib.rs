@@ -18,6 +18,7 @@ pub mod historical;
 pub mod history;
 pub mod implied;
 pub mod iv_history;
+pub mod journal;
 pub mod market;
 pub mod multi_expiry;
 pub mod p50;
