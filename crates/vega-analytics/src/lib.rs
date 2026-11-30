@@ -10,6 +10,7 @@ pub mod backtest;
 pub mod band;
 pub mod baseline;
 pub mod buying_power;
+pub mod calibrated;
 pub mod distribution;
 pub mod dynamics;
 pub mod forward;
