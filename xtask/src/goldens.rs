@@ -181,7 +181,8 @@ mod tests {
                 "chains/test_synthetic.json",
                 "chains/uvxy_synthetic.json",
                 ANCHORS,
-                "goldens/essvi_noisy.json"
+                "goldens/essvi_noisy.json",
+                "goldens/etp_synthetic.json"
             ]
         );
         assert_eq!(

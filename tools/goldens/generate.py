@@ -938,6 +938,67 @@ def journal_calibration():
     }
 
 
+# --- M6-06: L4 fitted to seeded synthetic data ---------------------------
+
+ETP_TRUE = {
+    "spot": 50.0,
+    "decay": -1.5,
+    "vol": 0.85,
+    "reversion": 6.0,
+    "jump_rate": 8.0,
+    "jump_mean": 0.20,
+}
+ETP_DAYS = 5040
+ETP_SEED = 606
+# Four times the RMS error of the Rust fit over 40 seeded 20-year series of
+# this model (measured 2026-11-30): absolute for decay, relative otherwise.
+ETP_TOLERANCE = {
+    "decay": 0.04,
+    "vol": 0.06,
+    "reversion": 0.65,
+    "jump_rate": 0.65,
+    "jump_mean": 0.60,
+}
+
+
+def etp_synthetic():
+    """M6-06 check 4: twenty years of daily log prices from L4, simulated
+    here, independently of the Rust simulator. The log price is a decaying
+    trend plus a deviation y that reverts at rate kappa, with exponential
+    upward jumps arriving at rate lambda, compensated so the mean log
+    return is decay per year. Each day's diffusion step is the exact OU
+    one; normals from stream 0 of the seed, jump draws from stream 1."""
+    t = ETP_TRUE
+    dt = 1.0 / 252.0
+    k, lam, eta = t["reversion"], t["jump_rate"], t["jump_mean"]
+    keep = math.exp(-k * dt)
+    sd = math.sqrt((1.0 - math.exp(-2.0 * k * dt)) / (2.0 * k))
+    normals, jumps = Normals(ETP_SEED, 0), Normals(ETP_SEED, 1)
+    x, y = math.log(t["spot"]), 0.0
+    logs = [x]
+    for _ in range(ETP_DAYS):
+        z = normals.next()
+        u = jumps.uniform()
+        count, p = 0, math.exp(-lam * dt)
+        cumulative = p
+        while u > cumulative:
+            count += 1
+            p *= lam * dt / count
+            cumulative += p
+        jump = sum(-eta * math.log(jumps.uniform()) for _ in range(count))
+        dy = y * (keep - 1.0) + t["vol"] * sd * z + (jump - lam * eta * dt)
+        y += dy
+        x += t["decay"] * dt + dy
+        logs.append(x)
+    return {
+        "true": ETP_TRUE,
+        "tolerance": ETP_TOLERANCE,
+        "dt": dt,
+        "seed": ETP_SEED,
+        "log_prices": logs,
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -1008,6 +1069,7 @@ def generate(out: Path) -> list[str]:
         ),
         "goldens/anchors.json": anchors(),
         "goldens/essvi_noisy.json": essvi_noisy(),
+        "goldens/etp_synthetic.json": etp_synthetic(),
     }
     for relative, value in files.items():
         write_json(out / relative, value)
