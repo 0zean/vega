@@ -746,6 +746,36 @@ def p50_short_put_spread():
     }
 
 
+def scenario_grid_f4():
+    """M5-01 check 2: F4 valued today across spot -20% to +20% in 5% steps
+    and IV shocks of -15, 0 and +15 points at the 30-day tenor, each leg's
+    vol moved by the shock times sqrt(30 / its days to expiry)."""
+    spot, rate, vol = UVXY_SPOT, UVXY_RATE, UVXY_VOL
+    days_dec = (UVXY_DEC - UVXY_AS_OF).days
+    days_jan = (UVXY_JAN - UVXY_AS_OF).days
+    moves = [i / 20.0 for i in range(-4, 5)]
+    shocks = [-0.15, 0.0, 0.15]
+    spots = [spot * (1.0 + m) for m in moves]
+
+    def value(s, shock):
+        v_dec = vol + shock * math.sqrt(30.0 / days_dec)
+        v_jan = vol + shock * math.sqrt(30.0 / days_jan)
+        longs = 3.0 * bs_price(s, 30.0, rate, 0.0, v_jan, T_JAN, True)
+        shorts = 2.0 * bs_price(s, 25.0, rate, 0.0, v_dec, T_DEC, True)
+        return (longs - shorts) * MULTIPLIER
+
+    return {
+        "spot_moves": moves,
+        "iv_shocks": shocks,
+        "spots": spots,
+        "values": {
+            name: [value(s, shock) for s in spots]
+            for name, shock in zip(["iv_minus_15", "iv_0", "iv_plus_15"], shocks)
+        },
+        "current": value(spot, 0.0),
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -779,6 +809,7 @@ def anchors():
         "m3_06": fhs_bootstrap(),
         "m3_08": path_statistics(),
         "m3_09": p50_short_put_spread(),
+        "m5_01": scenario_grid_f4(),
     }
 
 

@@ -134,6 +134,7 @@ impl<'a, P: Pricer> MultiExpiryProfile<'a, P> {
             profile: self,
             horizon,
             shift: 0.0,
+            tenor_shock: 0.0,
         })
     }
 }
@@ -144,6 +145,8 @@ pub struct Horizon<'p, P> {
     profile: &'p MultiExpiryProfile<'p, P>,
     horizon: NaiveDate,
     shift: f64,
+    /// A vol shock at the 30-day tenor, scaled to each surviving leg.
+    tenor_shock: f64,
 }
 
 impl<P> Clone for Horizon<'_, P> {
@@ -170,6 +173,22 @@ impl<P: Pricer> Horizon<'_, P> {
             shift: self.shift + by,
             ..*self
         }
+    }
+
+    /// The same horizon with surviving vols moved by `shock` at the 30-day
+    /// tenor, each leg's by `shock · √(30 / days to its expiry)`: front
+    /// vols move more than back ones, as they do when vol spikes.
+    pub fn tenor_shocked(&self, shock: f64) -> Self {
+        Self {
+            tenor_shock: self.tenor_shock + shock,
+            ..*self
+        }
+    }
+
+    /// What the position is worth if the underlying is at `spot` on the
+    /// horizon date: its profit and loss plus what it cost.
+    pub fn value_at(&self, spot: f64) -> f64 {
+        self.pnl_at(spot) + self.profile.cost
     }
 
     /// The band's two edges: surviving vols `width` lower and higher.
@@ -310,7 +329,9 @@ impl<P: Pricer> Horizon<'_, P> {
                     spot,
                     at: self.horizon,
                 };
-                let vol = market.dynamics.vol(&query, market.vols).vol + self.shift;
+                let vol = market.dynamics.vol(&query, market.vols).vol
+                    + self.shift
+                    + self.tenor_shock * (TENOR_WEIGHT_DAYS / days as f64).sqrt();
                 State::Live {
                     terms: OptionTerms {
                         right,
