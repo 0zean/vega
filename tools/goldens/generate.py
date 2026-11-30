@@ -776,6 +776,129 @@ def scenario_grid_f4():
     }
 
 
+def adjustments_f4():
+    """M5-04 checks 1, 3 and 5: the adjustment candidates for F4 on F3,
+    costed at mid +/- 0.5 half-spread (shares around spot with a $0.01
+    half-spread), and ranked by CVaR removed per dollar of friction.
+
+    Adjusted delta is M5-02's with c = 0.02 per $ scaled by tenor. Risk is
+    each resulting position's P&L from its model value today to the Dec
+    expiry, over lognormal terminal prices: path i's draw is the first
+    normal of stream i under the seed. CVaR is the mean of the worst
+    ceil((1 - 0.95) n) outcomes."""
+    spot, rate, vol = UVXY_SPOT, UVXY_RATE, UVXY_VOL
+    chain = synthetic_chain(
+        "UVXY", UVXY_AS_OF, Decimal("23.41"), UVXY_RATE, 0.0, UVXY_VOL, [UVXY_DEC, UVXY_JAN], range(10, 51)
+    )
+    quotes = {c["symbol"]: (Decimal(c["bid"]), Decimal(c["ask"])) for c in chain["contracts"]}
+    dec, jan = UVXY_DEC, UVXY_JAN
+    expiry_years = {dec: T_DEC, jan: T_JAN}
+    sym = lambda expiry, strike: occ_symbol("UVXY", expiry, True, strike)
+
+    # Adjusted delta: Black-Scholes plus each expiry's vega times c scaled.
+    g_dec = bs_greeks(spot, 25.0, rate, 0.0, vol, T_DEC, True)
+    g_jan = bs_greeks(spot, 30.0, rate, 0.0, vol, T_JAN, True)
+    delta = (3.0 * g_jan["delta"] - 2.0 * g_dec["delta"]) * MULTIPLIER
+    vega_dec, vega_jan = -2.0 * g_dec["vega"], 3.0 * g_jan["vega"]
+    c = 0.02
+    adjusted = delta + 100.0 * c * (
+        vega_dec * math.sqrt(30.0 / (dec - UVXY_AS_OF).days)
+        + vega_jan * math.sqrt(30.0 / (jan - UVXY_AS_OF).days)
+    )
+    shares = -round(adjusted)
+
+    # Positions are {instrument: quantity}; an option is (expiry, strike).
+    position = {(dec, 25): -2, (jan, 30): 3}
+    candidates = [
+        ("shares", {"UVXY": shares}),
+        ("roll_down", {(dec, 25): 2, (dec, 24): -2}),
+        ("roll_up", {(dec, 25): 2, (dec, 26): -2}),
+        ("add_long", {(jan, 30): 1}),
+        ("remove_long", {(jan, 30): -1}),
+        ("close_half", {(dec, 25): 1, (jan, 30): -1}),
+        ("close_all", {(dec, 25): 2, (jan, 30): -3}),
+    ]
+
+    fill, share_half = Decimal("0.5"), Decimal("0.01")
+
+    def cost(trades):
+        cash = at_mid = Decimal(0)
+        for instrument, n in trades.items():
+            if instrument == "UVXY":
+                mid, half, size = Decimal("23.41"), share_half, Decimal(n)
+            else:
+                bid, ask = quotes[sym(*instrument)]
+                mid, half, size = (bid + ask) / 2, (ask - bid) / 2, Decimal(n) * MULTIPLIER
+            price = mid + fill * half if n > 0 else mid - fill * half
+            cash += size * price
+            at_mid += size * mid
+        return cash, cash - at_mid
+
+    def after(trades):
+        result = dict(position)
+        for instrument, n in trades.items():
+            result[instrument] = result.get(instrument, 0) + n
+        return {k: v for k, v in result.items() if v != 0}
+
+    def value(holding, s, horizon):
+        total = 0.0
+        for instrument, n in holding.items():
+            if instrument == "UVXY":
+                total += n * s
+                continue
+            expiry, strike = instrument
+            if horizon:
+                left = (expiry - dec).days / 365.0
+                worth = max(s - strike, 0.0) if left == 0 else bs_price(s, strike, rate, 0.0, vol, left, True)
+            else:
+                worth = bs_price(s, strike, rate, 0.0, vol, expiry_years[expiry], True)
+            total += n * MULTIPLIER * worth
+        return total
+
+    seed, paths, level = 20261130, 20000, 0.95
+    drift, scale = (rate - 0.5 * vol * vol) * T_DEC, vol * math.sqrt(T_DEC)
+    terminals = [spot * math.exp(drift + scale * Normals(seed, i).next()) for i in range(paths)]
+
+    def risk(holding):
+        if not holding:
+            return 0.0, 0.0
+        now = value(holding, spot, False)
+        pnl = [value(holding, s, True) - now for s in terminals]
+        mean = sum(pnl) / len(pnl)
+        variance = sum((x - mean) ** 2 for x in pnl) / len(pnl)
+        k = min(max(math.ceil((1.0 - level) * len(pnl)), 1), len(pnl))
+        tail = sorted(pnl)[:k]
+        return sum(tail) / k, variance
+
+    before, _ = risk(position)
+    rows = []
+    for kind, trades in candidates:
+        cash, friction = cost(trades)
+        cvar, variance = risk(after(trades))
+        reduction = cvar - before
+        rows.append(
+            {
+                "kind": kind,
+                "trades": [[k if k == "UVXY" else sym(*k), n] for k, n in trades.items()],
+                "cash": str(cash.normalize()),
+                "friction": str(friction.normalize()),
+                "cvar": cvar,
+                "variance": variance,
+                "per_dollar": reduction / float(friction),
+            }
+        )
+    ranked = sorted(range(len(rows)), key=lambda i: -rows[i]["per_dollar"])
+    return {
+        "adjusted_delta": adjusted,
+        "seed": seed,
+        "paths": paths,
+        "level": level,
+        "cvar_before": before,
+        "candidates": rows,
+        "ranking": [rows[i]["kind"] for i in ranked],
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -810,6 +933,7 @@ def anchors():
         "m3_08": path_statistics(),
         "m3_09": p50_short_put_spread(),
         "m5_01": scenario_grid_f4(),
+        "m5_04": adjustments_f4(),
     }
 
 

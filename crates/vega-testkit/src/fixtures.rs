@@ -170,6 +170,11 @@ impl Anchors {
             .collect()
     }
 
+    /// The raw JSON at a dotted path, for anchors that are lists of records.
+    pub fn value(&self, path: &str) -> &serde_json::Value {
+        self.at(path)
+    }
+
     fn at(&self, path: &str) -> &serde_json::Value {
         path.split('.').fold(&self.0, |value, key| {
             value
