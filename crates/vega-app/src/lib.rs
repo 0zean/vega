@@ -6,6 +6,7 @@ pub mod analysis;
 pub mod chain;
 pub mod market;
 pub mod ports;
+pub mod reconcile;
 pub mod secrets;
 pub mod service;
 

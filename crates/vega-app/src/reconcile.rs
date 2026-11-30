@@ -1,0 +1,348 @@
+//! Account activities folded into the positions Vega holds (docs/DESIGN.md
+//! sections 8 and 9).
+//!
+//! Assignment, exercise and expiry never reach the trade stream: Alpaca
+//! reports them only as account activities, polled over REST, and in paper
+//! only the next day. A [`Book`] holds what the journal says is open, per
+//! strategy and leg with its cost, and [`Book::reconcile`] applies each
+//! activity once:
+//!
+//! - **Assignment** of k short contracts removes them and books the shares
+//!   they deliver at the strike: a short call delivers −100k shares, a
+//!   short put +100k.
+//! - **Exercise** of k long contracts does the same from the long side: a
+//!   call +100k shares, a put −100k.
+//! - **Expiry** removes the contract wherever it is held.
+//!
+//! A removed option realises its premium: what it cost to open, with the
+//! sign reversed, so a short realises its credit and a long loses its
+//! debit. The shares join the strategy the option was in, costed at the
+//! strike. They are made from the contract's own terms rather than from
+//! the share trade (`OPTRD`) Alpaca posts beside the event, which is
+//! acknowledged and otherwise ignored, so an event and its trade are never
+//! counted twice.
+//!
+//! Each activity is applied once, by id: reconciling the same activities
+//! again changes nothing. One that names a contract the book does not hold,
+//! or an adjusted contract whose delivery cannot be read from its terms, is
+//! left unmatched and not marked applied, so it is tried again next time.
+
+use std::collections::BTreeSet;
+
+use vega_domain::{
+    Contract, Decimal, Deliverable, Instrument, Money, NaiveDate, OccSymbol, Right, Symbol,
+};
+
+/// Which strategy a holding belongs to: the journal's id, or `None` when
+/// ungrouped.
+pub type StrategyKey = Option<i64>;
+
+/// What an activity records.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ActivityKind {
+    /// `OPASN`: short contracts assigned.
+    Assignment,
+    /// Long contracts exercised. Alpaca's API reference and example payload
+    /// spell it `OPEXC`; its account-activities guide says `OPXRC`.
+    Exercise,
+    /// `OPEXP`: contracts expired.
+    Expiry,
+    /// `OPTRD`: the share trade an exercise or assignment creates.
+    ShareTrade,
+}
+
+impl ActivityKind {
+    /// The kind for Alpaca's activity code, `None` for codes that are not
+    /// option events.
+    pub fn from_code(code: &str) -> Option<Self> {
+        match code {
+            "OPASN" => Some(Self::Assignment),
+            "OPEXC" | "OPXRC" => Some(Self::Exercise),
+            "OPEXP" => Some(Self::Expiry),
+            "OPTRD" => Some(Self::ShareTrade),
+            _ => None,
+        }
+    }
+}
+
+/// One account activity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Activity {
+    /// Alpaca's id, unique per activity.
+    pub id: String,
+    pub kind: ActivityKind,
+    pub date: NaiveDate,
+    /// The OCC option symbol, or the underlying for a share trade.
+    pub symbol: String,
+    /// Contracts (or shares). Only the size is used: whether a holding is
+    /// long or short decides the direction, since Alpaca states no sign
+    /// convention.
+    pub qty: Decimal,
+}
+
+/// An open position in one instrument within one strategy.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Holding {
+    pub strategy: StrategyKey,
+    pub instrument: Instrument,
+    /// Contracts or shares, negative when short.
+    pub quantity: i64,
+    /// Cash paid to open it, negative for a credit received.
+    pub cost: Money,
+}
+
+/// Why an option left the book.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Cause {
+    Assigned,
+    Exercised,
+    Expired,
+}
+
+/// Profit or loss made final by an activity.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Realised {
+    pub activity_id: String,
+    pub date: NaiveDate,
+    pub strategy: StrategyKey,
+    pub contract: Contract,
+    /// Contracts removed, signed as they were held.
+    pub quantity: i64,
+    pub cause: Cause,
+    pub amount: Money,
+}
+
+/// What one reconciliation did.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Reconciliation {
+    /// Activities applied now, in the order applied.
+    pub applied: Vec<String>,
+    /// Activities that matched nothing held; they will be tried again.
+    pub unmatched: Vec<String>,
+    pub realised: Vec<Realised>,
+}
+
+impl Reconciliation {
+    pub fn changed(&self) -> bool {
+        !self.applied.is_empty()
+    }
+}
+
+/// The positions Vega holds, and the activities already applied to them.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Book {
+    holdings: Vec<Holding>,
+    applied: BTreeSet<String>,
+    realised: Vec<Realised>,
+}
+
+impl Book {
+    /// A book of `holdings`, with `applied` the ids of activities already in
+    /// them (from the journal).
+    pub fn new(holdings: Vec<Holding>, applied: impl IntoIterator<Item = String>) -> Self {
+        Self {
+            holdings,
+            applied: applied.into_iter().collect(),
+            realised: Vec::new(),
+        }
+    }
+
+    pub fn holdings(&self) -> &[Holding] {
+        &self.holdings
+    }
+
+    /// Everything realised by activities, in the order applied.
+    pub fn realised(&self) -> &[Realised] {
+        &self.realised
+    }
+
+    pub fn applied(&self) -> &BTreeSet<String> {
+        &self.applied
+    }
+
+    /// Applies each activity not yet applied, oldest first (by date, then
+    /// id).
+    pub fn reconcile(&mut self, activities: &[Activity]) -> Reconciliation {
+        let mut pending: Vec<&Activity> = activities
+            .iter()
+            .filter(|a| !self.applied.contains(&a.id))
+            .collect();
+        pending.sort_by(|a, b| (a.date, &a.id).cmp(&(b.date, &b.id)));
+        pending.dedup_by(|a, b| a.id == b.id);
+
+        let mut done = Reconciliation::default();
+        for activity in pending {
+            let realised = match activity.kind {
+                ActivityKind::ShareTrade => Some(Vec::new()),
+                ActivityKind::Assignment => self.deliver(activity, Cause::Assigned),
+                ActivityKind::Exercise => self.deliver(activity, Cause::Exercised),
+                ActivityKind::Expiry => self.expire(activity),
+            };
+            match realised {
+                Some(realised) => {
+                    self.applied.insert(activity.id.clone());
+                    done.applied.push(activity.id.clone());
+                    self.realised.extend(realised.iter().cloned());
+                    done.realised.extend(realised);
+                }
+                None => done.unmatched.push(activity.id.clone()),
+            }
+        }
+        done
+    }
+
+    /// Assignment or exercise: removes contracts from the side that can be
+    /// assigned (shorts) or exercised (longs), oldest holding first, and
+    /// books the shares they deliver in the same strategy.
+    fn deliver(&mut self, activity: &Activity, cause: Cause) -> Option<Vec<Realised>> {
+        let symbol = OccSymbol::parse(&activity.symbol).ok()?;
+        let mut left = contracts(activity.qty)?;
+        let short = cause == Cause::Assigned;
+        let held = self.matching(&symbol, |q| if short { q < 0 } else { q > 0 });
+        if held.is_empty() {
+            return None;
+        }
+        // Only standard contracts match, so delivery is 100 shares each.
+        let contract = option_of(&self.holdings[held[0]].instrument).clone();
+        let available: i64 = held.iter().map(|&i| self.holdings[i].quantity.abs()).sum();
+        if available < left {
+            return None;
+        }
+
+        let mut realised = Vec::new();
+        let mut shares: Vec<(StrategyKey, i64)> = Vec::new();
+        for i in held {
+            if left == 0 {
+                break;
+            }
+            let take = left.min(self.holdings[i].quantity.abs());
+            left -= take;
+            let signed = if short { -take } else { take };
+            let (strategy, amount) = self.remove(i, signed);
+            realised.push(Realised {
+                activity_id: activity.id.clone(),
+                date: activity.date,
+                strategy,
+                contract: contract.clone(),
+                quantity: signed,
+                cause,
+                amount,
+            });
+            // A call delivers shares to its long side; a put takes them.
+            let per = i64::from(contract.multiplier.get());
+            let delivered = match contract.right {
+                Right::Call => signed * per,
+                Right::Put => -signed * per,
+            };
+            shares.push((strategy, delivered));
+        }
+        for (strategy, quantity) in shares {
+            let cost = Money::new(Decimal::from(quantity) * contract.strike.value());
+            self.add_shares(strategy, &contract.underlying, quantity, cost);
+        }
+        self.holdings.retain(|h| h.quantity != 0);
+        Some(realised)
+    }
+
+    /// Expiry: removes the contract from every holding of it.
+    fn expire(&mut self, activity: &Activity) -> Option<Vec<Realised>> {
+        let symbol = OccSymbol::parse(&activity.symbol).ok()?;
+        let held = self.matching(&symbol, |_| true);
+        if held.is_empty() {
+            return None;
+        }
+        let mut realised = Vec::new();
+        for i in held {
+            let quantity = self.holdings[i].quantity;
+            let contract = option_of(&self.holdings[i].instrument).clone();
+            let (strategy, amount) = self.remove(i, quantity);
+            realised.push(Realised {
+                activity_id: activity.id.clone(),
+                date: activity.date,
+                strategy,
+                contract,
+                quantity,
+                cause: Cause::Expired,
+                amount,
+            });
+        }
+        self.holdings.retain(|h| h.quantity != 0);
+        Some(realised)
+    }
+
+    /// Indices of option holdings in `symbol` whose quantity passes `side`,
+    /// in book order.
+    fn matching(&self, symbol: &OccSymbol, side: impl Fn(i64) -> bool) -> Vec<usize> {
+        self.holdings
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| match &h.instrument {
+                Instrument::Option(c) => occ_of(c).as_ref() == Some(symbol) && side(h.quantity),
+                Instrument::Shares(_) => false,
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Takes `quantity` (same sign as held) out of holding `i`, with its
+    /// share of the cost, and returns the strategy and the premium realised.
+    fn remove(&mut self, i: usize, quantity: i64) -> (StrategyKey, Money) {
+        let holding = &mut self.holdings[i];
+        let share = Decimal::from(quantity) / Decimal::from(holding.quantity);
+        let cost = Money::new(holding.cost.amount() * share);
+        holding.quantity -= quantity;
+        holding.cost = holding.cost - cost;
+        (holding.strategy, -cost)
+    }
+
+    fn add_shares(&mut self, strategy: StrategyKey, symbol: &Symbol, quantity: i64, cost: Money) {
+        let shares = Instrument::Shares(symbol.clone());
+        match self
+            .holdings
+            .iter_mut()
+            .find(|h| h.strategy == strategy && h.instrument == shares)
+        {
+            Some(holding) => {
+                holding.quantity += quantity;
+                holding.cost = holding.cost + cost;
+            }
+            None => self.holdings.push(Holding {
+                strategy,
+                instrument: shares,
+                quantity,
+                cost,
+            }),
+        }
+    }
+}
+
+/// The OCC symbol of a standard contract; an adjusted series trades under a
+/// root the contract does not keep, so it has none here.
+fn occ_of(contract: &Contract) -> Option<OccSymbol> {
+    if contract.deliverable != Deliverable::Standard {
+        return None;
+    }
+    OccSymbol::new(
+        contract.underlying.clone(),
+        contract.expiry,
+        contract.right,
+        contract.strike,
+    )
+    .ok()
+}
+
+fn option_of(instrument: &Instrument) -> &Contract {
+    match instrument {
+        Instrument::Option(contract) => contract,
+        Instrument::Shares(_) => unreachable!("only option holdings are matched"),
+    }
+}
+
+/// A whole, positive number of contracts.
+fn contracts(qty: Decimal) -> Option<i64> {
+    let n = qty.abs();
+    if n.fract() != Decimal::ZERO || n.is_zero() {
+        return None;
+    }
+    i64::try_from(n).ok()
+}

@@ -13,6 +13,18 @@ use std::collections::BTreeMap;
 use serde::Deserialize;
 use vega_domain::Decimal;
 
+/// One entry of `GET /v2/account/activities`, which mixes trade and
+/// non-trade activities in one array. Only what option events need.
+#[derive(Debug, Deserialize)]
+pub(crate) struct ActivityRecord {
+    pub id: Option<String>,
+    pub activity_type: Option<String>,
+    /// `YYYY-MM-DD`.
+    pub date: Option<String>,
+    pub symbol: Option<String>,
+    pub qty: Option<Decimal>,
+}
+
 /// `GET /v1/corporate-actions`: one page, actions grouped by type. Only
 /// the split types are declared.
 #[derive(Debug, Deserialize)]

@@ -14,6 +14,7 @@ use std::str::FromStr;
 use serde::de::DeserializeOwned;
 use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{Balances, NOT_REPORTED};
+use vega_app::reconcile::{Activity, ActivityKind};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
     Price, Quote, Right, Split, Stat, Strike, Symbol, Timestamp,
@@ -434,6 +435,50 @@ pub fn account(json: &str) -> Result<AccountFigures, MappingError> {
         last_equity: money(account.last_equity, "last_equity")?,
         buying_power: money(account.buying_power, "buying_power")?,
         options_buying_power: account.options_buying_power.map(Money::new),
+    })
+}
+
+/// One page of account activities: the option events on it, and how many
+/// entries were something else (fills, dividends, fees).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityPage {
+    pub items: Vec<Activity>,
+    pub other: usize,
+    /// The id of the page's last entry, which Alpaca takes as the
+    /// `page_token` for the next page.
+    pub last_id: Option<String>,
+}
+
+/// `GET /v2/account/activities`: the option events (assignment, both
+/// spellings of exercise, expiry, and their share trades).
+pub fn activities_page(json: &str) -> Result<ActivityPage, MappingError> {
+    let records: Vec<dto::ActivityRecord> = decode(json)?;
+    let last_id = records.last().and_then(|r| r.id.clone());
+    let mut items = Vec::new();
+    let mut other = 0;
+    for (i, record) in records.into_iter().enumerate() {
+        let at = |field: &str| format!("[{i}].{field}");
+        let code = required(record.activity_type, || at("activity_type"))?;
+        let Some(kind) = ActivityKind::from_code(&code) else {
+            other += 1;
+            continue;
+        };
+        let date = required(record.date, || at("date"))?;
+        let date = NaiveDate::from_str(&date).map_err(|_| {
+            MappingError::invalid(at("date"), format!("`{date}` is not YYYY-MM-DD"))
+        })?;
+        items.push(Activity {
+            id: required(record.id, || at("id"))?,
+            kind,
+            date,
+            symbol: required(record.symbol, || at("symbol"))?,
+            qty: required(record.qty, || at("qty"))?,
+        });
+    }
+    Ok(ActivityPage {
+        items,
+        other,
+        last_id,
     })
 }
 
