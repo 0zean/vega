@@ -12,6 +12,7 @@ pub mod commands;
 pub mod dto;
 pub mod fixtures;
 pub mod history;
+pub mod journal;
 pub mod payload;
 pub mod secrets;
 pub mod store;

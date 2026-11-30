@@ -1,4 +1,5 @@
-//! The snapshot archive: chains and their baseline vols, in SQLite.
+//! The snapshot archive: chains and their baseline vols, in SQLite. The
+//! trade journal ([`crate::journal`]) shares the file and its migrations.
 //!
 //! IV history only accumulates from the day recording starts
 //! (docs/DESIGN.md section 10), so every archived chain keeps exactly what
@@ -21,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 1;
+pub const SCHEMA_VERSION: i64 = 2;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -71,6 +72,50 @@ const MIGRATIONS: &[&str] = &[
         outcome TEXT NOT NULL,
         PRIMARY KEY (underlying, day)
     ) WITHOUT ROWID;",
+    // 2: the trade journal (plan unit M4-05, `crate::journal`).
+    "CREATE TABLE journal_strategies (
+        id INTEGER PRIMARY KEY,
+        underlying TEXT NOT NULL,
+        created_at_ns INTEGER NOT NULL,
+        origin TEXT NOT NULL CHECK (origin IN ('order', 'manual'))
+    );
+    CREATE TABLE journal_orders (
+        broker_id TEXT PRIMARY KEY,
+        client_order_id TEXT NOT NULL UNIQUE,
+        underlying TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        limit_price TEXT NOT NULL,
+        submitted_at_ns INTEGER NOT NULL,
+        replaces TEXT,
+        strategy_id INTEGER REFERENCES journal_strategies (id),
+        analysis BLOB
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_order_legs (
+        broker_id TEXT NOT NULL REFERENCES journal_orders (broker_id),
+        leg INTEGER NOT NULL,
+        instrument TEXT NOT NULL,
+        side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+        intent TEXT NOT NULL CHECK (intent IN ('open', 'close')),
+        ratio INTEGER NOT NULL CHECK (ratio > 0),
+        PRIMARY KEY (broker_id, leg)
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_executions (
+        execution_id TEXT PRIMARY KEY,
+        broker_id TEXT NOT NULL REFERENCES journal_orders (broker_id),
+        units TEXT NOT NULL,
+        price TEXT NOT NULL,
+        at_ns INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_lots (
+        id INTEGER PRIMARY KEY,
+        execution_id TEXT NOT NULL REFERENCES journal_executions (execution_id),
+        leg INTEGER NOT NULL,
+        instrument TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity <> 0),
+        strategy_id INTEGER REFERENCES journal_strategies (id),
+        UNIQUE (execution_id, leg)
+    );
+    CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);",
 ];
 
 /// Why the archive could not do what was asked.
@@ -124,7 +169,7 @@ pub struct Archive {
     conn: Connection,
 }
 
-fn nanos(at: Timestamp) -> Result<i64, StoreError> {
+pub(crate) fn nanos(at: Timestamp) -> Result<i64, StoreError> {
     at.timestamp_nanos_opt()
         .ok_or(StoreError::TimeOutOfRange(at))
 }
@@ -171,10 +216,9 @@ impl Archive {
     /// Opens the archive at `path`, creating the file if needed, and
     /// migrates it to [`SCHEMA_VERSION`].
     pub fn open(path: &Path) -> Result<Self, StoreError> {
-        let mut conn = Connection::open(path)?;
-        conn.pragma_update(None, "foreign_keys", true)?;
-        migrate(&mut conn)?;
-        Ok(Self { conn })
+        Ok(Self {
+            conn: open_connection(path)?,
+        })
     }
 
     /// The file's schema version.
@@ -452,6 +496,16 @@ impl Archive {
         }
         Ok(days)
     }
+}
+
+/// A connection to the database at `path`, created if needed, migrated to
+/// [`SCHEMA_VERSION`], with foreign keys enforced. The archive and the
+/// journal share the file and its schema.
+pub(crate) fn open_connection(path: &Path) -> Result<Connection, StoreError> {
+    let mut conn = Connection::open(path)?;
+    conn.pragma_update(None, "foreign_keys", true)?;
+    migrate(&mut conn)?;
+    Ok(conn)
 }
 
 /// Brings `conn` to [`SCHEMA_VERSION`]. A file already there is untouched.
