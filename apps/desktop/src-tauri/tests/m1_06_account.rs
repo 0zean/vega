@@ -37,6 +37,7 @@ fn m1_06_load_account_serves_the_mapped_balances_and_the_environment() {
                 buying_power: 96421.10,
                 options_buying_power: Some(18210.40),
             }),
+            live_trading: false,
         }
     );
 
@@ -57,6 +58,7 @@ async fn m1_06_with_no_keys_saved_there_are_no_balances_but_still_an_environment
         AccountView {
             environment: EnvironmentView::Paper,
             balances: None,
+            live_trading: false,
         }
     );
 }

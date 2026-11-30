@@ -16,15 +16,21 @@ pub mod journal;
 pub mod payload;
 pub mod secrets;
 pub mod store;
+pub mod trading;
 
 use std::time::Duration;
 
 use commands::{Shell, SystemClock};
-use dto::{AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, IpcError};
+use dto::{
+    AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, IpcError, OrderStatusView,
+    ReviewedView, SubmittedView, TicketRequest, TicketView,
+};
 use tauri::Manager;
 use tauri::ipc::Response;
 use vega_alpaca::http::ReqwestTransport;
-use vega_alpaca::{RestClient, RestConfig};
+use vega_alpaca::stream::{StreamConfig, WebSocketConnector};
+use vega_alpaca::trade_stream::{TradeStream, trade_stream_url};
+use vega_alpaca::{Credentials, RestClient, RestConfig};
 use vega_domain::Environment;
 
 type Account = RestClient<ReqwestTransport>;
@@ -61,23 +67,74 @@ async fn load_chain(
     commands::load_chain(&shell, &request).await
 }
 
-/// The account for `environment`, if API keys are saved for it (or, in a
-/// debug build, found in `.env`). A failure to read the keychain is
-/// reported once and treated as no keys; it never stops the app.
-fn connect_account(environment: Environment) -> Option<Account> {
+/// The API keys for `environment`, if saved (or, in a debug build, found
+/// in `.env`). A failure to read the keychain is reported once and treated
+/// as no keys; it never stops the app.
+fn saved_keys(environment: Environment) -> Option<Credentials> {
     let store = secrets::KeyringStore::new(secrets::KeyringStore::SERVICE);
-    let credentials =
-        match secrets::startup_credentials(&store, environment, &secrets::dotenv_dir()) {
-            Ok(found) => found?,
-            Err(e) => {
-                eprintln!("vega: API keys could not be read: {e}");
-                return None;
-            }
-        };
+    match secrets::startup_credentials(&store, environment, &secrets::dotenv_dir()) {
+        Ok(found) => found,
+        Err(e) => {
+            eprintln!("vega: API keys could not be read: {e}");
+            None
+        }
+    }
+}
+
+#[tauri::command]
+fn ticket(
+    shell: tauri::State<'_, AppShell>,
+    request: TicketRequest,
+) -> Result<TicketView, IpcError> {
+    trading::ticket(&shell, &request)
+}
+
+#[tauri::command]
+fn review_order(
+    shell: tauri::State<'_, AppShell>,
+    request: TicketRequest,
+) -> Result<ReviewedView, IpcError> {
+    trading::review_order(&shell, &request)
+}
+
+#[tauri::command]
+async fn submit_order(
+    shell: tauri::State<'_, AppShell>,
+    review_id: String,
+) -> Result<SubmittedView, IpcError> {
+    trading::submit_order(&shell, &review_id).await
+}
+
+#[tauri::command]
+async fn cancel_order(
+    shell: tauri::State<'_, AppShell>,
+    broker_id: String,
+) -> Result<(), IpcError> {
+    trading::cancel_order(&shell, &broker_id).await
+}
+
+#[tauri::command]
+fn order_status(
+    shell: tauri::State<'_, AppShell>,
+    broker_id: String,
+) -> Result<OrderStatusView, IpcError> {
+    trading::order_status(&shell, &broker_id)
+}
+
+#[tauri::command]
+fn enable_live_trading(
+    shell: tauri::State<'_, AppShell>,
+    confirmation: String,
+) -> Result<(), IpcError> {
+    trading::enable_live_trading(&shell, &confirmation)
+}
+
+/// The account for `environment` on `keys`.
+fn connect_account(environment: Environment, keys: Credentials) -> Option<Account> {
     match ReqwestTransport::new(REQUEST_TIMEOUT) {
         Ok(transport) => Some(RestClient::new(
             transport,
-            credentials,
+            keys,
             RestConfig::alpaca(environment),
         )),
         Err(e) => {
@@ -85,6 +142,27 @@ fn connect_account(environment: Environment) -> Option<Account> {
             None
         }
     }
+}
+
+/// Follows the trading stream for as long as the app is open, feeding the
+/// order tracker and the journal.
+fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Credentials) {
+    let (updates, mut received) = tokio::sync::mpsc::channel(64);
+    let stream = TradeStream::new(
+        WebSocketConnector::json(trade_stream_url(environment)),
+        keys,
+        StreamConfig::default(),
+    );
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = stream.run(updates).await {
+            eprintln!("vega: the trade stream stopped: {e}");
+        }
+    });
+    tauri::async_runtime::spawn(async move {
+        while let Some(update) = received.recv().await {
+            trading::apply_update(&app.state::<AppShell>(), &update);
+        }
+    });
 }
 
 /// The archive's file, in the app's data folder.
@@ -112,6 +190,20 @@ fn start_archive(app: tauri::AppHandle) {
         eprintln!("vega: the snapshot archive was already open");
         return;
     }
+    // The journal shares the archive's file.
+    let journal = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| journal::Journal::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string()));
+    match journal {
+        Ok(journal) => {
+            if app.state::<AppShell>().attach_journal(journal).is_err() {
+                eprintln!("vega: the journal was already open");
+            }
+        }
+        Err(e) => eprintln!("vega: the journal could not be opened: {e}"),
+    }
     tauri::async_runtime::spawn(async move {
         loop {
             let shell = app.state::<AppShell>();
@@ -138,18 +230,31 @@ fn start_archive(app: tauri::AppHandle) {
 /// Starts the app, on paper.
 pub fn run() {
     let environment = Environment::default();
-    let shell = Shell::with_account(SystemClock, environment, connect_account(environment));
+    let keys = saved_keys(environment);
+    let account = keys
+        .clone()
+        .and_then(|keys| connect_account(environment, keys));
+    let shell = Shell::with_account(SystemClock, environment, account);
     tauri::Builder::default()
         .manage(shell)
-        .setup(|app| {
+        .setup(move |app| {
             start_archive(app.handle().clone());
+            if let Some(keys) = keys {
+                start_trade_stream(app.handle().clone(), environment, keys);
+            }
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             load_fixture,
             analyze,
             load_account,
-            load_chain
+            load_chain,
+            ticket,
+            review_order,
+            submit_order,
+            cancel_order,
+            order_status,
+            enable_live_trading
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

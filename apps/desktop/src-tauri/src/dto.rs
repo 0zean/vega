@@ -718,6 +718,96 @@ pub struct AccountView {
     pub environment: EnvironmentView,
     /// Null when no API keys are saved for this environment.
     pub balances: Option<BalancesView>,
+    /// Live orders may be sent: only on the live environment, and only once
+    /// enabled for this session. The top bar shows it whenever it is on.
+    pub live_trading: bool,
+}
+
+/// Asks for an order ticket on `source`'s strategy, opening it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketRequest {
+    pub source: AnalysisSource,
+    /// The net limit per unit, dollars per share, positive a debit, as
+    /// typed. Null for the default: the mid, to the cent.
+    pub limit: Option<String>,
+}
+
+/// One leg of a ticket.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketLegView {
+    pub symbol: String,
+    /// `buy` or `sell`.
+    pub side: String,
+    /// `open` or `close`.
+    pub intent: String,
+    /// Per unit, in lowest terms.
+    pub ratio: u32,
+}
+
+/// An order ticket: the order, its market, and what review will check.
+/// Prices are exact decimal text, dollars per share of one unit, positive
+/// a debit.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TicketView {
+    pub underlying: String,
+    pub legs: Vec<TicketLegView>,
+    /// Units of the leg ratio.
+    pub quantity: u32,
+    /// Buying at the ask and selling at the bid.
+    pub natural: String,
+    pub mid: String,
+    /// Buying at the bid and selling at the ask.
+    pub opposite: String,
+    pub limit: String,
+    /// Raised before review, e.g. a limit beyond the natural price.
+    pub warning: Option<String>,
+    /// The local buying-power estimate at the limit, in dollars; null when
+    /// it cannot be made.
+    pub buying_power: Option<String>,
+    /// The most the position can lose, in dollars; null when unbounded.
+    /// Exact at expiry when every leg expires together. Otherwise it is a
+    /// bound, and `maxLossIsBound` is true: the loss at the first expiry if
+    /// the later legs were worth only their intrinsic value, which is what
+    /// buying power is held against. The analysis gives the loss on the
+    /// model.
+    pub max_loss: Option<String>,
+    pub max_loss_is_bound: bool,
+    /// Why review would refuse the order; null when it would pass.
+    pub problem: Option<String>,
+    pub environment: EnvironmentView,
+}
+
+/// A ticket that passed review: `reviewId` is what submit takes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ReviewedView {
+    pub review_id: String,
+    pub ticket: TicketView,
+}
+
+/// Where an order sent this session stands, as the trade stream reports.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OrderStatusView {
+    pub broker_id: String,
+    /// `working`, `partiallyFilled`, `filled`, `canceled`, `expired`,
+    /// `rejected` or `replaced`.
+    pub state: String,
+    /// Units filled so far, as decimal text.
+    pub filled: String,
+    /// Why it was rejected, or what replaced it.
+    pub detail: Option<String>,
+}
+
+/// An order the broker accepted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SubmittedView {
+    pub broker_id: String,
+    pub client_order_id: String,
 }
 
 /// Asks for the live chain of one underlying.

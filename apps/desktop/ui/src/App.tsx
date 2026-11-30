@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import type { AnalysisSource, FixtureView, ModelRequest } from "./bindings";
+import { type AnalysisSource, type FixtureView, LIVE_CONFIRMATION, type ModelRequest } from "./bindings";
 import { addLeg, analysisSource, type Draft, EMPTY_DRAFT, sameSource } from "./chain/rows";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
@@ -8,6 +8,7 @@ import { DEFAULT_MODEL, DateControl, ModelControls, StrategyBar, SymbolBar } fro
 import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
 import { StatsColumn } from "./screen/StatsColumn";
+import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
 /**
@@ -24,6 +25,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [chainOpen, setChainOpen] = useState(false);
+  const [ticketOpen, setTicketOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [model, setModel] = useState<ModelRequest>(DEFAULT_MODEL);
   // While a what-if is active: the horizon curve it is compared against.
@@ -49,12 +51,26 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   );
 
   // The account is independent of the chart: a failure here never blocks it.
-  useEffect(() => {
+  const loadAccount = useCallback(() => {
     ipc.loadAccount().then(
       (loaded) => setAccount({ status: "loaded", account: loaded }),
       (e: unknown) => setAccount({ status: "failed", message: accountFailure(e) }),
     );
   }, [ipc]);
+  useEffect(loadAccount, [loadAccount]);
+
+  const trading = ipc.trading;
+  const onEnableLive = useMemo(
+    () =>
+      trading
+        ? () => {
+            trading.enableLiveTrading(LIVE_CONFIRMATION).then(loadAccount, (e: unknown) =>
+              setError(describe(e)),
+            );
+          }
+        : undefined,
+    [trading, loadAccount],
+  );
 
   // Another underlying starts again: its first preset, today, no what-if.
   const onFixture = useCallback((id: string) => {
@@ -115,7 +131,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const view = analysis?.view ?? null;
   return (
     <main className="app">
-      <TopBar state={account} />
+      <TopBar state={account} onEnableLive={onEnableLive} />
       <SymbolBar
         fixture={fixture}
         live={view?.source.kind === "live" ? view : null}
@@ -130,6 +146,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         onPreset={onPreset}
         draft={draft}
         onClearDraft={clearDraft}
+        onReview={trading && source ? () => setTicketOpen(true) : undefined}
       />
       <div className="workspace">
         <section className="chart-panel" aria-label="Risk profile">
@@ -151,6 +168,14 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         <StatsColumn view={view} />
       </div>
       {chainOpen && <ChainDrawer ipc={ipc} onLeg={onLeg} onClose={() => setChainOpen(false)} />}
+      {trading && source && ticketOpen && (
+        <Ticket
+          key={JSON.stringify(source)}
+          trading={trading}
+          source={source}
+          onClose={() => setTicketOpen(false)}
+        />
+      )}
     </main>
   );
 }

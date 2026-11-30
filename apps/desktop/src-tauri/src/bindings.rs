@@ -8,10 +8,12 @@ use crate::dto::{
     ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView, ExpectedMoveView,
     ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice, FixtureView,
     GreeksView, IpcError, IvStandingView, LegRequest, LegView, ModelPopView, ModelRequest,
-    NonstandardView, OffsetRequest, PercentilesView, PresetView, QuoteCellView, RightView,
-    ScoreRowView, ScoreboardView, StrikeRowView,
+    NonstandardView, OffsetRequest, OrderStatusView, PercentilesView, PresetView, QuoteCellView,
+    ReviewedView, RightView, ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView,
+    TicketLegView, TicketRequest, TicketView,
 };
 use crate::payload;
+use crate::trading::LIVE_CONFIRMATION;
 
 /// Where the file lives, relative to the workspace root.
 pub const PATH: &str = "apps/desktop/ui/src/bindings.ts";
@@ -130,7 +132,19 @@ pub fn render() -> String {
     declare::<IvStandingView>(&cfg, &mut out);
     declare::<NonstandardView>(&cfg, &mut out);
     declare::<ChainView>(&cfg, &mut out);
+    declare::<TicketRequest>(&cfg, &mut out);
+    declare::<TicketLegView>(&cfg, &mut out);
+    declare::<TicketView>(&cfg, &mut out);
+    declare::<ReviewedView>(&cfg, &mut out);
+    declare::<SubmittedView>(&cfg, &mut out);
+    declare::<OrderStatusView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
+
+    out.push_str("/** What must be sent to enable live trading for the session. */\n");
+    out.push_str(&format!(
+        "export const LIVE_CONFIRMATION = {};\n\n",
+        quoted(LIVE_CONFIRMATION)
+    ));
 
     out.push_str("/** What each statistic on screen means. */\n");
     out.push_str("export const STAT_DEFINITIONS = {\n");
@@ -164,6 +178,12 @@ pub fn render() -> String {
     out.push_str("  analyze: \"analyze\",\n");
     out.push_str("  loadAccount: \"load_account\",\n");
     out.push_str("  loadChain: \"load_chain\",\n");
+    out.push_str("  ticket: \"ticket\",\n");
+    out.push_str("  reviewOrder: \"review_order\",\n");
+    out.push_str("  submitOrder: \"submit_order\",\n");
+    out.push_str("  cancelOrder: \"cancel_order\",\n");
+    out.push_str("  orderStatus: \"order_status\",\n");
+    out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("} as const;\n");
     out
 }

@@ -326,7 +326,12 @@ export type AccountView = { environment: EnvironmentView,
 /**
  * Null when no API keys are saved for this environment.
  */
-balances: BalancesView | null, };
+balances: BalancesView | null, 
+/**
+ * Live orders may be sent: only on the live environment, and only once
+ * enabled for this session. The top bar shows it whenever it is on.
+ */
+liveTrading: boolean, };
 
 /**
  * Asks for the live chain of one underlying.
@@ -440,9 +445,108 @@ expiries: Array<ExpiryView>,
 nonstandard: Array<NonstandardView>, };
 
 /**
+ * Asks for an order ticket on `source`'s strategy, opening it.
+ */
+export type TicketRequest = { source: AnalysisSource, 
+/**
+ * The net limit per unit, dollars per share, positive a debit, as
+ * typed. Null for the default: the mid, to the cent.
+ */
+limit: string | null, };
+
+/**
+ * One leg of a ticket.
+ */
+export type TicketLegView = { symbol: string, 
+/**
+ * `buy` or `sell`.
+ */
+side: string, 
+/**
+ * `open` or `close`.
+ */
+intent: string, 
+/**
+ * Per unit, in lowest terms.
+ */
+ratio: number, };
+
+/**
+ * An order ticket: the order, its market, and what review will check.
+ * Prices are exact decimal text, dollars per share of one unit, positive
+ * a debit.
+ */
+export type TicketView = { underlying: string, legs: Array<TicketLegView>, 
+/**
+ * Units of the leg ratio.
+ */
+quantity: number, 
+/**
+ * Buying at the ask and selling at the bid.
+ */
+natural: string, mid: string, 
+/**
+ * Buying at the bid and selling at the ask.
+ */
+opposite: string, limit: string, 
+/**
+ * Raised before review, e.g. a limit beyond the natural price.
+ */
+warning: string | null, 
+/**
+ * The local buying-power estimate at the limit, in dollars; null when
+ * it cannot be made.
+ */
+buyingPower: string | null, 
+/**
+ * The most the position can lose, in dollars; null when unbounded.
+ * Exact at expiry when every leg expires together. Otherwise it is a
+ * bound, and `maxLossIsBound` is true: the loss at the first expiry if
+ * the later legs were worth only their intrinsic value, which is what
+ * buying power is held against. The analysis gives the loss on the
+ * model.
+ */
+maxLoss: string | null, maxLossIsBound: boolean, 
+/**
+ * Why review would refuse the order; null when it would pass.
+ */
+problem: string | null, environment: EnvironmentView, };
+
+/**
+ * A ticket that passed review: `reviewId` is what submit takes.
+ */
+export type ReviewedView = { reviewId: string, ticket: TicketView, };
+
+/**
+ * An order the broker accepted.
+ */
+export type SubmittedView = { brokerId: string, clientOrderId: string, };
+
+/**
+ * Where an order sent this session stands, as the trade stream reports.
+ */
+export type OrderStatusView = { brokerId: string, 
+/**
+ * `working`, `partiallyFilled`, `filled`, `canceled`, `expired`,
+ * `rejected` or `replaced`.
+ */
+state: string, 
+/**
+ * Units filled so far, as decimal text.
+ */
+filled: string, 
+/**
+ * Why it was rejected, or what replaced it.
+ */
+detail: string | null, };
+
+/**
  * Why a command failed, for the UI to show or ignore.
  */
 export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, };
+
+/** What must be sent to enable live trading for the session. */
+export const LIVE_CONFIRMATION = "enable live trading";
 
 /** What each statistic on screen means. */
 export const STAT_DEFINITIONS = {
@@ -479,4 +583,10 @@ export const COMMANDS = {
   analyze: "analyze",
   loadAccount: "load_account",
   loadChain: "load_chain",
+  ticket: "ticket",
+  reviewOrder: "review_order",
+  submitOrder: "submit_order",
+  cancelOrder: "cancel_order",
+  orderStatus: "order_status",
+  enableLiveTrading: "enable_live_trading",
 } as const;

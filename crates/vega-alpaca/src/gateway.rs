@@ -56,7 +56,9 @@ enum Outcome {
     Unclear(String),
 }
 
-/// Orders through Alpaca's REST API.
+/// Orders through Alpaca's REST API, on a client of its own. A
+/// [`RestClient`] is also an [`OrderGateway`] itself, which is how the
+/// shell's account submits.
 #[derive(Debug)]
 pub struct AlpacaGateway<T> {
     client: RestClient<T>,
@@ -67,6 +69,41 @@ impl<T: Transport> AlpacaGateway<T> {
         Self { client }
     }
 
+    fn calls(&self) -> Calls<'_, T> {
+        Calls {
+            client: &self.client,
+        }
+    }
+
+    /// Places `order`: `POST /v2/orders`.
+    pub async fn place(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, GatewayError> {
+        self.calls().place(order).await
+    }
+
+    /// Replaces `old` with `new`, which must have the same legs at a new
+    /// price or quantity: `PATCH /v2/orders/{id}`. The reply is a new
+    /// order, linked to the old one; the old one ends as replaced.
+    pub async fn replace(
+        &self,
+        old: &SubmittedOrder,
+        new: &ReviewedOrder,
+    ) -> Result<SubmittedOrder, GatewayError> {
+        self.calls().replace(old, new).await
+    }
+
+    /// Asks Alpaca to cancel the order: `DELETE /v2/orders/{id}`. Safe to
+    /// resend, so it is retried on an unclear answer.
+    pub async fn cancel(&self, broker_id: &str) -> Result<(), GatewayError> {
+        self.calls().cancel(broker_id).await
+    }
+}
+
+/// The gateway's calls on a borrowed client.
+struct Calls<'a, T> {
+    client: &'a RestClient<T>,
+}
+
+impl<T: Transport> Calls<'_, T> {
     /// Places `order`: `POST /v2/orders`.
     pub async fn place(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, GatewayError> {
         let request = order_request(order)?;
@@ -260,8 +297,24 @@ fn submitted(
 
 impl<T: Transport> OrderGateway for AlpacaGateway<T> {
     async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
-        self.place(order)
-            .await
-            .map_err(|e| PortError::new(e.to_string()))
+        self.place(order).await.map_err(port)
     }
+
+    async fn cancel(&self, broker_id: &str) -> Result<(), PortError> {
+        AlpacaGateway::cancel(self, broker_id).await.map_err(port)
+    }
+}
+
+impl<T: Transport> OrderGateway for RestClient<T> {
+    async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
+        Calls { client: self }.place(order).await.map_err(port)
+    }
+
+    async fn cancel(&self, broker_id: &str) -> Result<(), PortError> {
+        Calls { client: self }.cancel(broker_id).await.map_err(port)
+    }
+}
+
+fn port(error: GatewayError) -> PortError {
+    PortError::new(error.to_string())
 }

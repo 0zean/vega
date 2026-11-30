@@ -24,8 +24,10 @@ use crate::dto::{
 };
 use crate::fixtures::Fixtures;
 use crate::history;
+use crate::journal::Journal;
 use crate::payload;
 use crate::store::Archive;
+use crate::trading::Trading;
 
 /// Quotes older than this at the chain's as-of time are not used.
 pub const STALE_AFTER: TimeDelta = TimeDelta::minutes(15);
@@ -89,6 +91,10 @@ pub struct Shell<K, A = NoAccount> {
     /// The snapshot archive, once opened: the job writes it, and chain
     /// loads read IV history from it.
     archive: OnceLock<Mutex<Archive>>,
+    /// Reviews waiting to be submitted, and the live-trading switch.
+    trading: Trading,
+    /// The trade journal, once opened, beside the archive.
+    journal: OnceLock<Mutex<Journal>>,
 }
 
 impl<K: Clock> Shell<K> {
@@ -98,9 +104,34 @@ impl<K: Clock> Shell<K> {
     }
 }
 
+impl<K, A> Shell<K, A> {
+    /// Reviews and the live-trading switch.
+    pub fn trading(&self) -> &Trading {
+        &self.trading
+    }
+
+    /// Paper or live, fixed for the session.
+    pub fn environment(&self) -> Environment {
+        self.environment
+    }
+
+    /// Gives the shell its journal. Only the first one is kept.
+    pub fn attach_journal(&self, journal: Journal) -> Result<(), Journal> {
+        self.journal
+            .set(Mutex::new(journal))
+            .map_err(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// The journal, if one is attached.
+    pub fn journal(&self) -> Option<&Mutex<Journal>> {
+        self.journal.get()
+    }
+}
+
 impl<K: Clock, A> Shell<K, A> {
     pub fn with_account(clock: K, environment: Environment, account: Option<A>) -> Self {
         let fixtures = Fixtures::load();
+        let clock_now = clock.now();
         Self {
             analyzer: Analyzer::new(fixtures.clone(), clock, ReplyOnly),
             fixtures,
@@ -109,6 +140,8 @@ impl<K: Clock, A> Shell<K, A> {
             live: LiveChains::new(),
             models: Mutex::new(HashMap::new()),
             archive: OnceLock::new(),
+            trading: Trading::new(&clock_now),
+            journal: OnceLock::new(),
         }
     }
 
@@ -185,6 +218,7 @@ pub async fn load_account<K, A: AccountSource>(
     Ok(AccountView {
         environment: shell.environment.into(),
         balances: balances.as_ref().map(BalancesView::of),
+        live_trading: shell.trading().live_enabled(),
     })
 }
 
@@ -454,5 +488,8 @@ pub async fn analyze<K: Clock, A>(
     if let Some(band) = &analysis.band {
         curves.extend([band.low.as_slice(), band.high.as_slice()]);
     }
-    payload::encode_message(&view, &curves).map_err(|e| invalid(e.to_string()))
+    let bytes = payload::encode_message(&view, &curves).map_err(|e| invalid(e.to_string()))?;
+    // What the screen shows is what a review of this strategy records.
+    shell.trading().record_shown(request, &bytes);
+    Ok(bytes)
 }

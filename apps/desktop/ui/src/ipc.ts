@@ -10,6 +10,11 @@ import {
   COMMANDS,
   type FixtureView,
   type IpcError,
+  type OrderStatusView,
+  type ReviewedView,
+  type SubmittedView,
+  type TicketRequest,
+  type TicketView,
 } from "./bindings";
 import { type DecodedAnalysis, decodeAnalysis } from "./payload";
 
@@ -18,6 +23,18 @@ export interface Ipc {
   analyze(request: AnalyzeRequest): Promise<DecodedAnalysis>;
   loadAccount(): Promise<AccountView>;
   loadChain(request: ChainRequest): Promise<ChainView>;
+  /** Order tickets and submission; absent where orders cannot be sent. */
+  trading?: TradingIpc;
+}
+
+/** The order commands. Submit takes only the id a review returned. */
+export interface TradingIpc {
+  ticket(request: TicketRequest): Promise<TicketView>;
+  reviewOrder(request: TicketRequest): Promise<ReviewedView>;
+  submitOrder(reviewId: string): Promise<SubmittedView>;
+  cancelOrder(brokerId: string): Promise<void>;
+  orderStatus(brokerId: string): Promise<OrderStatusView>;
+  enableLiveTrading(confirmation: string): Promise<void>;
 }
 
 /** True for the error a newer request causes; the UI ignores those. */
@@ -45,4 +62,13 @@ export const tauriIpc: Ipc = {
     decodeAnalysis(await invoke<ArrayBuffer>(COMMANDS.analyze, { request })),
   loadAccount: () => invoke<AccountView>(COMMANDS.loadAccount),
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
+  trading: {
+    ticket: (request) => invoke<TicketView>(COMMANDS.ticket, { request }),
+    reviewOrder: (request) => invoke<ReviewedView>(COMMANDS.reviewOrder, { request }),
+    submitOrder: (reviewId) => invoke<SubmittedView>(COMMANDS.submitOrder, { reviewId }),
+    cancelOrder: (brokerId) => invoke<void>(COMMANDS.cancelOrder, { brokerId }),
+    orderStatus: (brokerId) => invoke<OrderStatusView>(COMMANDS.orderStatus, { brokerId }),
+    enableLiveTrading: (confirmation) =>
+      invoke<void>(COMMANDS.enableLiveTrading, { confirmation }),
+  },
 };

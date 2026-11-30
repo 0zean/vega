@@ -6,5 +6,6 @@
     "cash": 21310.55,
     "buyingPower": 96421.1,
     "optionsBuyingPower": 18210.4
-  }
+  },
+  "liveTrading": false
 }

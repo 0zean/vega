@@ -26,7 +26,7 @@ const UVXY: FixtureView = {
   presets: [{ id: "calendar_back_ratio", label: "Calendar back ratio 2:3" }],
 };
 
-const ACCOUNT: AccountView = { environment: "paper", balances: null };
+const ACCOUNT: AccountView = { environment: "paper", balances: null, liveTrading: false };
 
 function f4() {
   return decodeAnalysis(readBinary("f4_analysis.bin"));

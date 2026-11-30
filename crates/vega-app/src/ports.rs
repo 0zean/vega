@@ -103,6 +103,10 @@ pub trait OrderGateway {
         &self,
         order: &ReviewedOrder,
     ) -> impl Future<Output = Result<SubmittedOrder, PortError>> + Send;
+
+    /// Asks the broker to cancel an order; the trade stream reports when
+    /// it is cancelled.
+    fn cancel(&self, broker_id: &str) -> impl Future<Output = Result<(), PortError>> + Send;
 }
 
 /// Plan unit M4-01 check 1, as doctests: handing `submit` an `OrderDraft`

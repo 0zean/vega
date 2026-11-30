@@ -110,6 +110,7 @@ export function StrategyBar({
   onPreset,
   draft,
   onClearDraft,
+  onReview,
 }: {
   fixture: FixtureView;
   preset: string;
@@ -117,6 +118,8 @@ export function StrategyBar({
   onPreset: (id: string) => void;
   draft: Draft;
   onClearDraft: () => void;
+  /** Opens the order ticket; absent where orders cannot be sent. */
+  onReview?: () => void;
 }) {
   return (
     <div className="strategy-bar">
@@ -153,8 +156,9 @@ export function StrategyBar({
       <button
         type="button"
         className="review"
-        disabled
-        title="Order entry arrives with trading (M4)"
+        disabled={!onReview}
+        title={onReview ? "Open the order ticket for this strategy" : "Orders cannot be sent here"}
+        onClick={onReview}
       >
         Review order
       </button>

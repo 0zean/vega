@@ -1,0 +1,28 @@
+{
+  "underlying": "UVXY",
+  "legs": [
+    {
+      "symbol": "UVXY261218C00025000",
+      "side": "sell",
+      "intent": "open",
+      "ratio": 2
+    },
+    {
+      "symbol": "UVXY270115C00030000",
+      "side": "buy",
+      "intent": "open",
+      "ratio": 3
+    }
+  ],
+  "quantity": 1,
+  "natural": "1.291024",
+  "mid": "1.138539",
+  "opposite": "0.986054",
+  "limit": "1.14",
+  "warning": null,
+  "buyingPower": "1114.00",
+  "maxLoss": "1114.00",
+  "maxLossIsBound": true,
+  "problem": null,
+  "environment": "paper"
+}

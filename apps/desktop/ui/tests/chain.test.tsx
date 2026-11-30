@@ -24,7 +24,7 @@ const FIXTURE: FixtureView = {
   presets: [{ id: "iron_condor", label: "Iron condor" }],
 };
 
-const ACCOUNT: AccountView = { environment: "paper", balances: null };
+const ACCOUNT: AccountView = { environment: "paper", balances: null, liveTrading: false };
 
 /** The chain as the shell would send it without adjusted series. */
 function standardOnly(view: ChainView): ChainView {

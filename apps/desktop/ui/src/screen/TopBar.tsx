@@ -1,3 +1,4 @@
+import { useState } from "react";
 import type { AccountView, IpcError } from "../bindings";
 import { formatMoney } from "../format";
 
@@ -17,15 +18,51 @@ export function accountFailure(error: unknown): string {
 
 /**
  * Net liquidation, day P&L and the environment badge. The badge shows even
- * before the account answers, so the environment is never in doubt.
+ * before the account answers, so the environment is never in doubt. While
+ * live trading is enabled the bar says so, for as long as it is; on the
+ * live environment with it off, enabling it takes a second, explicit click.
  */
-export function TopBar({ state }: { state: AccountState }) {
+export function TopBar({
+  state,
+  onEnableLive,
+}: {
+  state: AccountState;
+  onEnableLive?: () => void;
+}) {
   const environment = state.status === "loaded" ? state.account.environment : "paper";
+  const liveTrading = state.status === "loaded" && state.account.liveTrading;
   return (
     <header className="top-bar" aria-label="Account">
       <span className={`badge ${environment}`}>{ENVIRONMENT_LABEL[environment]}</span>
+      {liveTrading && (
+        <span className="badge live-trading" role="status">
+          Live trading on
+        </span>
+      )}
+      {environment === "live" && !liveTrading && onEnableLive && (
+        <EnableLive onEnable={onEnableLive} />
+      )}
       <Figures state={state} />
     </header>
+  );
+}
+
+/** Two clicks: one to ask, one to confirm. */
+function EnableLive({ onEnable }: { onEnable: () => void }) {
+  const [asking, setAsking] = useState(false);
+  return asking ? (
+    <>
+      <button type="button" className="enable-live confirm" onClick={onEnable}>
+        Confirm: enable live trading
+      </button>
+      <button type="button" onClick={() => setAsking(false)}>
+        Keep it off
+      </button>
+    </>
+  ) : (
+    <button type="button" className="enable-live" onClick={() => setAsking(true)}>
+      Enable live trading…
+    </button>
   );
 }
 

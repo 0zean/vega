@@ -585,3 +585,101 @@ table.scoreboard .scored-from {
   color: var(--long);
   background: #e7f5f3;
 }
+
+/* Live trading on: as loud as the live badge, and never hidden. */
+.badge.live-trading {
+  background: var(--short);
+  color: #ffffff;
+  outline: 2px solid var(--short);
+  outline-offset: 2px;
+}
+
+.top-bar .enable-live {
+  font: inherit;
+}
+
+/* The review ticket, over the right of the screen like the drawer. */
+.ticket {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  width: 340px;
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  padding: 12px 16px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  z-index: 20;
+}
+
+.ticket.live {
+  border: 2px solid var(--short);
+}
+
+.ticket header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.ticket h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.ticket-legs {
+  margin: 0 0 8px;
+  padding-left: 18px;
+}
+
+.ticket-prices,
+.ticket-risk {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px 12px;
+  margin: 8px 0;
+}
+
+.ticket-risk {
+  grid-template-columns: repeat(2, 1fr);
+}
+
+.ticket dt {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.ticket dd {
+  margin: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+.ticket-limit {
+  display: grid;
+  gap: 4px;
+  font-size: 12px;
+}
+
+.ticket .warning {
+  color: #92400e;
+  background: #fef3c7;
+  padding: 6px 8px;
+  border-radius: 4px;
+}
+
+.ticket .problem {
+  color: var(--short);
+}
+
+.ticket-actions {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  margin-top: 8px;
+}
+
+.ticket .submit {
+  font-weight: 650;
+}

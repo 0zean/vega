@@ -36,6 +36,7 @@ const PAPER_ACCOUNT: AccountView = {
     buyingPower: 96421.1,
     optionsBuyingPower: 18210.4,
   },
+  liveTrading: false,
 };
 
 const BASE: Record<string, DecodedAnalysis> = {

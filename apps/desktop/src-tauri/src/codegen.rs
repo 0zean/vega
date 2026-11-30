@@ -6,15 +6,17 @@
 use std::path::PathBuf;
 
 use vega_app::chain::ChainListing;
-use vega_app::ports::{AccountSource, Balances, Clock, LiveChainSource, PortError};
-use vega_domain::{Environment, Symbol, Timestamp};
+use vega_app::ports::{AccountSource, Balances, Clock, LiveChainSource, OrderGateway, PortError};
+use vega_domain::{Environment, ReviewedOrder, SubmittedOrder, Symbol, Timestamp};
 
 use crate::bindings;
 use crate::commands::{self, Shell};
 use crate::dto::{
     AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, LegRequest, ModelRequest,
+    TicketRequest, TicketView,
 };
 use crate::payload;
+use crate::trading;
 
 /// A clock stopped at one instant, so generated payloads are reproducible.
 #[derive(Debug, Clone, Copy)]
@@ -49,6 +51,8 @@ pub fn fixture_account() -> FixedAccount {
 pub struct FixedBroker {
     pub balances: Balances,
     pub chain: ChainListing,
+    /// Orders accepted so far.
+    pub sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 impl AccountSource for FixedBroker {
@@ -64,6 +68,24 @@ impl LiveChainSource for FixedBroker {
         } else {
             Err(PortError::new(format!("no chain listed for {underlying}")))
         }
+    }
+}
+
+/// It accepts every order, numbering them `order-1`, `order-2`, … in turn
+/// under the client order id M4-03 makes from the review.
+impl OrderGateway for FixedBroker {
+    async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
+        let n = self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
+        Ok(SubmittedOrder {
+            order: order.clone(),
+            broker_id: format!("order-{n}"),
+            client_order_id: vega_alpaca::orders::client_order_id(order.id()),
+            replaces: None,
+        })
+    }
+
+    async fn cancel(&self, _: &str) -> Result<(), PortError> {
+        Ok(())
     }
 }
 
@@ -92,6 +114,7 @@ pub fn fixture_broker() -> FixedBroker {
     FixedBroker {
         balances: fixture_account().0,
         chain: fixture_chain_listing(),
+        sent: Default::default(),
     }
 }
 
@@ -242,6 +265,23 @@ pub fn f4_analysis_under(distribution: crate::dto::DistributionKey) -> Vec<u8> {
     tauri::async_runtime::block_on(commands::analyze(&shell, &request)).expect("F4 analyses")
 }
 
+/// The ticket request for F4 on the UVXY fixture, at `limit`.
+pub fn f4_ticket_request(limit: Option<&str>) -> TicketRequest {
+    TicketRequest {
+        source: fixture_request("uvxy", "calendar_back_ratio").source,
+        limit: limit.map(str::to_string),
+    }
+}
+
+/// F4's ticket on F3's quotes at the default limit, the mid to the cent.
+pub fn f4_ticket() -> TicketView {
+    trading::ticket(
+        &Shell::new(StoppedClock(fixture_as_of())),
+        &f4_ticket_request(None),
+    )
+    .expect("F4 prices from the fixture chain")
+}
+
 /// Every generated file: path relative to the workspace root, and contents.
 pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
     let shell = fixture_shell();
@@ -273,6 +313,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&chain_view()).expect("a chain view serialises");
     chain_json.push('\n');
 
+    let mut ticket_json =
+        serde_json::to_string_pretty(&f4_ticket()).expect("a ticket view serialises");
+    ticket_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
@@ -281,6 +325,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/f2_analysis.bin", f2),
         ("fixtures/ipc/account.json", account_json.into_bytes()),
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
+        ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
         (
             "fixtures/ipc/f4_l2_analysis.bin",

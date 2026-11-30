@@ -1,0 +1,207 @@
+import { useCallback, useEffect, useReducer, useRef, useState } from "react";
+import type { AnalysisSource } from "../bindings";
+import { formatMoney } from "../format";
+import { describeError, type TradingIpc } from "../ipc";
+import { canSubmit, INITIAL, reduce } from "../ticket/state";
+
+const SIDE: Record<string, string> = { buy: "Buy", sell: "Sell" };
+const INTENT: Record<string, string> = { open: "to open", close: "to close" };
+
+/** What a loss bound is, for a strategy spanning several expiries. */
+const LOSS_BOUND =
+  "The most it could lose by the first expiry if the later legs were worth only their intrinsic value: what buying power is held against. The statistics show the loss on the model.";
+
+/** Decimal text from the shell as dollars, `$1,114.00`. */
+function dollars(text: string): string {
+  return formatMoney(Number(text), { sign: false });
+}
+
+/** How often a sent order's state is asked for. */
+const STATUS_EVERY_MS = 2000;
+
+/** States after which an order can change no more. */
+const FINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced"]);
+
+/**
+ * The review ticket: the order, its market three ways, the limit and what
+ * review will check, then Review, and only after review, Submit.
+ */
+export function Ticket({
+  trading,
+  source,
+  onClose,
+}: {
+  trading: TradingIpc;
+  source: AnalysisSource;
+  onClose: () => void;
+}) {
+  const [state, dispatch] = useReducer(reduce, INITIAL);
+  const [error, setError] = useState<string | null>(null);
+  const latest = useRef(0);
+
+  // Price the ticket for the limit as typed; only the latest answer counts.
+  const { limit, step } = state;
+  useEffect(() => {
+    if (step !== "pricing" && step !== "draft") return;
+    const id = ++latest.current;
+    trading.ticket({ source, limit: limit === "" ? null : limit }).then(
+      (ticket) => {
+        if (id !== latest.current) return;
+        dispatch({ kind: "priced", ticket });
+        setError(null);
+      },
+      (e: unknown) => {
+        if (id === latest.current) setError(describeError(e));
+      },
+    );
+  }, [trading, source, limit, step]);
+
+  const review = useCallback(() => {
+    if (state.step !== "draft") return;
+    trading.reviewOrder({ source, limit: state.limit }).then(
+      (reviewed) => {
+        dispatch({ kind: "reviewed", ticket: reviewed.ticket, reviewId: reviewed.reviewId });
+        setError(null);
+      },
+      (e: unknown) => setError(describeError(e)),
+    );
+  }, [trading, source, state]);
+
+  const submit = useCallback(() => {
+    if (!canSubmit(state)) return;
+    dispatch({ kind: "submit" });
+    trading.submitOrder(state.reviewId).then(
+      (sent) => {
+        dispatch({ kind: "submitted", brokerId: sent.brokerId });
+        setError(null);
+      },
+      (e: unknown) => {
+        dispatch({ kind: "submitFailed" });
+        setError(describeError(e));
+      },
+    );
+  }, [trading, state]);
+
+  // A sent order's state, from the trade stream, until it is final.
+  const brokerId = state.step === "submitted" ? state.brokerId : null;
+  const final =
+    state.step === "submitted" && state.status !== null && FINAL.has(state.status.state);
+  useEffect(() => {
+    if (!brokerId || final) return;
+    const ask = () => {
+      trading.orderStatus(brokerId).then(
+        (status) => dispatch({ kind: "status", status }),
+        () => {},
+      );
+    };
+    ask();
+    const timer = setInterval(ask, STATUS_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [trading, brokerId, final]);
+
+  const cancel = useCallback(() => {
+    if (brokerId) trading.cancelOrder(brokerId).catch((e: unknown) => setError(describeError(e)));
+  }, [trading, brokerId]);
+
+  const ticket = state.step === "pricing" ? null : state.ticket;
+  const live = ticket?.environment === "live";
+  return (
+    <aside className={`ticket${live ? " live" : ""}`} aria-label="Order ticket">
+      <header>
+        <h2>{live ? "Live order" : "Paper order"}</h2>
+        <button type="button" onClick={onClose} aria-label="Close ticket">
+          ×
+        </button>
+      </header>
+      {error && (
+        <p role="alert" className="error">
+          {error}
+        </p>
+      )}
+      {ticket && (
+        <>
+          <ul className="ticket-legs" aria-label="Legs">
+            {ticket.legs.map((leg) => (
+              <li key={leg.symbol}>
+                {SIDE[leg.side]} {leg.ratio * ticket.quantity} {leg.symbol} {INTENT[leg.intent]}
+              </li>
+            ))}
+          </ul>
+          <dl className="ticket-prices">
+            <div data-price="natural">
+              <dt>Natural</dt>
+              <dd>{ticket.natural}</dd>
+            </div>
+            <div data-price="mid">
+              <dt>Mid</dt>
+              <dd>{ticket.mid}</dd>
+            </div>
+            <div data-price="opposite">
+              <dt>Opposite</dt>
+              <dd>{ticket.opposite}</dd>
+            </div>
+          </dl>
+          <label className="ticket-limit">
+            Limit, net per unit (+ debit)
+            <input
+              value={state.limit}
+              disabled={state.step === "submitting" || state.step === "submitted"}
+              onChange={(e) => dispatch({ kind: "limit", limit: e.target.value })}
+            />
+          </label>
+          {ticket.warning && (
+            <p className="warning" role="alert" data-warning="limit">
+              {ticket.warning}
+            </p>
+          )}
+          <dl className="ticket-risk">
+            <div>
+              <dt>Buying power</dt>
+              <dd>
+                {ticket.buyingPower ? `≈ ${dollars(ticket.buyingPower)} (estimate)` : "—"}
+              </dd>
+            </div>
+            {ticket.maxLossIsBound ? (
+              <div title={LOSS_BOUND}>
+                <dt>Loss bound</dt>
+                <dd>{ticket.maxLoss ? dollars(ticket.maxLoss) : "Unlimited"}</dd>
+              </div>
+            ) : (
+              <div>
+                <dt>Max loss</dt>
+                <dd>{ticket.maxLoss ? dollars(ticket.maxLoss) : "Unlimited"}</dd>
+              </div>
+            )}
+          </dl>
+          {ticket.problem && <p className="problem">{ticket.problem}</p>}
+          <div className="ticket-actions">
+            {state.step === "draft" && (
+              <button type="button" onClick={review} disabled={ticket.problem !== null}>
+                Review
+              </button>
+            )}
+            {canSubmit(state) && (
+              <button type="button" className="submit" onClick={submit}>
+                Submit
+              </button>
+            )}
+            {state.step === "submitting" && <span className="muted">Sending…</span>}
+            {state.step === "submitted" && (
+              <>
+                <span data-order={state.brokerId}>
+                  Sent: {state.status?.state ?? "sent"}
+                  {state.status?.detail ? ` (${state.status.detail})` : ""}
+                </span>
+                {!final && (
+                  <button type="button" onClick={cancel}>
+                    Cancel order
+                  </button>
+                )}
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </aside>
+  );
+}

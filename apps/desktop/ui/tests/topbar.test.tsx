@@ -43,7 +43,7 @@ describe("top bar", () => {
   });
 
   test("M1-06 with no keys saved, the badge stays and the figures say why", () => {
-    const bar = show({ status: "loaded", account: { environment: "paper", balances: null } });
+    const bar = show({ status: "loaded", account: { environment: "paper", balances: null, liveTrading: false } });
     expect(within(bar).getByText("Paper")).toBeTruthy();
     expect(within(bar).getByText("No API keys saved")).toBeTruthy();
     expect(within(bar).queryByText(/Net liq/)).toBeNull();
