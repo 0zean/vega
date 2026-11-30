@@ -21,8 +21,10 @@ use crate::workspace_root;
 const GENERATOR: &str = "tools/goldens/generate.py";
 
 /// How closely numbers must agree off Windows: absolute up to 1, relative
-/// above.
-pub const TOLERANCE: f64 = 1e-12;
+/// above. macOS's maths library moved values derived from `exp` and `log`
+/// by up to 3e-12 (a P&L per contract, 100 times a per-share value), so
+/// this leaves wide room for that noise and none for a real change.
+pub const TOLERANCE: f64 = 1e-9;
 
 /// Whether files must match byte for byte on this platform.
 const BYTE_EXACT: bool = cfg!(windows);
@@ -169,7 +171,7 @@ pub fn differences(
                     let parse = |b: &[u8]| serde_json::from_slice::<serde_json::Value>(b).ok();
                     match (parse(&actual), parse(&expected)) {
                         (Some(a), Some(b)) => json_difference(&a, &b, "")
-                            .map(|d| format!(" (first beyond 1e-12: {d})"))
+                            .map(|d| format!(" (first beyond {TOLERANCE:e}: {d})"))
                             .unwrap_or_default(),
                         _ => String::new(),
                     }

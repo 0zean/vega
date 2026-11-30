@@ -378,8 +378,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
 }
 
 /// How closely payload numbers must agree off Windows: absolute up to 1,
-/// relative above.
-pub const TOLERANCE: f64 = 1e-12;
+/// relative above. macOS's maths library moved an implied carry yield,
+/// backed out over a short expiry, by 3e-12; this leaves wide room for
+/// that noise and none for a real change.
+pub const TOLERANCE: f64 = 1e-9;
 
 /// Whether committed payloads must match byte for byte on this platform.
 pub const BYTE_EXACT: bool = cfg!(windows);

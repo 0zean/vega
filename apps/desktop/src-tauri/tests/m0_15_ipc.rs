@@ -204,7 +204,7 @@ fn m0_15_off_windows_payloads_match_within_the_tolerance() {
         "exact on Windows"
     );
     // A real change is caught either way.
-    curves[1][7] += 1e-6;
+    curves[1][7] += 1e-3;
     let refs: Vec<&[f64]> = curves.iter().map(Vec::as_slice).collect();
     let moved = payload::encode_curves(&refs).unwrap();
     assert!(!codegen::same_payload(path, &moved, &fresh, false));

@@ -74,7 +74,7 @@ async fn m2_12_offline_analyses_keep_their_stated_parameters() {
     let refs: Vec<&[f64]> = curves.iter().map(Vec::as_slice).collect();
     let committed = std::fs::read(workspace_root().join("fixtures/ipc/f1_curves.bin")).unwrap();
     // Byte for byte where the fixtures are generated (Windows); elsewhere
-    // within 1e-12, since another maths library differs in the last bits.
+    // within 1e-9, since another maths library differs in the last bits.
     assert!(
         codegen::same_payload(
             "fixtures/ipc/f1_curves.bin",
