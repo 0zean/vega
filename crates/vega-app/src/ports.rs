@@ -7,7 +7,9 @@
 use std::future::Future;
 use std::sync::Arc;
 
-use vega_domain::{ChainSnapshot, Expiry, Money, Stat, Symbol, Timestamp};
+use vega_domain::{
+    ChainSnapshot, Expiry, Money, ReviewedOrder, Stat, SubmittedOrder, Symbol, Timestamp,
+};
 
 use crate::analysis::Analysis;
 use crate::chain::ChainListing;
@@ -92,3 +94,47 @@ pub const NOT_REPORTED: &str = "not_reported";
 pub trait AccountSource {
     fn balances(&self) -> impl Future<Output = Result<Balances, PortError>> + Send;
 }
+
+/// Where orders go. `submit` takes only a [`ReviewedOrder`]: an order that
+/// passed every local check and carries the risk you confirmed
+/// (docs/DESIGN.md section 5). A draft does not type-check.
+pub trait OrderGateway {
+    fn submit(
+        &self,
+        order: &ReviewedOrder,
+    ) -> impl Future<Output = Result<SubmittedOrder, PortError>> + Send;
+}
+
+/// Plan unit M4-01 check 1, as doctests: handing `submit` an `OrderDraft`
+/// does not compile, and the same call with a `ReviewedOrder` does, so the
+/// first fails for the type and nothing else.
+///
+/// ```compile_fail
+/// use vega_app::ports::OrderGateway;
+/// use vega_domain::OrderDraft;
+///
+/// fn send(gateway: &impl OrderGateway, draft: &OrderDraft) {
+///     let _ = gateway.submit(draft);
+/// }
+/// ```
+///
+/// ```
+/// use vega_app::ports::OrderGateway;
+/// use vega_domain::ReviewedOrder;
+///
+/// fn send(gateway: &impl OrderGateway, reviewed: &ReviewedOrder) {
+///     let _ = gateway.submit(reviewed);
+/// }
+/// ```
+///
+/// Nor can a reviewed order be made without review:
+///
+/// ```compile_fail
+/// use vega_domain::{OrderDraft, ReviewedOrder, RiskSummary};
+///
+/// fn forge(draft: OrderDraft) -> ReviewedOrder {
+///     ReviewedOrder { draft, risk: RiskSummary { max_loss: None, buying_power: None } }
+/// }
+/// ```
+#[cfg(doctest)]
+pub mod m4_01_submit_takes_only_a_reviewed_order {}
