@@ -30,6 +30,20 @@ MULTIPLIER = 100
 PRICE_STEP = Decimal("0.000001")
 
 
+def plain_sum(values):
+    """The sum of `values`, added left to right from 0.
+
+    Python 3.12 changed the built-in sum() of floats to compensated
+    (Neumaier) summation, so the same script gave different last bits, and
+    a different golden, on 3.11 and 3.12. This is the plain running sum
+    every earlier Python gave, the same on every version. Exact for ints,
+    Fractions and Decimals."""
+    result = 0
+    for value in values:
+        result = result + value
+    return result
+
+
 # --- Closed forms ---------------------------------------------------------
 
 
@@ -214,7 +228,7 @@ def position_greeks(legs, spot, rate, carry_yield, vol):
 def fixture_f1():
     legs = [(+1, 90.0, False), (-1, 95.0, False), (-1, 105.0, True), (+1, 110.0, True)]
     prob_above, quantile_at = lognormal(TEST_SPOT, TEST_VOL, TEST_YEARS)
-    model_value = sum(q * bs_price(TEST_SPOT, k, 0.0, 0.0, TEST_VOL, TEST_YEARS, c) for q, k, c in legs)
+    model_value = plain_sum(q * bs_price(TEST_SPOT, k, 0.0, 0.0, TEST_VOL, TEST_YEARS, c) for q, k, c in legs)
     entry_credit = 1.50
     return {
         "entry_credit_per_share": entry_credit,
@@ -419,7 +433,7 @@ def essvi_noisy():
                 "years": years,
                 "true": {"theta": theta, "rho": rho, "psi": psi},
                 "quotes": quotes,
-                "rmse_true": math.sqrt(sum(errors) / len(errors)),
+                "rmse_true": math.sqrt(plain_sum(errors) / len(errors)),
             }
         )
     return {"half_width": half, "rmse_threshold": half / math.sqrt(3.0), "slices": slices}
@@ -449,13 +463,13 @@ def har_hand():
     rv = [Fraction(Decimal(v)) for v in HAR_HAND_RV]
     rows, targets = [], []
     for t in range(21, len(rv) - 1):
-        week = sum(rv[t - 4 : t + 1]) / 5
-        month = sum(rv[t - 21 : t + 1]) / 22
+        week = plain_sum(rv[t - 4 : t + 1]) / 5
+        month = plain_sum(rv[t - 21 : t + 1]) / 22
         rows.append([Fraction(1), rv[t], week, month])
         targets.append(rv[t + 1])
     n = 4
-    a = [[sum(r[i] * r[j] for r in rows) for j in range(n)] for i in range(n)]
-    b = [sum(r[i] * y for r, y in zip(rows, targets)) for i in range(n)]
+    a = [[plain_sum(r[i] * r[j] for r in rows) for j in range(n)] for i in range(n)]
+    b = [plain_sum(r[i] * y for r, y in zip(rows, targets)) for i in range(n)]
     # Gauss-Jordan on exact fractions.
     for col in range(n):
         pivot = next(r for r in range(col, n) if a[r][col] != 0)
@@ -705,7 +719,7 @@ class LegGrid:
         total = 0.0
         for dj, w_vol in enumerate(wv):
             row = self.values[(left, j0 + dj)]
-            total += w_vol * sum(w * row[i0 + k] for k, w in enumerate(wx))
+            total += w_vol * plain_sum(w * row[i0 + k] for k, w in enumerate(wx))
         return total
 
 
@@ -864,11 +878,11 @@ def adjustments_f4():
             return 0.0, 0.0
         now = value(holding, spot, False)
         pnl = [value(holding, s, True) - now for s in terminals]
-        mean = sum(pnl) / len(pnl)
-        variance = sum((x - mean) ** 2 for x in pnl) / len(pnl)
+        mean = plain_sum(pnl) / len(pnl)
+        variance = plain_sum((x - mean) ** 2 for x in pnl) / len(pnl)
         k = min(max(math.ceil((1.0 - level) * len(pnl)), 1), len(pnl))
         tail = sorted(pnl)[:k]
-        return sum(tail) / k, variance
+        return plain_sum(tail) / k, variance
 
     before, _ = risk(position)
     rows = []
@@ -919,14 +933,14 @@ def journal_calibration():
     from fractions import Fraction
 
     entries = [(Fraction(Decimal(p)), won) for p, won in JOURNAL]
-    brier = sum((p - (1 if won else 0)) ** 2 for p, won in entries) / len(entries)
+    brier = plain_sum((p - (1 if won else 0)) ** 2 for p, won in entries) / len(entries)
     bins = {}
     for p, won in entries:
         bins.setdefault(min(int(p * 10), 9), []).append((p, won))
     rows = [
         {
-            "predicted": float(sum(p for p, _ in group) / len(group)),
-            "realised": float(Fraction(sum(1 for _, won in group if won), len(group))),
+            "predicted": float(plain_sum(p for p, _ in group) / len(group)),
+            "realised": float(Fraction(plain_sum(1 for _, won in group if won), len(group))),
             "count": len(group),
         }
         for _, group in sorted(bins.items())
@@ -985,7 +999,7 @@ def etp_synthetic():
             count += 1
             p *= lam * dt / count
             cumulative += p
-        jump = sum(-eta * math.log(jumps.uniform()) for _ in range(count))
+        jump = plain_sum(-eta * math.log(jumps.uniform()) for _ in range(count))
         dy = y * (keep - 1.0) + t["vol"] * sd * z + (jump - lam * eta * dt)
         y += dy
         x += t["decay"] * dt + dy

@@ -13,6 +13,12 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
+      # The golden generator. Pinned so a runner image's Python update
+      # cannot move a golden; 3.12 is the first version whose built-in
+      # sum() differs, which the generator must not depend on.
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
       - uses: actions/setup-node@v4
         with:
           node-version: 26
@@ -23,3 +29,9 @@ jobs:
         working-directory: apps/desktop/ui
       - name: Verify
         run: cargo xtask verify
+      # The UI tests, including the chart draw-call snapshots, run even when
+      # an earlier step of the gate failed, so every platform reports them.
+      - name: UI tests
+        if: ${{ !cancelled() }}
+        run: npm test
+        working-directory: apps/desktop/ui

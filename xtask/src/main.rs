@@ -86,7 +86,7 @@ const VERIFY_STEPS: &[Step] = &[
     },
     Step {
         name: "test",
-        action: Action::Cargo(&["test", "--workspace"]),
+        action: Action::Cargo(&["test", "--workspace", "--no-fail-fast"]),
     },
     Step {
         name: "check-deps",
