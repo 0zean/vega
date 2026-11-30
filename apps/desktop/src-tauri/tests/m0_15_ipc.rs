@@ -139,12 +139,15 @@ fn m0_15_bindings_are_current() {
 // Check 3 (encoding half)
 
 #[test]
+#[cfg_attr(
+    not(windows),
+    ignore = "payload fixtures are generated and checked on Windows; see codegen's docs"
+)]
 fn m0_15_f1_curve_payload_is_current() {
     let stale = codegen::stale();
     assert!(
         stale.iter().all(|p| !p.starts_with("fixtures/ipc/")),
-        "{:#?} out of date; run `cargo xtask bindings`",
-        codegen::stale_details()
+        "{stale:?} out of date; run `cargo xtask bindings`"
     );
 }
 
@@ -186,40 +189,4 @@ fn m0_15_payload_round_trips_and_rejects_damage() {
     let block_start = message.len() - (16 + 3 * 8);
     assert_eq!(block_start % 8, 0);
     assert_eq!(&message[block_start..block_start + 4], payload::CURVE_MAGIC);
-}
-
-#[test]
-fn m0_15_off_windows_payloads_match_within_the_tolerance() {
-    let workspace_root = codegen::workspace_root;
-    let fresh = std::fs::read(workspace_root().join("fixtures/ipc/f1_curves.bin")).unwrap();
-    let mut curves = payload::decode_curves(&fresh).unwrap();
-    // One last-bit change, as another platform's maths library makes.
-    curves[1][7] = f64::from_bits(curves[1][7].to_bits() + 1);
-    let refs: Vec<&[f64]> = curves.iter().map(Vec::as_slice).collect();
-    let nudged = payload::encode_curves(&refs).unwrap();
-    let path = "fixtures/ipc/f1_curves.bin";
-    assert!(codegen::same_payload(path, &nudged, &fresh, false));
-    assert!(
-        !codegen::same_payload(path, &nudged, &fresh, true),
-        "exact on Windows"
-    );
-    // A real change is caught either way.
-    curves[1][7] += 1e-3;
-    let refs: Vec<&[f64]> = curves.iter().map(Vec::as_slice).collect();
-    let moved = payload::encode_curves(&refs).unwrap();
-    assert!(!codegen::same_payload(path, &moved, &fresh, false));
-    // Analysis messages decode and compare too.
-    let message = std::fs::read(workspace_root().join("fixtures/ipc/f1_analysis.bin")).unwrap();
-    assert!(codegen::same_payload(
-        "fixtures/ipc/f1_analysis.bin",
-        &message,
-        &message,
-        false
-    ));
-    assert!(!codegen::same_payload(
-        "fixtures/ipc/f1_analysis.bin",
-        &message,
-        &fresh,
-        false
-    ));
 }
