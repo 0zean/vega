@@ -28,6 +28,7 @@ pub mod policy;
 pub mod price_grid;
 pub mod pricer;
 pub mod profile;
+pub mod reconstructed;
 pub mod replay;
 pub mod scenario;
 pub mod scoring;

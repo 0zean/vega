@@ -21,7 +21,7 @@ use chrono::Datelike;
 use serde::Serialize;
 use vega_domain::{
     ChainEntry, ChainSnapshot, Contract, Decimal, Expiry, NaiveDate, Price, Quote, Reason, Right,
-    Strike,
+    Strike, Timestamp,
 };
 use vega_quant::har::{Har, HarError};
 
@@ -106,6 +106,22 @@ impl Default for Spread {
             relative: Decimal::new(2, 2),
             minimum: Decimal::new(1, 2),
         }
+    }
+}
+
+impl Spread {
+    /// A quote at `at` with `mid` between its bid and ask: max(minimum,
+    /// relative × mid) either side, rounded to six decimals, the bid
+    /// floored at zero.
+    pub fn around(&self, mid: Decimal, at: Timestamp) -> Quote {
+        let half = self.minimum.max(mid * self.relative);
+        let bid = (mid - half).max(Decimal::ZERO).round_dp(6);
+        let ask = (mid + half).round_dp(6);
+        Quote::new(bid, ask, at).expect("neither side is negative")
+    }
+
+    fn valid(&self) -> bool {
+        self.relative >= Decimal::ZERO && self.minimum >= Decimal::ZERO
     }
 }
 
@@ -201,7 +217,7 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
         {
             return Err(ReplayError::BadGrid);
         }
-        if spread.relative < Decimal::ZERO || spread.minimum < Decimal::ZERO {
+        if !spread.valid() {
             return Err(ReplayError::BadSpread);
         }
         let variances = bars.log_returns().into_iter().map(|(_, r)| r * r).collect();
@@ -360,14 +376,11 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
         }
     }
 
-    /// A quote around `value` by the spread rule, or `None` if `value` is
-    /// not a finite number.
-    fn quote(&self, value: f64, at: vega_domain::Timestamp) -> Option<Quote> {
+    /// A quote around `value`, rounded to six decimals, by the spread
+    /// rule, or `None` if `value` is not a finite number.
+    fn quote(&self, value: f64, at: Timestamp) -> Option<Quote> {
         let mid = Decimal::try_from(value.max(0.0)).ok()?.round_dp(6);
-        let half = self.spread.minimum.max(mid * self.spread.relative);
-        let bid = (mid - half).max(Decimal::ZERO).round_dp(6);
-        let ask = (mid + half).round_dp(6);
-        Quote::new(bid, ask, at).ok()
+        Some(self.spread.around(mid, at))
     }
 }
 
