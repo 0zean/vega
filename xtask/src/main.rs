@@ -138,6 +138,29 @@ fn ensure_ui_dependencies() -> Result<(), String> {
     Ok(())
 }
 
+/// Clippy over `vega-py` with its `python` feature, the PyO3 module that
+/// the workspace build leaves out so plain `verify` needs no Python.
+fn python_lint() -> Result<(), String> {
+    let status = cargo()
+        .args([
+            "clippy",
+            "-p",
+            "vega-py",
+            "--features",
+            "python",
+            "--all-targets",
+            "--",
+            "-D",
+            "warnings",
+        ])
+        .status()
+        .map_err(|e| format!("could not run cargo clippy for vega-py: {e}"))?;
+    if !status.success() {
+        return Err("verify failed at step `python`".to_string());
+    }
+    Ok(())
+}
+
 /// Checks that only mean something in a release build: ignored tests named
 /// `…_budget_…` (speed budgets) or `…_release_…` (release-only behaviour),
 /// run in release mode.
@@ -217,6 +240,8 @@ fn verify(full: bool) -> Result<(), String> {
     if full {
         eprintln!("xtask: verify › goldens");
         goldens::run(true)?;
+        eprintln!("xtask: verify › python (vega-py's Python module, linted)");
+        python_lint()?;
         eprintln!("xtask: verify › release (budgets and release-only checks)");
         release_checks()?;
     }

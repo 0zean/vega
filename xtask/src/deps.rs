@@ -29,6 +29,10 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "vega-alpaca",
         ],
     ),
+    (
+        "vega-py",
+        &["vega-domain", "vega-quant", "vega-analytics", "vega-app"],
+    ),
     ("xtask", &[]),
 ];
 

@@ -1,0 +1,15 @@
+[build-system]
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
+
+[project]
+name = "vega"
+description = "Vega's analysis engine for research notebooks: the same analyze the desktop screen runs."
+requires-python = ">=3.10"
+dynamic = ["version"]
+
+[tool.maturin]
+# Python code in python/vega, the compiled module at vega._vega.
+python-source = "python"
+module-name = "vega._vega"
+features = ["python", "pyo3/extension-module"]
