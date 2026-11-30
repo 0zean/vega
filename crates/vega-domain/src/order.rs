@@ -81,6 +81,24 @@ pub struct RiskSummary {
     pub buying_power: Option<Money>,
 }
 
+/// Which review this is. Each confirmation of an order gets its own, unique
+/// across the account's history, and the broker's client order id is made
+/// from it: resending one review cannot place a second order, while
+/// reviewing the same draft again is a new order. The shell draws it when
+/// you confirm; it is never derived from the order's contents.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize)]
+pub struct ReviewId(u128);
+
+impl ReviewId {
+    pub const fn new(value: u128) -> Self {
+        Self(value)
+    }
+
+    pub fn value(&self) -> u128 {
+        self.0
+    }
+}
+
 /// A plan to enter a structure too large for one order: several orders,
 /// in this sequence, each within the leg limit and covered on its own.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -242,17 +260,19 @@ impl OrderDraft {
         Ok(())
     }
 
-    /// Checks the order and attaches the risk you confirmed: the only way
-    /// to a [`ReviewedOrder`].
+    /// Checks the order and attaches the risk you confirmed, under the id
+    /// of this review: the only way to a [`ReviewedOrder`].
     pub fn review(
         self,
         permissions: &Permissions,
         confirmed: RiskSummary,
+        id: ReviewId,
     ) -> Result<ReviewedOrder, OrderError> {
         self.validate(permissions)?;
         Ok(ReviewedOrder {
             draft: self,
             risk: confirmed,
+            id,
         })
     }
 
@@ -435,6 +455,7 @@ struct Covers {
 pub struct ReviewedOrder {
     draft: OrderDraft,
     risk: RiskSummary,
+    id: ReviewId,
 }
 
 impl ReviewedOrder {
@@ -444,6 +465,11 @@ impl ReviewedOrder {
 
     pub fn risk(&self) -> &RiskSummary {
         &self.risk
+    }
+
+    /// The review this order came from. A clone is the same review.
+    pub fn id(&self) -> ReviewId {
+        self.id
     }
 
     /// The net limit per unit: set, since review requires it.

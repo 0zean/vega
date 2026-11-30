@@ -6,7 +6,8 @@ use std::str::FromStr;
 
 use vega_domain::{
     Contract, Decimal, Deliverable, Expiry, Instrument, Intent, Leg, MAX_LEGS, OrderDraft,
-    OrderError, Permissions, Quantity, Right, RiskSummary, Side, Strategy, Strike, Symbol,
+    OrderError, Permissions, Quantity, ReviewId, Right, RiskSummary, Side, Strategy, Strike,
+    Symbol,
 };
 
 fn uvxy() -> Symbol {
@@ -87,7 +88,9 @@ fn m4_01_f4_becomes_one_unit_of_a_two_to_three_ratio() {
     assert_eq!(doubled.legs(), draft.legs());
 
     // It passes every check at level 3 and can be reviewed.
-    let reviewed = priced(draft).review(&LEVEL_3, risk()).unwrap();
+    let reviewed = priced(draft)
+        .review(&LEVEL_3, risk(), ReviewId::new(1))
+        .unwrap();
     assert_eq!(reviewed.limit(), Decimal::from_str("1.14").unwrap());
     assert_eq!(reviewed.order().quantity(), 1);
 
@@ -265,7 +268,7 @@ fn m4_01_a_spread_needs_level_three() {
     );
     assert_eq!(long.validate(&at(2)), Ok(()));
     // Rejected orders can never be reviewed.
-    assert!(spread.review(&at(2), risk()).is_err());
+    assert!(spread.review(&at(2), risk(), ReviewId::new(1)).is_err());
 }
 
 // Check 6

@@ -8,6 +8,7 @@ pub mod http;
 pub mod limiter;
 pub mod mapping;
 pub mod order_probe;
+pub mod orders;
 pub mod record;
 pub mod rest;
 pub mod stream;

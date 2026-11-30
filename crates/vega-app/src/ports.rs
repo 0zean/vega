@@ -130,10 +130,11 @@ pub trait OrderGateway {
 /// Nor can a reviewed order be made without review:
 ///
 /// ```compile_fail
-/// use vega_domain::{OrderDraft, ReviewedOrder, RiskSummary};
+/// use vega_domain::{OrderDraft, ReviewId, ReviewedOrder, RiskSummary};
 ///
 /// fn forge(draft: OrderDraft) -> ReviewedOrder {
-///     ReviewedOrder { draft, risk: RiskSummary { max_loss: None, buying_power: None } }
+///     let risk = RiskSummary { max_loss: None, buying_power: None };
+///     ReviewedOrder { draft, risk, id: ReviewId::new(1) }
 /// }
 /// ```
 #[cfg(doctest)]

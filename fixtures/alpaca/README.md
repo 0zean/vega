@@ -45,5 +45,10 @@ order sent), `order_replies.json` (every reply: submit, each look, the
 cancel) and `order_summary.json` (the verdict, the statuses seen, the quotes
 and the limit). Order ids and client order ids are replaced at every depth.
 
+`order_f4.json` (plan unit M4-03) is the `POST /v2/orders` body for F4
+reviewed at a 1.14 debit under review id 1, written from Alpaca's documented
+order fields and the M1-11 probe's body. M4-10 confirms the names against
+recorded replies.
+
 Every identifier in the hand-written files is a placeholder. Never paste a real account
 number, key or order id here.

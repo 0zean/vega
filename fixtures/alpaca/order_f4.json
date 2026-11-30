@@ -1,0 +1,22 @@
+{
+  "order_class": "mleg",
+  "qty": "1",
+  "type": "limit",
+  "limit_price": "1.14",
+  "time_in_force": "day",
+  "client_order_id": "vega-00000000000000000000000000000001",
+  "legs": [
+    {
+      "symbol": "UVXY261218C00025000",
+      "ratio_qty": "2",
+      "side": "sell",
+      "position_intent": "sell_to_open"
+    },
+    {
+      "symbol": "UVXY270115C00030000",
+      "ratio_qty": "3",
+      "side": "buy",
+      "position_intent": "buy_to_open"
+    }
+  ]
+}

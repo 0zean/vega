@@ -30,8 +30,8 @@ pub use history::{Bar, Split};
 pub use money::{Money, Multiplier, Price};
 pub use occ::{OccError, OccSymbol};
 pub use order::{
-    Intent, MAX_LEGS, OrderDraft, OrderError, OrderLeg, Permissions, ReviewedOrder, RiskSummary,
-    SequencedPlan, Side, SubmittedOrder,
+    Intent, MAX_LEGS, OrderDraft, OrderError, OrderLeg, Permissions, ReviewId, ReviewedOrder,
+    RiskSummary, SequencedPlan, Side, SubmittedOrder,
 };
 pub use quantity::Quantity;
 pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, market_date};
