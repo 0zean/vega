@@ -4,6 +4,7 @@
 //! section 9 for what Alpaca provides.
 
 mod dto;
+pub mod gateway;
 pub mod http;
 pub mod limiter;
 pub mod mapping;
@@ -12,6 +13,7 @@ pub mod orders;
 pub mod record;
 pub mod rest;
 pub mod stream;
+pub mod trade_stream;
 
 pub use mapping::{
     AccountFigures, JoinReport, ListedContract, MappingError, MappingReport, OptionSnapshot, Page,

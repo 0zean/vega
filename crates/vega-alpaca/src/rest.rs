@@ -110,7 +110,7 @@ impl RestConfig {
     }
 
     /// The wait after attempt `attempt` (1-based) fails.
-    fn backoff(&self, attempt: u32) -> Duration {
+    pub(crate) fn backoff(&self, attempt: u32) -> Duration {
         let doubled = self
             .first_backoff
             .saturating_mul(1u32.checked_shl(attempt - 1).unwrap_or(u32::MAX));
@@ -367,17 +367,31 @@ impl<T: Transport> RestClient<T> {
     }
 
     /// One request to the trading host, sent once and never retried, with
-    /// whatever status came back. It exists for the M1-11 order probe,
-    /// which records rejections as well as acceptances; M4's order gateway
-    /// replaces it.
+    /// whatever status came back. The M1-11 order probe uses it to record
+    /// rejections as well as acceptances; the order gateway builds its own
+    /// retries on it, since whether resending is safe depends on the call.
     pub async fn trading_once(
         &self,
         method: Method,
         path: &str,
         body: Option<String>,
     ) -> Result<HttpResponse, RestError> {
+        self.trading_with_query(method, path, &[], body).await
+    }
+
+    /// [`Self::trading_once`] with a query string.
+    pub(crate) async fn trading_with_query(
+        &self,
+        method: Method,
+        path: &str,
+        query: &[(&str, String)],
+        body: Option<String>,
+    ) -> Result<HttpResponse, RestError> {
         let mut url = self.config.trading_url.clone();
         url.set_path(path);
+        if !query.is_empty() {
+            url.query_pairs_mut().extend_pairs(query);
+        }
         self.trading_limiter.acquire().await;
         let request = HttpRequest {
             method,
@@ -392,6 +406,10 @@ impl<T: Transport> RestClient<T> {
                 message: e.0,
                 attempts: 1,
             })
+    }
+
+    pub(crate) fn config(&self) -> &RestConfig {
+        &self.config
     }
 
     fn headers(&self) -> Vec<Header> {
@@ -412,7 +430,7 @@ impl<T: Transport> RestClient<T> {
 
 /// Alpaca's error bodies are `{"code": …, "message": "…"}`; anything else
 /// is passed on, cut short.
-fn error_message(body: &str) -> String {
+pub(crate) fn error_message(body: &str) -> String {
     serde_json::from_str::<serde_json::Value>(body)
         .ok()
         .and_then(|v| v.get("message")?.as_str().map(str::to_string))

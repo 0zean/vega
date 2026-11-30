@@ -13,6 +13,7 @@ mod history;
 mod money;
 mod occ;
 mod order;
+mod order_state;
 mod quantity;
 mod quote;
 mod stat;
@@ -33,6 +34,7 @@ pub use order::{
     Intent, MAX_LEGS, OrderDraft, OrderError, OrderLeg, Permissions, ReviewId, ReviewedOrder,
     RiskSummary, SequencedPlan, Side, SubmittedOrder,
 };
+pub use order_state::{Execution, OrderState, OrderTracker, OrderUpdate, TrackedOrder, TradeEvent};
 pub use quantity::Quantity;
 pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, market_date};
 pub use stat::{Reason, Stat};

@@ -484,4 +484,8 @@ pub struct SubmittedOrder {
     pub order: ReviewedOrder,
     /// The broker's id for it.
     pub broker_id: String,
+    /// The id it was sent under, made from the review.
+    pub client_order_id: String,
+    /// The broker id of the order this one replaced, if it is a replacement.
+    pub replaces: Option<String>,
 }

@@ -63,11 +63,22 @@ pub trait Connector: Send + Sync {
 #[derive(Debug, Clone)]
 pub struct WebSocketConnector {
     url: Url,
+    msgpack: bool,
 }
 
 impl WebSocketConnector {
+    /// A connection asking for msgpack frames, as the market-data streams
+    /// require.
     pub fn new(url: Url) -> Self {
-        Self { url }
+        Self { url, msgpack: true }
+    }
+
+    /// A connection speaking JSON, as the trading stream does.
+    pub fn json(url: Url) -> Self {
+        Self {
+            url,
+            msgpack: false,
+        }
     }
 }
 
@@ -82,10 +93,12 @@ impl Connector for WebSocketConnector {
             .map_err(|e| ConnectError(e.to_string()))?;
         // The option stream refuses JSON clients (error 412) and names this
         // header as the way to ask for msgpack.
-        request.headers_mut().insert(
-            header::CONTENT_TYPE,
-            HeaderValue::from_static("application/msgpack"),
-        );
+        if self.msgpack {
+            request.headers_mut().insert(
+                header::CONTENT_TYPE,
+                HeaderValue::from_static("application/msgpack"),
+            );
+        }
         let (socket, _) = tokio_tungstenite::connect_async(request)
             .await
             .map_err(|e| ConnectError(e.to_string()))?;
@@ -129,8 +142,12 @@ impl StreamStats {
         self.reconnects.load(Ordering::Relaxed)
     }
 
-    fn count_malformed(&self) {
+    pub(crate) fn count_malformed(&self) {
         self.malformed.fetch_add(1, Ordering::Relaxed);
+    }
+
+    pub(crate) fn count_reconnect(&self) {
+        self.reconnects.fetch_add(1, Ordering::Relaxed);
     }
 }
 
@@ -226,7 +243,7 @@ impl<C: Connector> QuoteStream<C> {
                 () = tokio::time::sleep(wait) => {}
                 () = updates.closed() => return Ok(()),
             }
-            self.stats.reconnects.fetch_add(1, Ordering::Relaxed);
+            self.stats.count_reconnect();
         }
     }
 

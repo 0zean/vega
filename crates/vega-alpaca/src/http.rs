@@ -31,13 +31,14 @@ impl fmt::Debug for Header {
     }
 }
 
-/// An HTTP method. Market data and account reads are `GET`; only the M1-11
-/// order probe sends `POST` and `DELETE` until M4's order gateway.
+/// An HTTP method. Market data and account reads are `GET`; orders are
+/// placed with `POST`, replaced with `PATCH` and cancelled with `DELETE`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Method {
     #[default]
     Get,
     Post,
+    Patch,
     Delete,
 }
 
@@ -114,6 +115,7 @@ impl Transport for ReqwestTransport {
         let mut builder = match request.method {
             Method::Get => self.client.get(request.url),
             Method::Post => self.client.post(request.url),
+            Method::Patch => self.client.patch(request.url),
             Method::Delete => self.client.delete(request.url),
         };
         if let Some(body) = request.body {
