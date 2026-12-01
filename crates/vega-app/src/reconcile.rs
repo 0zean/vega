@@ -12,12 +12,19 @@
 //!   short put +100k.
 //! - **Exercise** of k long contracts does the same from the long side: a
 //!   call +100k shares, a put −100k.
-//! - **Expiry** removes the contract wherever it is held.
+//! - **Expiry** removes the number of contracts the activity states, oldest
+//!   holding first, so two contracts of which one was assigned and one
+//!   expired come out right whichever activity is applied first.
 //!
 //! A removed option realises its premium: what it cost to open, with the
 //! sign reversed, so a short realises its credit and a long loses its
-//! debit. The shares join the strategy the option was in, costed at the
-//! strike. They are made from the contract's own terms rather than from
+//! debit. The shares are costed at the strike. Delivered against shares of
+//! the opposite sign they close them, in the option's own strategy first
+//! and then wherever else they are held, and the difference between what
+//! the closed shares cost and the strike is realised: a covered call
+//! assigned leaves no shares and the gain on them, not a long and a short
+//! side by side. What is left over joins the option's strategy. They are
+//! made from the contract's own terms rather than from
 //! the share trade (`OPTRD`) Alpaca posts beside the event, which is
 //! acknowledged and otherwise ignored, so an event and its trade are never
 //! counted twice.
@@ -97,6 +104,10 @@ pub enum Cause {
     Assigned,
     Exercised,
     Expired,
+    /// Shares closed by the shares an assignment or exercise delivered.
+    /// The entry's `contract` is the option that delivered them and its
+    /// `quantity` the shares closed, signed as they were held.
+    SharesClosed,
 }
 
 /// Profit or loss made final by an activity.
@@ -106,7 +117,8 @@ pub struct Realised {
     pub date: NaiveDate,
     pub strategy: StrategyKey,
     pub contract: Contract,
-    /// Contracts removed, signed as they were held.
+    /// Contracts removed, signed as they were held; for
+    /// [`Cause::SharesClosed`], shares.
     pub quantity: i64,
     pub cause: Cause,
     pub amount: Money,
@@ -237,23 +249,40 @@ impl Book {
             shares.push((strategy, delivered));
         }
         for (strategy, quantity) in shares {
-            let cost = Money::new(Decimal::from(quantity) * contract.strike.value());
-            self.add_shares(strategy, &contract.underlying, quantity, cost);
+            for (closed_in, closed, amount) in self.deliver_shares(strategy, &contract, quantity) {
+                realised.push(Realised {
+                    activity_id: activity.id.clone(),
+                    date: activity.date,
+                    strategy: closed_in,
+                    contract: contract.clone(),
+                    quantity: closed,
+                    cause: Cause::SharesClosed,
+                    amount,
+                });
+            }
         }
         self.holdings.retain(|h| h.quantity != 0);
         Some(realised)
     }
 
-    /// Expiry: removes the contract from every holding of it.
+    /// Expiry: removes the contracts the activity states, oldest holding
+    /// first. More than are held matches nothing.
     fn expire(&mut self, activity: &Activity) -> Option<Vec<Realised>> {
         let symbol = OccSymbol::parse(&activity.symbol).ok()?;
+        let mut left = contracts(activity.qty)?;
         let held = self.matching(&symbol, |_| true);
-        if held.is_empty() {
+        let available: i64 = held.iter().map(|&i| self.holdings[i].quantity.abs()).sum();
+        if held.is_empty() || available < left {
             return None;
         }
         let mut realised = Vec::new();
         for i in held {
-            let quantity = self.holdings[i].quantity;
+            if left == 0 {
+                break;
+            }
+            let take = left.min(self.holdings[i].quantity.abs());
+            left -= take;
+            let quantity = take * self.holdings[i].quantity.signum();
             let contract = option_of(&self.holdings[i].instrument).clone();
             let (strategy, amount) = self.remove(i, quantity);
             realised.push(Realised {
@@ -288,11 +317,60 @@ impl Book {
     /// share of the cost, and returns the strategy and the premium realised.
     fn remove(&mut self, i: usize, quantity: i64) -> (StrategyKey, Money) {
         let holding = &mut self.holdings[i];
-        let share = Decimal::from(quantity) / Decimal::from(holding.quantity);
-        let cost = Money::new(holding.cost.amount() * share);
+        // Multiplied before it is divided, so a third of a cost that
+        // divides evenly is exact. What stays is the rest, to the cent.
+        let cost = Money::new(
+            holding.cost.amount() * Decimal::from(quantity) / Decimal::from(holding.quantity),
+        );
         holding.quantity -= quantity;
         holding.cost = holding.cost - cost;
         (holding.strategy, -cost)
+    }
+
+    /// Books `quantity` shares delivered by `contract` at its strike, for
+    /// the strategy the option was in. Shares of the opposite sign are
+    /// closed first, that strategy's and then any other's, each closing
+    /// returned as (strategy, shares closed as held, amount realised); what
+    /// is left joins the strategy.
+    fn deliver_shares(
+        &mut self,
+        strategy: StrategyKey,
+        contract: &Contract,
+        quantity: i64,
+    ) -> Vec<(StrategyKey, i64, Money)> {
+        let strike = contract.strike.value();
+        let shares = Instrument::Shares(contract.underlying.clone());
+        let mut opposite: Vec<usize> = self
+            .holdings
+            .iter()
+            .enumerate()
+            .filter(|(_, h)| h.instrument == shares && h.quantity.signum() == -quantity.signum())
+            .map(|(i, _)| i)
+            .collect();
+        // The option's own strategy first; the sort is stable, so the rest
+        // stay in book order.
+        opposite.sort_by_key(|&i| self.holdings[i].strategy != strategy);
+
+        let mut left = quantity;
+        let mut closings = Vec::new();
+        for i in opposite {
+            if left == 0 {
+                break;
+            }
+            let take = left.abs().min(self.holdings[i].quantity.abs());
+            let closed = take * self.holdings[i].quantity.signum();
+            // The shares held leave at what they cost; the delivery that
+            // closes them is `-closed` shares at the strike.
+            let (closed_in, released) = self.remove(i, closed);
+            let delivered = Decimal::from(-closed) * strike;
+            closings.push((closed_in, closed, Money::new(released.amount() - delivered)));
+            left += closed;
+        }
+        if left != 0 {
+            let cost = Money::new(Decimal::from(left) * strike);
+            self.add_shares(strategy, &contract.underlying, left, cost);
+        }
+        closings
     }
 
     fn add_shares(&mut self, strategy: StrategyKey, symbol: &Symbol, quantity: i64, cost: Money) {
