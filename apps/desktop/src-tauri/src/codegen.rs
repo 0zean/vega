@@ -13,9 +13,14 @@
 
 use std::path::PathBuf;
 
-use vega_app::chain::ChainListing;
-use vega_app::ports::{AccountSource, Balances, Clock, LiveChainSource, OrderGateway, PortError};
-use vega_domain::{Environment, ReviewedOrder, SubmittedOrder, Symbol, Timestamp};
+use vega_app::chain::{ChainListing, ListedEntry};
+use vega_app::ports::{
+    AccountSource, Balances, Clock, HeldInstrument, LiveChainSource, OrderGateway, PortError,
+    PositionLeg,
+};
+use vega_domain::{
+    Environment, OccSymbol, Price, ReviewedOrder, SubmittedOrder, Symbol, TimeDelta, Timestamp,
+};
 
 use crate::bindings;
 use crate::commands::{self, Shell};
@@ -44,6 +49,10 @@ impl AccountSource for FixedAccount {
     async fn balances(&self) -> Result<Balances, PortError> {
         Ok(self.0.clone())
     }
+
+    async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
+        Ok(Vec::new())
+    }
 }
 
 /// The Alpaca account payload under `fixtures/alpaca/`, mapped by the
@@ -54,10 +63,12 @@ pub fn fixture_account() -> FixedAccount {
     FixedAccount(vega_alpaca::mapping::balances_of(&figures))
 }
 
-/// A broker that reports fixed balances and lists one fixed chain.
+/// A broker that reports fixed balances and holdings and lists one fixed
+/// chain.
 #[derive(Debug, Clone)]
 pub struct FixedBroker {
     pub balances: Balances,
+    pub positions: Vec<PositionLeg>,
     pub chain: ChainListing,
     /// Orders accepted so far.
     pub sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
@@ -66,6 +77,10 @@ pub struct FixedBroker {
 impl AccountSource for FixedBroker {
     async fn balances(&self) -> Result<Balances, PortError> {
         Ok(self.balances.clone())
+    }
+
+    async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
+        Ok(self.positions.clone())
     }
 }
 
@@ -121,9 +136,91 @@ pub fn fixture_chain_listing() -> ChainListing {
 pub fn fixture_broker() -> FixedBroker {
     FixedBroker {
         balances: fixture_account().0,
+        positions: Vec::new(),
         chain: fixture_chain_listing(),
         sent: Default::default(),
     }
+}
+
+/// F3, the synthetic UVXY chain, as a broker would list it: orders are
+/// priced and checked on a live chain only (M7-01), and this is the live
+/// chain whose quotes the plan's ticket figures are stated on.
+pub fn f3_listing() -> ChainListing {
+    let fixtures = crate::fixtures::Fixtures::load();
+    let chain = &fixtures.get("uvxy").expect("the UVXY fixture exists").chain;
+    let mut entries = Vec::with_capacity(chain.len());
+    for slice in chain.slices() {
+        for side in [slice.calls(), slice.puts()] {
+            for row in side.rows() {
+                let c = row.contract;
+                entries.push(ListedEntry {
+                    symbol: OccSymbol::new(c.underlying.clone(), c.expiry, c.right, c.strike)
+                        .expect("a fixture contract has an OCC symbol"),
+                    contract: c.clone(),
+                    quote: row.quote,
+                });
+            }
+        }
+    }
+    ChainListing {
+        underlying: chain.underlying().clone(),
+        as_of: chain.as_of(),
+        spot: chain.spot(),
+        entries,
+    }
+}
+
+/// One holding, for a fixed broker: an OCC symbol or `UVXY`, signed.
+pub fn holding(symbol: &str, quantity: i64, entry: &str) -> PositionLeg {
+    let instrument = match OccSymbol::parse(symbol) {
+        Ok(option) => HeldInstrument::Option(option),
+        Err(_) => HeldInstrument::Shares(Symbol::parse(symbol).expect("a valid symbol")),
+    };
+    PositionLeg {
+        instrument,
+        quantity,
+        average_entry: Price::parse(entry).expect("a valid price"),
+    }
+}
+
+/// F4 as the account holds it after M4-07's fills at 1.62 and 1.46.
+pub fn f4_holdings() -> Vec<PositionLeg> {
+    vec![
+        holding("UVXY261218C00025000", -2, "1.62"),
+        holding("UVXY270115C00030000", 3, "1.46"),
+    ]
+}
+
+/// A shell on a broker that lists F3 and holds `positions`, with the chain
+/// loaded and the holdings read: where a ticket can be priced.
+pub fn f3_shell(
+    environment: Environment,
+    positions: Vec<PositionLeg>,
+) -> Shell<StoppedClock, FixedBroker> {
+    let chain = f3_listing();
+    let shell = Shell::with_account(
+        StoppedClock(chain.as_of),
+        environment,
+        Some(FixedBroker {
+            balances: fixture_account().0,
+            positions,
+            chain,
+            sent: Default::default(),
+        }),
+    );
+    tauri::async_runtime::block_on(async {
+        commands::load_chain(
+            &shell,
+            &ChainRequest {
+                underlying: "UVXY".into(),
+                include_nonstandard: false,
+            },
+        )
+        .await
+        .expect("the broker lists F3");
+        trading::refresh_holdings(&shell, TimeDelta::zero()).await;
+    });
+    shell
 }
 
 /// A paper shell on the fixture broker, before any chain is loaded. Its
@@ -273,10 +370,10 @@ pub fn f4_analysis_under(distribution: crate::dto::DistributionKey) -> Vec<u8> {
     tauri::async_runtime::block_on(commands::analyze(&shell, &request)).expect("F4 analyses")
 }
 
-/// The ticket request for F4 on the UVXY fixture, at `limit`.
+/// The ticket request for F4's legs on the live chain, at `limit`.
 pub fn f4_ticket_request(limit: Option<&str>) -> TicketRequest {
     TicketRequest {
-        source: fixture_request("uvxy", "calendar_back_ratio").source,
+        source: live_request(LIVE_F4_LEGS).source,
         limit: limit.map(str::to_string),
         trades: None,
     }
@@ -285,10 +382,10 @@ pub fn f4_ticket_request(limit: Option<&str>) -> TicketRequest {
 /// F4's ticket on F3's quotes at the default limit, the mid to the cent.
 pub fn f4_ticket() -> TicketView {
     trading::ticket(
-        &Shell::new(StoppedClock(fixture_as_of())),
+        &f3_shell(Environment::Paper, Vec::new()),
         &f4_ticket_request(None),
     )
-    .expect("F4 prices from the fixture chain")
+    .expect("F4 prices from F3's quotes")
 }
 
 /// The hedge request for F4 on the UVXY fixture: 20 basis points to trade
@@ -314,6 +411,32 @@ pub fn f4_hedge() -> HedgeView {
         &f4_hedge_request(),
     )
     .expect("F4 hedges on the fixture chain")
+}
+
+/// The hedge request for F4 held in the account, on the live F3 chain: the
+/// same settings as [`f4_hedge_request`], on that analysis's own grid.
+pub fn f4_held_hedge_request(shell: &Shell<StoppedClock, FixedBroker>) -> HedgeRequest {
+    let request = live_request(LIVE_F4_LEGS);
+    let analysis = tauri::async_runtime::block_on(commands::analyze(shell, &request))
+        .expect("F4's legs analyse on F3");
+    let (_, curves): (serde_json::Value, _) =
+        payload::decode_message(&analysis).expect("the analysis decodes");
+    HedgeRequest {
+        source: request.source,
+        grid: curves[0].clone(),
+        cost: 0.002,
+        risk_aversion: 0.001,
+        spot_vol_per_dollar: 0.02,
+        hard_to_borrow: false,
+    }
+}
+
+/// The hedge strip and explorer for F4 held in the account: the explorer
+/// has candidates only for a position the account holds.
+pub fn f4_held_hedge() -> HedgeView {
+    let shell = f3_shell(Environment::Paper, f4_holdings());
+    crate::hedging::hedge(&shell, &f4_held_hedge_request(&shell))
+        .expect("F4 held hedges on the live chain")
 }
 
 /// Every generated file: path relative to the workspace root, and contents.
@@ -355,6 +478,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_hedge()).expect("a hedge view serialises");
     hedge_json.push('\n');
 
+    let mut held_hedge_json =
+        serde_json::to_string_pretty(&f4_held_hedge()).expect("a hedge view serialises");
+    held_hedge_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
@@ -365,6 +492,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
         ("fixtures/ipc/f4_hedge.json", hedge_json.into_bytes()),
+        (
+            "fixtures/ipc/f4_held_hedge.json",
+            held_hedge_json.into_bytes(),
+        ),
         ("fixtures/ipc/live_analysis.bin", live_analysis()),
         (
             "fixtures/ipc/f4_l2_analysis.bin",

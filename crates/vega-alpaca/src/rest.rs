@@ -6,7 +6,7 @@ use std::time::Duration;
 
 use url::Url;
 use vega_app::chain::ChainListing;
-use vega_app::ports::{AccountSource, Balances, LiveChainSource, PortError};
+use vega_app::ports::{AccountSource, Balances, LiveChainSource, PortError, PositionLeg};
 use vega_app::secrets::Credentials;
 use vega_domain::{Environment, NaiveDate, Symbol};
 
@@ -268,6 +268,12 @@ impl<T: Transport> RestClient<T> {
         Ok(mapping::account(&body)?)
     }
 
+    /// `GET /v2/positions`: every open position, in one reply.
+    pub async fn positions(&self) -> Result<Vec<PositionLeg>, RestError> {
+        let body = self.get(Api::Trading, "/v2/positions", &[]).await?;
+        Ok(mapping::positions(&body)?)
+    }
+
     async fn paged<U>(
         &self,
         api: Api,
@@ -457,6 +463,12 @@ impl<T: Transport> AccountSource for RestClient<T> {
             .await
             .map_err(|e| PortError::new(e.to_string()))?;
         Ok(mapping::balances_of(&figures))
+    }
+
+    async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
+        RestClient::positions(self)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
     }
 }
 

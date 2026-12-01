@@ -13,7 +13,7 @@ use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
 use vega_app::chain::{ChainListing, ListedEntry};
-use vega_app::ports::{Balances, NOT_REPORTED};
+use vega_app::ports::{Balances, HeldInstrument, NOT_REPORTED, PositionLeg};
 use vega_app::reconcile::{Activity, ActivityKind};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
@@ -436,6 +436,72 @@ pub fn account(json: &str) -> Result<AccountFigures, MappingError> {
         buying_power: money(account.buying_power, "buying_power")?,
         options_buying_power: account.options_buying_power.map(Money::new),
     })
+}
+
+/// Maps `GET /v2/positions`: every holding, in the payload's order.
+///
+/// The sign comes from `side`, and `qty`'s own sign is dropped, so the
+/// result is the same whether Alpaca writes a short's quantity as `-2` or
+/// `2`. Options are whole contracts; a fraction of a share is refused, since
+/// nothing here can cover a call with it or close it in an option order.
+pub fn positions(json: &str) -> Result<Vec<PositionLeg>, MappingError> {
+    let records: Vec<dto::Position> = decode(json)?;
+    records
+        .into_iter()
+        .enumerate()
+        .map(|(i, record)| {
+            let at = |field: &str| format!("[{i}].{field}");
+            let symbol = required(record.symbol, || at("symbol"))?;
+            let class = required(record.asset_class, || at("asset_class"))?;
+            let instrument = match class.as_str() {
+                "us_option" => HeldInstrument::Option(
+                    OccSymbol::parse(&symbol)
+                        .map_err(|e| MappingError::invalid(at("symbol"), e.to_string()))?,
+                ),
+                "us_equity" => HeldInstrument::Shares(
+                    Symbol::parse(&symbol)
+                        .map_err(|e| MappingError::invalid(at("symbol"), e.to_string()))?,
+                ),
+                other => {
+                    return Err(MappingError::invalid(
+                        at("asset_class"),
+                        format!("`{other}` is neither us_equity nor us_option"),
+                    ));
+                }
+            };
+            let qty = required(record.qty, || at("qty"))?.abs();
+            let size = if qty.fract() == Decimal::ZERO {
+                i64::try_from(qty).ok().filter(|n| *n > 0)
+            } else {
+                None
+            }
+            .ok_or_else(|| {
+                MappingError::invalid(
+                    at("qty"),
+                    format!("`{qty}` is not a whole, non-zero number"),
+                )
+            })?;
+            let side = required(record.side, || at("side"))?;
+            let quantity = match side.as_str() {
+                "long" => size,
+                "short" => -size,
+                other => {
+                    return Err(MappingError::invalid(
+                        at("side"),
+                        format!("`{other}` is neither long nor short"),
+                    ));
+                }
+            };
+            let entry = required(record.avg_entry_price, || at("avg_entry_price"))?;
+            let average_entry = Price::new(entry)
+                .map_err(|e| MappingError::invalid(at("avg_entry_price"), e.to_string()))?;
+            Ok(PositionLeg {
+                instrument,
+                quantity,
+                average_entry,
+            })
+        })
+        .collect()
 }
 
 /// One page of account activities: the option events on it, and how many

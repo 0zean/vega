@@ -52,6 +52,7 @@ export function describeError(error: unknown): string {
   switch (e?.kind) {
     case "data":
     case "invalid":
+    case "refused":
       return e.message;
     case "notFound":
       return `Nothing called ${e.name}`;

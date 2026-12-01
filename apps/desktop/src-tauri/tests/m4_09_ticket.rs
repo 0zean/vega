@@ -1,27 +1,22 @@
 //! Plan unit M4-09, the shell's side: the ticket's prices, review before
 //! submit, the live guard and the limit warning. The UI's side is in
 //! `apps/desktop/ui/tests/ticket.test.tsx`.
+//!
+//! Since M7-01 a ticket is priced on a live chain only, so these run on a
+//! broker that lists F3: the same quotes, reached the way an order is.
 
 use vega_desktop::codegen::{
-    StoppedClock, f4_ticket, f4_ticket_request, fixture_broker, fixture_request,
+    LIVE_F4_LEGS, StoppedClock, f3_shell, f4_ticket, f4_ticket_request, live_request,
 };
 use vega_desktop::commands::{self, Shell};
 use vega_desktop::dto::IpcError;
 use vega_desktop::trading::{
     LIVE_CONFIRMATION, enable_live_trading, order_status, review_order, submit_order, ticket,
 };
-use vega_domain::{Environment, Timestamp};
-
-fn as_of() -> Timestamp {
-    vega_desktop::fixtures::Fixtures::load()
-        .get("uvxy")
-        .unwrap()
-        .chain
-        .as_of()
-}
+use vega_domain::Environment;
 
 fn shell(environment: Environment) -> Shell<StoppedClock, vega_desktop::codegen::FixedBroker> {
-    Shell::with_account(StoppedClock(as_of()), environment, Some(fixture_broker()))
+    f3_shell(environment, Vec::new())
 }
 
 fn block<T>(future: impl Future<Output = T>) -> T {
@@ -109,11 +104,7 @@ fn m4_09_submit_is_reachable_only_from_the_reviewed_state() {
 #[test]
 fn m4_09_review_keeps_the_analysis_the_screen_showed() {
     let shell = shell(Environment::Paper);
-    let shown = block(commands::analyze(
-        &shell,
-        &fixture_request("uvxy", "calendar_back_ratio"),
-    ))
-    .unwrap();
+    let shown = block(commands::analyze(&shell, &live_request(LIVE_F4_LEGS))).unwrap();
     let dir = tempfile::tempdir().unwrap();
     let journal = vega_desktop::journal::Journal::open(&dir.path().join("vega.sqlite")).unwrap();
     shell.attach_journal(journal).unwrap();

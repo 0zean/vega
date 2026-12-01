@@ -2,22 +2,27 @@
 //! strip and explorer, and tickets pre-filled with an adjustment's trades.
 //! The UI's checks are in `apps/desktop/ui/tests/hedge.test.tsx`.
 
-use vega_desktop::codegen::{StoppedClock, f4_hedge, f4_hedge_request, f4_ticket_request};
+//!
+//! Since M7-01 the explorer and adjustment tickets act only on a position
+//! the account holds on a live chain, so those parts run on a broker that
+//! lists F3 and holds F4. The strip's measures are still F4's on the
+//! fixture.
+
+use vega_desktop::codegen::{
+    FixedBroker, StoppedClock, f3_shell, f4_hedge, f4_hedge_request, f4_held_hedge,
+    f4_held_hedge_request, f4_holdings, f4_ticket_request,
+};
 use vega_desktop::commands::Shell;
 use vega_desktop::dto::{MaxLossView, TradeRequest};
 use vega_desktop::trading::{review_order, ticket};
+use vega_domain::Environment;
 
-fn shell() -> Shell<StoppedClock> {
-    let as_of = vega_desktop::fixtures::Fixtures::load()
-        .get("uvxy")
-        .unwrap()
-        .chain
-        .as_of();
-    Shell::new(StoppedClock(as_of))
+fn shell() -> Shell<StoppedClock, FixedBroker> {
+    f3_shell(Environment::Paper, f4_holdings())
 }
 
 #[test]
-fn m5_07_the_hedge_view_carries_the_band_triggers_and_ranked_candidates() {
+fn m5_07_the_hedge_view_carries_the_band_and_triggers() {
     let view = f4_hedge();
     // M5-02's deltas and M5-03's band for the same inputs.
     assert!((view.delta - 6.2642).abs() < 1e-4, "{}", view.delta);
@@ -27,6 +32,12 @@ fn m5_07_the_hedge_view_carries_the_band_triggers_and_ranked_candidates() {
     assert!(below > 11.7 && below < 14.0, "{below}");
     assert_eq!(view.trigger_above, None);
     assert_eq!(view.prompts, ["hedgeDelta"]);
+}
+
+#[test]
+fn m5_07_the_hedge_view_carries_ranked_candidates_for_a_position_held() {
+    let view = f4_held_hedge();
+    assert_eq!(view.explorer_note, None);
     // M5-04's ranking, best first.
     let kinds: Vec<&str> = view.candidates.iter().map(|c| c.kind.as_str()).collect();
     assert_eq!(
@@ -42,7 +53,8 @@ fn m5_07_the_hedge_view_carries_the_band_triggers_and_ranked_candidates() {
         ]
     );
     // Each change is on the request's grid.
-    let grid = f4_hedge_request().grid;
+    let grid = f4_held_hedge_request(&shell()).grid;
+    assert_eq!(grid.len(), f4_hedge_request().grid.len());
     for c in &view.candidates {
         assert_eq!(c.change.len(), grid.len(), "{}", c.kind);
     }

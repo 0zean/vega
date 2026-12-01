@@ -107,7 +107,52 @@ Status lives only here. Order is a valid build order.
 - [x] M6-07 Python bindings — 2026-11-30
 - [x] M6-08 Probe: macOS build and signing — 2026-11-30
 
-Parallel tracks: inside M0 the numerics (M0-08, M0-09) are independent of the domain chain (M0-03 → M0-07). M4-01 and M4-02 need only M0 and can be pulled forward.
+M7 to M11 were drafted on 2026-11-30 from the review of that date (see the change log) and approved by the account owner the same day. Work not yet drafted is listed under "Deferred, to draft later".
+
+**M7 — Trading safety**
+- [x] M7-01 Orders only on a live chain, against what the account holds — 2026-11-30
+- [ ] M7-02 No fill is lost
+- [ ] M7-03 Fresh prices on every ticket
+- [ ] M7-04 One review, one order
+- [ ] M7-05 Loss bound and buying power by expiry
+- [ ] M7-06 Reconciliation arithmetic
+- [ ] M7-07 Probe: a real paper fill
+
+**M8 — One live market model**
+- [ ] M8-01 Rate table
+- [ ] M8-02 ATM IV, IV30 and the L0 vol from the market model
+- [ ] M8-03 Time to expiry to the minute
+- [ ] M8-04 Hedge strip on the market model
+- [ ] M8-05 Refresh and re-analysis
+
+**M9 — Strategy builder**
+- [ ] M9-01 Symbol entry in the symbol bar
+- [ ] M9-02 Templates on any chain
+- [ ] M9-03 Editable legs
+
+**M10 — Statistics, positions and settings in the app**
+- [ ] M10-01 Path statistics in the analysis
+- [ ] M10-02 History port and Alpaca bars
+- [ ] M10-03 Positions, P&L, close and roll
+- [ ] M10-04 Activity polling and expiry-day warnings
+- [ ] M10-05 Hedge controls
+- [ ] M10-06 Settings: keys and environment
+- [ ] M10-07 Probe: bars, corporate actions and asset payloads
+
+**M11 — Model fixes and history**
+- [ ] M11-01 eSSVI calendar condition
+- [ ] M11-02 American pricer edges and gamma
+- [ ] M11-03 Spot-vol response in relative terms
+- [ ] M11-04 L2: drift, variance feedback and a guarded HAR
+- [ ] M11-05 L4 fit guards and slope drift
+- [ ] M11-06 Scoreboard on shared origins, gate with a test
+- [ ] M11-07 Backtest exits and settlement
+- [ ] M11-08 History view
+- [ ] M11-09 L3 and L4 selectable
+
+Parallel tracks: M9 needs only M7-01 and can be pulled ahead of M8. M10-05 waits for M11-03, which needs only M5-02 and can be pulled ahead. Inside M11, units 01 to 07 are independent of each other.
+
+Parallel tracks (M0 to M6): inside M0 the numerics (M0-08, M0-09) are independent of the domain chain (M0-03 → M0-07). M4-01 and M4-02 need only M0 and can be pulled forward.
 
 ## Ground rules
 
@@ -1063,6 +1108,401 @@ Needs: M4-09
 
 ---
 
+## M7 — Trading safety
+
+Ends with: every order the app can send is priced on fresh quotes from a live chain, checked against what the account holds, sent once, and its fills recorded whatever the timing.
+
+Drafted and approved 2026-11-30. Until M10-06 the app stays on paper.
+
+### M7-01 Orders only on a live chain, against what the account holds
+`vega-app`, `vega-alpaca`, `vega-desktop`, `apps/desktop/ui` · Needs: M4-09
+
+Build: `ticket`, `review_order` and the explorer's tickets refuse a fixture source. `AccountSource::positions` (`GET /v2/positions`) mapped to holdings. An adjustment's closing intents, its cover, and `Permissions.shares_held` come from those holdings, not from the strategy on screen.
+
+1. A ticket or review for a fixture source is refused with `offline_source`; the Review button is disabled on a fixture, with the reason in its title.
+2. A positions payload holding −2 `UVXY261218C00025000`, +3 `UVXY270115C00030000` and 100 `UVXY` maps to those three holdings with their signs and average entry prices.
+3. "Close half" of F4 with the account holding F4 gives two closing legs. With the account holding nothing it is refused with `NotHeld { leg }`, and no review id is issued.
+4. Selling 5 of a contract the account is long 3 of is refused with `ExceedsHolding { held: 3, asked: 5 }`, never sent as an opening sale.
+5. With 100 shares held, −1 call passes validation as covered; with none it is `UncoveredShort`.
+6. Explorer candidates are generated only for a strategy the account holds; for a proposed one the strip shows the measures and the explorer says why it is empty.
+
+### M7-02 No fill is lost
+`vega-desktop`, `vega-alpaca`, `vega-domain` · Needs: M7-01
+
+Build: the journal records an order under its client order id before it is sent, and takes the broker id when the reply arrives. A fill for an order the journal does not know yet is parked and applied when it does. At startup, and whenever `StreamStats::reconnects` moves, every journal order not in a final state is reread (`GET /v2/orders`) and any filled quantity the journal lacks is recorded.
+
+1. A fill delivered before `submit` returns is recorded once, with the right strategy.
+2. On the timeout-then-lookup path of M4-04 check 4, a fill during the wait is recorded once.
+3. An order filled while the stream was down is complete in the journal after the reconnect; rereading twice changes nothing.
+4. A journal reopened with a working order the broker now reports filled holds the fill after startup.
+5. A journal write that fails returns an error to the UI and the ticket shows it; nothing is only printed.
+6. A partial fill arriving after the order's final state still counts: `filled()` is the sum of distinct executions.
+7. An order sent in an earlier session can be seen and cancelled.
+
+### M7-03 Fresh prices on every ticket
+`vega-app`, `vega-alpaca`, `vega-desktop`, `apps/desktop/ui` · Needs: M7-01
+
+Build: a live chain's as-of is the clock time it was fetched, so a quote's age is its age on the clock. Opening a ticket and pressing Review each reload the chain first. A ticket is refused on a chain older than 60 seconds or with a leg whose quote is crossed, one-sided or stale.
+
+1. With the newest quote stamped 10:00:00 and the clock at 10:00:31, that quote is `Stale` (30-second threshold); at 10:00:30 it is `TwoSided`.
+2. A chain fetched at 10:00 with the clock at 14:00 gives a ticket with `problem: stale_chain`, and review is refused.
+3. Opening the ticket calls `loadChain` once and prices from the reply; Review does the same before the checks.
+4. A crossed leg gives `problem` naming that leg and its quality.
+5. The ticket shows "Quotes as of HH:MM:SS ET".
+6. M4-09 check 1's figures are unchanged on a fresh chain.
+
+### M7-04 One review, one order
+`vega-desktop`, `vega-alpaca`, `apps/desktop/ui` · Needs: M7-02
+
+Build: a review reply is applied only if the limit on screen is still the one it reviewed, and the limit is not editable while a review is in flight. A submit left `Unanswered` is kept as unresolved under its client order id; no new review of that source is issued until a lookup resolves it. Problems that can be known before sending are raised at review.
+
+1. Reducer: a `reviewed` action for limit 1.14 arriving with 1.20 on screen leaves the state `draft`.
+2. After `Unanswered`, a second review of the same source is refused with `unresolved_order`, naming the client order id.
+3. Resolving finds the order at the broker: it is tracked, journalled and cancellable. Resolving finds nothing: the hold is cleared and review is allowed.
+4. `WrongWay`, `SharesInMultiLeg` and `AdjustedSymbolUnknown` are returned by review, and no review id is issued.
+5. A structure of more than four legs shows its sequenced plan, not only "too many legs".
+
+### M7-05 Loss bound and buying power by expiry
+`vega-analytics`, `vega-desktop` · Needs: M4-02
+
+Build: shorts are grouped with the longs that cover them, as validation matches them. Groups in one expiry are worst-cased at one price, as now; groups in different expiries are summed, since each expiry settles at its own price. No estimate is made for an order validation refuses.
+
+1. −Dec 105 call, +Dec 110 call, −Jan 95 put, +Jan 90 put at a 1.50 credit → $850.00.
+2. Every M4-02 figure is unchanged: $146, $200, $400, F1 $350, F2 $800, calendar $90, F4 $1,114.
+3. The same four strikes in one expiry (an iron condor) → $350.00.
+4. Property, 256 seeded validated orders: the estimate is at least the worst loss over a grid of one price per expiry, with expired legs at intrinsic and surviving longs at no less than intrinsic.
+5. A multi-expiry ticket labels the figure "bound"; a refused order shows no figure.
+
+### M7-06 Reconciliation arithmetic
+`vega-app` · Needs: M4-06
+
+Build: shares delivered against shares of the opposite sign close them and realise the difference. An expiry removes the quantity the activity states.
+
+1. 100 shares costing $5,000 with a short 55 call assigned → no shares, realised +$500.00.
+2. F4 assigned (−200 at 25.00), then the three Jan 30 calls exercised → +100 shares costing $3,000.00 and realised −$1,000.00.
+3. Short 2 calls, one assigned and one expired on the same day, in either id order → −100 shares, one contract expired, nothing unmatched.
+4. M4-06's four checks stand.
+
+### M7-07 Probe: a real paper fill
+Needs: M7-02
+
+Run by the account owner in the paper account.
+
+1. A marketable single-leg order and a marketable two-leg order fill. The recorded `trade_updates` payloads confirm or correct `execution_id`, `qty` (parent-order units or leg units), `price`, `timestamp`, and whether per-leg prices are present.
+2. Recorded `/v2/positions` and `FILL` activity payloads confirm or correct M7-01's mapping.
+3. The change log records whether Alpaca counts longs already held as cover for a new short (M4-08's open point), and the option root of a dotted underlying such as BRK.B.
+
+---
+
+## M8 — One live market model
+
+Ends with: every live number — header IV, IV30, the distribution, the Greeks, the hedge strip — comes from the chain's own forwards, carry and surface, at the time of day it was read, and follows the chain as it refreshes.
+
+Drafted and approved 2026-11-30.
+
+### M8-01 Rate table
+`vega-desktop`, `vega-quant` · Needs: M2-01
+
+Build: a hand-maintained table of (tenor days, rate) in the app's config directory, with a committed default, read into `RateCurve` for the live market model. `LIVE_RATES` goes.
+
+1. The committed default loads and gives `rate(30)` and `rate(365)` as the file states (±1e-15).
+2. A missing or invalid file falls back to the built-in table, and the assumptions mark the rate `assumed`.
+3. The live assumptions tooltip shows the rate at each expiry's tenor and the table's date.
+4. A table dated more than 90 days before the clock is flagged `stale_rates`.
+
+### M8-02 ATM IV, IV30 and the L0 vol from the market model
+`vega-analytics`, `vega-desktop` · Needs: M2-12, M8-01
+
+Build: on a live chain each expiry's ATM IV is the model's surface at its implied forward. IV30, the archive, the L0 vol and the grid use it. Archive rows record which method produced them.
+
+1. On M2-04's synthetic American chain (σ = 1.00, q = 0.30), each expiry's ATM IV is 1.00 (±0.01) at spots 23.05, 23.41, 23.60 and 23.95. The present method, recomputed in Python on European prices at those spots, read 0.925 to 1.102.
+2. IV30 on that chain is 1.00 (±0.01).
+3. An expiry `Missing` from the surface takes M1-09's method on that expiry's implied carry, and is flagged.
+4. New archive rows carry `iv_method = 2`; `iv_standing` ranks only rows of one method and reports the lookback it used.
+5. Offline fixtures are unchanged: F1's and F4's payloads are byte-identical.
+
+### M8-03 Time to expiry to the minute
+`vega-domain`, `vega-analytics`, `vega-app` · Needs: M8-02
+
+Build: time to expiry runs from the chain's as-of instant to 16:00 New York on the expiry date, in minutes on the New York wall clock (so a daylight-saving change adds or removes nothing) over 525,600. This replaces "calendar days / 365" in Conventions. Fixtures are stamped 16:00, so their times and anchors do not move.
+
+1. As-of 2026-12-18 10:00 ET, expiry 2026-12-18 → 6 / 8,760 years (±1e-15).
+2. As-of 16:00 ET n days before expiry → exactly `n / 365.0`, bitwise, for n from 1 to 400, across both daylight-saving changes.
+3. F1 to F4 anchors and every `fixtures/ipc` payload are unchanged.
+4. F4-shaped legs at 10:00 ET on the front expiry's date analyse, and the strip and ticket work.
+5. After 16:00 ET that day the analysis is refused with `front_expired`, and a closing ticket for the surviving legs still prices.
+6. A ticket prices when the first expiry has no ATM IV.
+
+### M8-04 Hedge strip on the market model
+`vega-desktop`, `vega-analytics`, `vega-alpaca` · Needs: M8-02
+
+Build: the strip and explorer value the position as the analysis does: the surface, each expiry's carry and Leisen–Reimer on a live chain, the fixture's stated parameters offline. The explorer's terminal prices drift at the rate less the carry. The expiry prompt uses M0-12's expected move. Hard-to-borrow comes from the broker's asset record.
+
+1. On live F4-shaped legs the strip's Black-Scholes delta equals the analysis's net delta (±1e-9).
+2. The F4 fixture's strip is unchanged: +6.26, band ±5.69.
+3. An asset payload with `easy_to_borrow: false` gives no candidate that sells shares short, and `AssignmentShortStock` can fire.
+4. With q = 0.30 the explorer's terminal mean is spot · e^((r − q)T) (4 SE).
+5. On F3 the expiry prompt's expected move is 3.99, not 5.61.
+
+### M8-05 Refresh and re-analysis
+`vega-desktop`, `apps/desktop/ui` · Needs: M8-03
+
+Build: while a live strategy is on screen its chain is reloaded every 30 seconds whether or not the drawer is open. A new chain re-runs the analysis and the strip. The screen shows the data's age. The quote stream stays deferred.
+
+1. A new chain as-of issues `analyze` once and `hedge` once after it.
+2. A hedge reply for an older chain than the analysis on screen is dropped.
+3. With the drawer closed and fake timers, `loadChain` is called at 30 and 60 seconds.
+4. The symbol bar shows the chain's age; past 60 seconds it reads "stale".
+5. Balances reload after a fill.
+
+---
+
+## M9 — Strategy builder
+
+Ends with: any symbol typed into the symbol bar, any template applied to its chain, and every leg editable in place. The fixtures remain as an offline mode, editable the same way.
+
+Drafted and approved 2026-11-30. Today the template list is the fixture's own presets (four on TEST, one on UVXY), the leg chips are read-only, and live legs can only be added one at a time from the chain drawer.
+
+### M9-01 Symbol entry in the symbol bar
+`apps/desktop/ui`, `vega-desktop` · Needs: M7-01
+
+1. Typing `SPY` and Enter in the symbol bar calls `loadChain` for SPY and shows the live chain's spot and as-of.
+2. With no keys the symbol box says why, and the offline fixtures are offered under "Offline".
+3. Changing symbol clears the legs, the ticket and the explorer.
+4. An unknown symbol shows the broker's reason and leaves the previous chain on screen.
+
+### M9-02 Templates on any chain
+`vega-analytics`, `vega-desktop`, `apps/desktop/ui` · Needs: M9-01, M0-13
+
+Build: the template list is M0-13's six templates, applied to the chain on screen with these defaults. Expiry: the first at least 21 days out; a calendar's back month is the next listed expiry. Strikes: ATM is the listed strike nearest spot; "σ lines" are L0's 15.87th and 84.13th percentiles at that expiry.
+
+| Template | Default |
+|---|---|
+| Straddle | Long, ATM |
+| Strangle | Short, the listed strikes nearest the σ lines |
+| Vertical | Long ATM call, short the call nearest the upper σ line |
+| Iron condor | Shorts nearest the σ lines; wings the listed strikes nearest 5% of spot beyond them |
+| Calendar | Short front, long back, ATM call |
+| Calendar back ratio | Short 2 front calls at the first strike at or above 1.05 × spot; long 3 back calls at the first at or above 1.25 × spot |
+
+1. On TEST: straddle 100; strangle 94 put and 106 call; vertical 100 / 106; iron condor 89 / 94 / 106 / 111.
+2. On F3: strangle Dec 18 put and 29 call; calendar Dec and Jan 23 call; calendar back ratio equals F4's legs.
+3. A chain with one expiry disables both calendars, with the reason.
+4. Picking a template on a live chain issues `analyze` with those legs at `Entry::Mid`.
+5. The fixtures' presets with stated entries (F1, F2) stay available offline under their own names.
+
+### M9-03 Editable legs
+`apps/desktop/ui`, `vega-desktop` · Needs: M9-02
+
+Build: each leg chip takes strike up and down (the next listed strike), expiry earlier and later (the next listed expiry), quantity up and down, flip side, and remove; "+ Leg" opens the chain drawer. The same keys work on a focused chip: ↑ ↓ strike, Shift+↑ ↓ expiry, + − quantity, Delete. An edit that would name an unlisted contract is disabled. A chip is flagged when its quote is one-sided, stale, or wider than 20% of its mid.
+
+1. F4 on screen, strike up on the short leg → `analyze` with −2 Dec 26 call and +3 Jan 30 call.
+2. Expiry later on the Dec leg → both legs in January, and the analysis has no band.
+3. Quantity up on the long leg gives +4; quantity down from 1 removes the leg; no chip ever shows 0.
+4. Two chips edited onto the same contract net into one; netting to nothing removes both.
+5. The UVXY fixture's preset is editable offline in every way above.
+6. At the chain's highest strike, strike up is disabled.
+7. Each key above issues the same request as its button.
+8. A leg with bid 0 carries the liquidity flag.
+
+---
+
+## M10 — Statistics, positions and settings in the app
+
+Ends with: the default stats panel complete, L2 and the scoreboard on live underlyings, positions with P&L closed and rolled from the screen, and keys entered in the app.
+
+Drafted and approved 2026-11-30. The engines exist from M3 to M5; these units reach them.
+
+### M10-01 Path statistics in the analysis
+`vega-analytics`, `vega-app`, `vega-desktop`, `apps/desktop/ui` · Needs: M3-08, M3-09, M3-10, M8-02
+
+Build: a `statistics` command returning expected value, CVaR 95%, touch per short strike, P50 in comparable mode and P(target). Each leg is valued along a path at the vol the chosen `VolDynamics` gives it, not one vol for every leg. Paths are weighted to the chosen distribution. Curves return first; statistics follow off the UI thread.
+
+1. F1 under L0: expected value +$47.94 (4 SE), which is the entry credit less the model credit; CVaR 95% equals the quadrature golden (4 SE).
+2. F1's POP from the same paths is within 4 SE of 0.743703, and the headline POP stays the closed form.
+3. F4 under each vol dynamics: the path P&L at the horizon equals the profile's `pnl_at` at the same spot (±$0.01) at 1,000 seeded terminals.
+4. F2: P50 is `Unavailable(unbounded_profit)` and the panel offers a target.
+5. Touch for F1's short strikes equals the golden (4 SE + 0.002).
+6. Choosing L1 or L2 reweights the paths; an effective sample below a tenth shows `low_effective_sample` in place of the figures.
+7. The stats column shows P50, expected value and CVaR; the curves are drawn before `statistics` replies.
+8. `verify --full`: 20,000 daily-step paths for F4 in under 200 ms.
+
+### M10-02 History port and Alpaca bars
+`vega-app`, `vega-alpaca`, `vega-desktop` · Needs: M3-04, M3-06
+
+Build: a `History` port for daily bars and splits; the Alpaca adapter; a SQLite cache. Live analyses carry the filtered history, so L2 and the scoreboard exist on live underlyings.
+
+1. A bars payload of two pages maps to bars in date order.
+2. A reverse-split payload adjusts earlier closes as M3-04 does.
+3. A live analysis with a fake history lists L2 in the comparison with a value.
+4. A second analysis of the same underlying on the same day fetches nothing.
+5. No bars gives `no_history`; bars the filter cannot use give `history_unusable`.
+6. The live scoreboard scores L0 and L2 on the underlying's own closes.
+
+### M10-03 Positions, P&L, close and roll
+`vega-desktop`, `vega-app`, `apps/desktop/ui` · Needs: M7-02, M4-07, M4-08
+
+Build: a Positions drawer over the journal's strategies with M4-07's ledger on live marks; close and roll tickets from M4-08; a closing order joins the strategy it closes. Per-leg fill prices are kept. Selecting a position loads it into the strategy bar with its entry prices.
+
+1. After F4 fills at 1.62 and 1.46 the drawer lists one strategy, cost $114.00; with marks 1.20 and 1.60, unrealised +$126.00.
+2. Close gives buy 2 Dec 25 calls and sell 3 Jan 30 calls to close; once filled the same strategy is closed with realised +$126.00, and no second strategy exists.
+3. Selecting the position issues `analyze` with `Entry::LegPrices`.
+4. A one-sided mark shows that leg unavailable and the total partial.
+5. Two unrelated fills list as ungrouped; grouping them persists.
+
+### M10-04 Activity polling and expiry-day warnings
+`vega-desktop`, `vega-app`, `vega-alpaca` · Needs: M7-06, M10-03
+
+1. With a fixed clock, activities are polled at the open and at 21:15 ET on a day a held contract expires, and at no other time.
+2. An assignment activity changes the Positions drawer as M7-06 check 2.
+3. The same page applied twice changes nothing.
+4. On an expiry day with a held expiring leg the strip raises its warnings at 15:00, 15:15 and 15:30 ET (table-driven).
+
+### M10-05 Hedge controls
+`vega-desktop`, `vega-analytics`, `apps/desktop/ui` · Needs: M8-04, M11-03
+
+Build: the spot-vol response fitted per underlying from the archive's IV30 and the bar history; a tight ↔ loose control for risk aversion; the scenario grid; the policy simulation.
+
+1. With a fitted response the strip's adjusted delta differs from its Black-Scholes delta, and shows the days fitted and the shrinkage.
+2. The control maps its ends to γ = 1e-2 and 1e-4 on a log scale, and the band equals M5-03's formula at each of five stops (±1e-9).
+3. The scenario grid DTO equals M5-01's golden for F4.
+4. The policy table lists, for five band widths, mean cost and hedged variance; the widest equals unhedged.
+5. The simulation runs off the UI thread and a newer request supersedes it.
+
+### M10-06 Settings: keys and environment
+`vega-desktop`, `vega-app`, `apps/desktop/ui` · Needs: M7-04, M1-05
+
+1. Saving keys calls `Credentials::save` and starts the trade stream; nothing needs a restart.
+2. No IPC reply, log line or error text contains a key (serialisation test over every DTO).
+3. Live is offered only when live keys are saved; choosing it still needs M4-09's per-session enable.
+4. When the account call fails the badge reads "Unknown", never "Paper".
+5. A release build with no keys opens on the Settings drawer.
+
+### M10-07 Probe: bars, corporate actions and asset payloads
+Needs: M10-02
+
+Run by the account owner.
+
+1. Recorded bars, corporate-action and asset payloads for UVXY confirm or correct M10-02's and M8-04's mappings.
+2. The change log records whether Alpaca's daily bars arrive split-adjusted by default.
+
+---
+
+## M11 — Model fixes and history
+
+Ends with: the surface free of calendar arbitrage as claimed, L2 and L4 fit for real data, a scoreboard that compares like with like, backtests whose exits happen, and the history view.
+
+Drafted and approved 2026-11-30.
+
+### M11-01 eSSVI calendar condition
+`vega-quant` · Needs: M2-06
+
+Build: θ not falling and both wing slopes not falling are necessary for two slices not to cross, but not sufficient. Add the Hendriks–Martini condition, or failing that require ψ/θ not to rise, and check each accepted pair on a grid.
+
+1. `crosses` reports the pair (θ 0.040, ρ 0, ψ 0.15) and (θ 0.041, ρ 0.5, ψ 0.32), which meets today's conditions and has w₂ − w₁ = −0.0124 at k = −0.204.
+2. Over 2,000 seeded two-expiry quote sets, no accepted pair has w₂ − w₁ below −1e-12 on k from −1.5 to 1.5 in steps of 0.01.
+3. M2-06's checks stand, with its recovery fixture inside the new condition.
+4. A slice that cannot meet the condition beside its neighbour is `NoFeasibleSmile` and is reported `Missing`.
+
+### M11-02 American pricer edges and gamma
+`vega-quant` · Needs: M2-02
+
+Build: the closed-form shortcut applies to a call only when the carry yield is not positive and the rate is not negative, and to a put only when the rate is not positive and the carry yield is not negative. Gamma is read from a method whose error does not swing with the exercise boundary.
+
+1. Call, S 150, K 100, r −0.02, q 0, σ 0.2, T 1 → at least 50.00.
+2. Property: American value at least intrinsic for r from −0.05 to 0.10 and q from −0.10 to 0.50.
+3. Gamma against a QuantLib golden grid: maximum error below 2% of the grid's peak gamma at 201 steps. A Python port of the present method, against the same method at 601 steps, measured up to 18%.
+4. M2-02's and M2-03's checks stand, and the M2-02 budget holds.
+
+### M11-03 Spot-vol response in relative terms
+`vega-analytics` · Needs: M5-02
+
+Build: fit the change in IV on the relative change in spot, as Hull and White do; per dollar it is β / spot today. The same β is the default for the spot-vol beta dynamics.
+
+1. Noise-free data with spot halving across the sample recovers β (±1e-8); the per-dollar fit on the same data is more than 30% from β / final spot.
+2. β = 0.4682 at spot 23.41 reproduces M5-02 check 4: 15.7016 and 9.9884 shares (±1e-4).
+3. Shrinkage is unchanged: 0.5 at 60 changes.
+
+### M11-04 L2: drift, variance feedback and a guarded HAR
+`vega-quant`, `vega-analytics` · Needs: M3-06
+
+Build: each simulated day's shock feeds the next day's variance, as in Barone-Adesi, Engle and Mancini. The drift is a stated choice (see "Decisions these units wait on"). HAR is fitted to a range-based variance, its coefficients held to a stationary sum, and its forecasts positive.
+
+1. On seeded synthetic HAR data, L2's 21-day excess kurtosis is within 4 SE of the generator's; the present method's is below it by more than 4 SE.
+2. The variance of the h-day log return matches the generator's (4 SE).
+3. With one return of 40% in the sample every fitted and forecast variance is positive, and the coefficients sum to less than 1.
+4. With a drift d the mean log return over T is d·T (4 SE).
+5. `m3_06`'s golden is regenerated and the change log says why.
+6. Fewer than 250 returns gives `history_too_short`, not a fit.
+
+### M11-05 L4 fit guards and slope drift
+`vega-analytics` · Needs: M6-06
+
+1. A seeded two-year random walk fits with `unit_root_not_rejected`, and the model takes κ = 0.
+2. A fitted φ at or below 0 is an error, never a NaN in an `Ok`.
+3. A mean jump size η at or above 1 is refused.
+4. The slope proxy is built from relative returns: on two series decaying at different constant rates it is constant, where the price ratio trends.
+5. A slope sensitivity fitted to seeded data is recovered within the golden tolerance.
+
+### M11-06 Scoreboard on shared origins, gate with a test
+`vega-analytics`, `vega-desktop` · Needs: M3-12, M6-05
+
+1. Two identical models available over different periods show equal scores and tie; each row states the origins it shares with the best row.
+2. The gate promotes only when the Diebold–Mariano statistic on CRPS differences exceeds 1.645 over at least the required origins (table-driven).
+3. The scoreboard DTO carries each model's PIT histogram in tenths and its KS statistic.
+4. Origins where a model could not be fitted are counted and shown.
+
+### M11-07 Backtest exits and settlement
+`vega-analytics` · Needs: M6-01, M6-02, M6-03
+
+Build: a contract a trade holds stays in the replayed chain until it expires. A leg with no bid can be bought back at its ask and sold at zero. Expiry settles at the last spot on or before the expiry's close. Non-standard contracts are left out. Journal calibration scores a prediction against the event it predicted.
+
+1. On a scripted path crossing 100, where the strike step changes, a "50% or 21 DTE" rule exits on the scripted day.
+2. A long wing worth $0.01 closes at 0; a short leg with no bid closes at its ask.
+3. With the expiry day's last snapshot at 15:59 and the next on Monday, settlement uses 15:59's spot and is flagged `approximate`.
+4. A report with any `could_not_exit` says so in its summary, with the count.
+5. POP is scored against P&L at the horizon, and P(target) against "target reached before any other exit".
+6. M6-01's five checks stand.
+
+### M11-08 History view
+`vega-desktop`, `apps/desktop/ui` · Needs: M11-07, M10-02, M10-03
+
+1. "Enter at 45 DTE, exit at 50% or 21 DTE" on model replay over a fake history equals the golden report, labelled `Synthetic`.
+2. The view shows the fidelity label, win rate, average P&L, worst drawdown and the could-not-exit count.
+3. Closed journal trades feed M6-04's calibration table and Brier score; ten at POP 0.6 with six wins show (0.6, 0.6, 10).
+4. A run reports progress, can be cancelled, and never blocks the UI thread.
+
+### M11-09 L3 and L4 selectable
+`vega-app`, `vega-desktop`, `apps/desktop/ui` · Needs: M11-04, M11-05, M11-06
+
+1. `Distribution` gains L3 and L4; the comparison row lists each with a value or a reason.
+2. L4 is offered only for an underlying marked a volatility ETP.
+3. L3 becomes the default for an underlying only when M11-06's gate says so; otherwise L0 is.
+4. Both appear on the scoreboard on shared origins.
+
+### Decisions these units wait on
+
+| Decision | Options | Unit |
+|---|---|---|
+| Fixtures and orders | Fixtures are never tradable (drafted), or tradable on paper with a warning | M7-01 |
+| Time convention | To the minute (drafted), or keep whole days and special-case expiry day | M8-03 |
+| Template defaults | The table in M9-02, or your own | M9-02 |
+| L2's drift | Risk-neutral (today), the underlying's own shrunk historical mean, or zero | M11-04 |
+
+### Deferred, to draft later
+
+Agreed on 2026-11-30 as wanted but not yet written as units. Each needs a unit with numbered checks, in the milestone named, before any code.
+
+| Item | What it is | Where it stands today | Likely home |
+|---|---|---|---|
+| Discrete dividends | Cash dividends on known ex-dates in the American tree and the implied forward, so a call's early exercise before an ex-date is priced | Carry is one continuous yield per expiry (M2-04), which is right for UVXY and approximate for dividend payers. Needs a dividend source: Alpaca's corporate actions give past dividends only | M11, after M11-02 |
+| Draggable strikes | Strikes dragged along the chart's price axis, recalculating as they move (DESIGN.md §2) | Not built. M9-03's leg edits are the same change by button and key | M9, after M9-03 |
+| Target and stop lines | The user's profit target and loss limit as horizontal lines; the today curve changes colour where it crosses them (DESIGN.md §2). They also feed the `TargetReached` prompt and managed P50's exit rules | Not built; M5-06's target prompt has no target to read | M10, after M10-01 |
+| Packaging and signing | Bundling switched on, an app icon (and a macOS `.icns`), Developer ID signing and notarisation, Windows code signing, an installer | Bundling is off in `tauri.conf.json`; M6-08 recorded an ad-hoc signed `.app` built with a one-off override. Needs the account owner's certificates, so part of it is a probe | A release milestone after M10-06 |
+| Quote stream | M1-03's option quote stream feeding M1-04's market state and coalesced snapshots to the screen at about 10 Hz, for the legs on screen and near-the-money strikes within the 1,000-subscription cap | The adapter and the coalescer are built and tested but have no caller; M8-05 polls every 30 seconds instead | M8, after M8-05 |
+
+---
+
 ## Change log
 
 | Date | Unit | Note |
@@ -1150,3 +1590,6 @@ Needs: M4-09
 | 2026-11-30 | M6-06 | Done. `vega_analytics::etp`. `EtpModel { spot, decay, vol, reversion, jump_rate, jump_mean, deviation }`: ln S(t) = ln S(0) + d·t + y(t), dy = −κy dt + σ dW + J dN − λη dt, J exponential with mean η. The compensation makes d the mean log return whether or not jumps are on (with y(0) = 0). Each step is the exact OU step for the diffusion; normals are M3-01's `draws` for the spec, so with κ = 0 and no jumps the price is stepped with GBM's arithmetic (S·exp(d·dt + σ·√dt·z)); jump counts (Poisson by inversion) and sizes come from a uniform stream per path keyed off the seed, so paths are the same on any thread count. `paths(spec, threads)` and `terminal_log_returns`. Term structure: `term_structure_proxy(short, mid)` gives the short-term ETP's close over the mid-term one's, in `Decimal`, on the dates both have; `SlopeDrift { base, sensitivity, neutral }` maps the proxy to a decay, base + sensitivity · ln(proxy / neutral). Which ETPs to use (VIXY over VIXM, say) and the sensitivity are not yet chosen, and nothing fits `SlopeDrift` yet. `fit(log_prices, dt)` (and `fit_bars`, a trading day apart): least squares of x(k+1) on 1, t(k), x(k), solved by partialling out the trend (Frisch–Waugh) since a trending log price is nearly collinear with time; φ = e^(−κ dt), d = time coefficient / (1 − φ); the residuals are fitted by maximum likelihood (Nelder–Mead in log sd, logit share and log size) as a mixture of normal days and normal-plus-exponential days. φ ≥ 1 falls back to no reversion. Check 1: with κ = 0, no jumps, d = −0.5 and σ = 0.5, the paths equal GBM's at drift −0.375 bit for bit (2,000 paths, plain and antithetic, 1 and 4 threads), and so do their terminal statistics. Check 2: d = −1.8 over a quarter, 100,000 paths: mean log return −0.44948 without jumps and −0.44916 with 8 per year, against −0.45 (SE 0.00086 and 0.00115). Check 3: log-return skewness 0.775 with jumps, −0.003 without (SE 0.0077); 1 and 8 threads give the same jump paths. Check 4: the golden is new in `tools/goldens/generate.py`: twenty years of daily log prices (d −1.5, σ 0.85, κ 6, λ 8, η 0.20), simulated in Python from the seed's normal stream 0 and a uniform stream 1, written to `fixtures/goldens/etp_synthetic.json` with each tolerance, four times the Rust fit's RMS error over 40 seeded 20-year series (decay ±0.04 absolute; vol 6%, reversion 65%, jump rate 65%, jump size 60% relative: about 160 jumps in 20 years pin those last three only loosely; κ's estimate leans 8% high, as a short AR(1) does). The fit gives d −1.497, σ 0.843, κ 6.62, λ 9.12, η 0.207. Check 5: three common dates of two series with one gap each give exactly the `Decimal` ratios. M0-07's list of generated files now includes the new golden. |
 | 2026-11-30 | M6-07 | Done. New crate `crates/vega-py` (lib `_vega`, cdylib and rlib; in xtask's dependency table with domain, quant, analytics and app). The boundary is JSON: `analyze_json(request)` reads underlying, as-of, spot, legs (expiry, strike, right, quantity), `entry_cost` (dollars, or `"mid"`), vol, rate, carry yield and optional quotes and distribution into an `AnalysisRequest` and a chain, runs `vega_app::analysis::analyze`, and returns the `Analysis` as JSON; a bad request is an error sentence. The PyO3 module (`vega._vega.analyze_json`, PyO3 0.30.1, abi3 from Python 3.10) is behind the crate's `python` feature, off in the workspace, so plain `verify` builds and tests the crate with no Python; maturin turns it on with `pyo3/extension-module` (`pyproject.toml`, mixed layout: `python/vega/__init__.py` gives `analyze(dict) -> dict` and the fixtures `F1` and `F2`). `verify --full` now lints the crate with the feature on (step `python`), and runs the two checks as release checks. maturin 1.16.0 was installed into pyenv's Python 3.10.11 for this, with the account owner's approval, as was PyO3 from crates.io. Check 1 (`m6_07_release_analyze_f1_from_python_equals_the_rust_goldens`): the wheel is installed offline into a fresh venv under `target/m6_07/` and `tests/python/test_m6_07.py` runs in it: `vega.F1` is the request the Rust test analysed; `vega.analyze(F1)` has the same fields and strings as the Rust engine's analysis and every number within 1e-12 (relative above 1); max profit 150, max loss -350, breakevens 93.50 and 106.50, and POP, P&L today, the four Greeks and the three percentiles within 1e-12 of the generated goldens (relative above 1: P&L today, $47.94, differs by 1.6e-12, which is per-share noise of 1e-14 times the 100 multiplier plus the goldens' 12-decimal rounding; everything else is within 5e-13); a negative spot raises `ValueError`. The same comparison with the goldens runs in plain `verify` through `analyze_json` in Rust. Not bit for bit across the boundary: the same compiled engine gives last-bit differences (about one ulp in breakevens, the grid curves and the density) inside Python and in a native process, most likely because CPython switches off the Windows C runtime's FMA3 paths for exp and log. Check 2 (`m6_07_release_the_wheel_builds_on_windows`): maturin builds `vega-0.1.0-cp310-abi3-win_amd64.whl` in its own target directory, and it holds `vega/__init__.py` and `vega/_vega.pyd`. Found on the way: from Rust, `Command::new("python")` skips pyenv-win's `.bat` shim and runs the Microsoft Store's Python 3.11 (WindowsApps); the M6-07 checks ask `cmd` instead (or take `VEGA_PYTHON`), so they use the shell's `python`, pyenv's 3.10.11. `xtask goldens` still finds Python the direct way, so the golden generator has been running on the Store's 3.11. |
 | 2026-11-30 | M6-08 | Done. Oldest macOS tested: 26.7.2 (build 25G332) on Apple Silicon (arm64), CI's macos-latest runner (image macos-26-arm64 20261123.0526.1), where `verify` passes (run 46537921858 on `da7b0a5`). Also tested: macOS 27.2.1 on arm64, the account owner's Mac, where `cargo xtask verify` passes. The account owner accepts this as the supported range for now; Intel Macs are untested. Check 1: the gate's Vitest step, which includes the three chart draw-call snapshots (M4-09), passes on both. Generated files (goldens and IPC payload fixtures) are checked for freshness on Windows only: they are floating-point output, and Apple's libm gives different last bits, which a minimiser's argmin or a finite difference magnifies past any useful tolerance (1e-9 was tried and failed by 1.4e-9 on a finite-difference gamma and 9e-9 on an argmin). Off Windows, `goldens --check` reports itself skipped, `m0_07_committed_files_match_the_generator` and `m0_15_f1_curve_payload_is_current` are ignored, and M2-12 check 5 compares the curves' shape instead of their bytes; `bindings.ts` is text and is still checked everywhere. Also from bringing up CI: the golden generator adds floats left to right (`plain_sum`), so Python 3.12's compensated `sum()` cannot move a golden; the gate's test step uses `--no-fail-fast`; CI pins Python 3.12 and runs the UI tests even when an earlier step fails. On the account owner's Mac (27.2.1, arm64), `npm run tauri -- build --bundles app --config '{"bundle":{"active":true,"macOS":{"signingIdentity":"-"}}}'` builds `target/release/bundle/macos/Vega.app`, ad-hoc signed; `codesign --verify --deep --strict` passes and the app opens. Bundling stays off in `tauri.conf.json`, so a plain `tauri build` produces only the `vega-desktop` executable; Developer ID signing and notarisation are not set up. |
+| 2026-11-30 | — | Review of the finished plan against the code (`cargo xtask verify` passed; nothing changed). The numerics, the surface, the order typestate and mapping were found correct. What it found is drafted as M7 to M11, 31 units, unticked and awaiting approval: trading safety (a fill arriving before the journal records its order is lost; fixtures and unheld positions can reach a ticket; tickets price on a chain of any age; the loss bound nets shorts across expiries), one live market model (the live ATM IV, IV30 and L0 vol still use `LIVE_RATES` with no carry; the hedge strip is flat-vol Black-Scholes with no spot-vol response; whole-day time refuses everything on expiry day), a strategy builder (templates are the fixtures' presets and legs are read-only), wiring (path statistics, history, positions, hedge controls, settings, backtests, L3 and L4 have no command), and model fixes (eSSVI calendar conditions are necessary but not sufficient; L2 has a frozen variance path and a risk-neutral drift; L4's fit leans to mean reversion; the scoreboard ranks over different periods; replayed exits fail silently). Decisions the units wait on are listed under M11. Not drafted: discrete dividends, chart editing, packaging, the quote stream. |
+| 2026-11-30 | — | M7 to M11 approved by the account owner. Added "Deferred, to draft later" under M11: discrete dividends, draggable strikes, target and stop lines, packaging and signing, and the quote stream, each with where it stands and its likely home. |
+| 2026-11-30 | M7-01 | Done. **Port and adapter.** `AccountSource::positions` returns `PositionLeg { instrument: HeldInstrument::{Option(OccSymbol), Shares(Symbol)}, quantity, average_entry }`; `vega_alpaca::mapping::positions` maps `GET /v2/positions` (`RestClient::positions`), taking the sign from `side` and dropping `qty`'s own, so a short written `-2` or `2` maps the same; a fractional or zero quantity, an unknown `side` or `asset_class`, or an unparseable symbol fails the page naming the field. The payload `fixtures/alpaca/positions.json` is hand-written from the documented schema; M7-07 records a real one. **Shell.** `Trading` keeps `Holdings::{NotRead, Unreadable(why), Read { at, legs }}`; `trading::refresh_holdings(shell, max_age)` rereads them unless read within `max_age` on the shell's clock, and a failed read replaces what was held. The Tauri commands `hedge`, `ticket` and `review_order` became async and refresh first: 5 seconds (`HOLDINGS_MAX_AGE`) for the first two, always for a review. The command functions stay synchronous and read the cache. `TradeError::{OfflineSource, HoldingsNotRead, NotHeld { leg }, ExceedsHolding { held, asked }}` reaches the UI as the new `IpcError::Refused { code, message }` (`offline_source`, `holdings_not_read`, `not_held`, `exceeds_holding`). A ticket or review on a fixture source is refused before anything else. An adjustment (`TicketRequest.trades`) needs the position on screen held leg for leg, same side and at least its size (`check_held`); each trade's intent comes from what the account holds of that instrument, a trade that would close more than is held is refused instead of becoming an opening leg, and the order's cover (`with_holding`) is every option the account holds that the chain lists, not the strategy on screen. `permissions(holdings, underlying)` gives level 3 as before and `shares_held` = long shares less 100 per call already short on that underlying (`free_shares`); held long calls that cover those shorts are not counted back, so it errs low, and with no holdings read it is 0. The hedge view gained `explorer_note`: candidates are generated only for a live source the account holds; a proposed strategy and a fixture get the strip's measures, no candidates, and the reason. **Choices.** An adjusted series is never matched to a holding (its contract does not keep the root it trades under). Opening a new position needs no holdings read; only adjustments do. A held option in an expiry the loaded chain does not list is left out of the cover. **Changed with this.** M4-09's and M5-07's shell checks priced tickets on the fixture source, which is now refused, so the code generator gained `f3_listing` (F3 as a broker lists it), `f3_shell(environment, positions)` and `f4_holdings`, and those checks run on that live chain: M4-09 check 1's figures are unchanged and `fixtures/ipc/f4_ticket.json` is byte-identical. `fixtures/ipc/f4_hedge.json` (the fixture) now has no candidates and the note; new `fixtures/ipc/f4_held_hedge.json` is F4 held on live F3, with the seven candidates in the same ranked order. Its strip differs a little from the fixture's (delta +6.33 against +6.26, band ±5.68 against ±5.69) because the live path measures its own ATM vol and carry: M8-02 and M8-04 are where those meet. **UI.** Review is disabled on a fixture with the reason as its title (`OFFLINE_ORDERS`); the explorer shows the note when there are no candidates; `describeError` reads `refused`. **Results.** Check 1: both commands refuse a fixture with `offline_source`, with and without a broker, adjustments included; Vitest finds Review disabled with its reason and no ticket. Check 2: the payload maps to −2 Dec 25 call at 1.62, +3 Jan 30 call at 1.46 and 100 UVXY at 22.905. Check 3: close half of F4 held is buy-to-close and sell-to-close and passes review; held by nobody it is `NotHeld { leg: 0 }` from ticket and review alike, and a table covers the short alone, too few longs, the wrong side and a larger holding. Check 4: selling 5 against 3 long is `ExceedsHolding { held: 3, asked: 5 }`, buying 3 against 2 short likewise, and exactly what is held closes. Check 5: 100 shares cover one short call; none, 99, or 100 of another name do not; shares already behind a short call are not counted twice. Check 6: seven candidates for F4 held, none for the same legs proposed or partly held or for the fixture, with equal measures. `verify --full` passed: 585 Rust tests (8 of them the release step), Vitest 55. Not checked in the running app: the positions call has never met the real API (M7-07), and no key is saved in this session's build. |

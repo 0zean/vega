@@ -14,6 +14,9 @@ and the same tests then run against those.
   standard contracts, an adjusted `UVXY1` series delivering 10 shares plus cash,
   and an unparseable symbol.
 - `account.json`: `GET /v2/account` with every identifier blanked.
+- `positions.json` (plan unit M7-01): `GET /v2/positions`, from the documented
+  schema. F4 as held (short 2 Dec 25 calls, long 3 Jan 30 calls) and 100 UVXY
+  shares, with placeholder asset ids. The M7-07 probe records a real one.
 - `corporate_actions.json` (plan unit M3-04): `GET /v1/corporate-actions`, as
   the API reference documents it on 27 May 2026. A 1-for-10 reverse split of
   UVXY (old rate 10, new rate 1), a 2-for-1 forward split of SRE, and a cash

@@ -11,7 +11,9 @@ use vega_analytics::multi_expiry::RateCurve;
 
 use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice};
 use vega_app::chain::{ChainListing, LiveChains, Series};
-use vega_app::ports::{AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError};
+use vega_app::ports::{
+    AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError, PositionLeg,
+};
 use vega_app::service::Analyzer;
 use vega_domain::{
     ChainSnapshot, Environment, Leg, NaiveDate, OccSymbol, Quantity, Stat, Strategy, Symbol,
@@ -64,6 +66,10 @@ pub struct NoAccount;
 
 impl AccountSource for NoAccount {
     async fn balances(&self) -> Result<Balances, PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+
+    async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
         Err(PortError::new("no brokerage account is connected"))
     }
 }

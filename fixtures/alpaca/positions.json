@@ -1,0 +1,47 @@
+[
+  {
+    "asset_id": "00000000-0000-0000-0000-000000000001",
+    "symbol": "UVXY261218C00025000",
+    "exchange": "",
+    "asset_class": "us_option",
+    "asset_marginable": true,
+    "qty": "-2",
+    "avg_entry_price": "1.62",
+    "side": "short",
+    "market_value": "-240",
+    "cost_basis": "-324",
+    "unrealized_pl": "84",
+    "current_price": "1.2",
+    "qty_available": "-2"
+  },
+  {
+    "asset_id": "00000000-0000-0000-0000-000000000002",
+    "symbol": "UVXY270115C00030000",
+    "exchange": "",
+    "asset_class": "us_option",
+    "asset_marginable": true,
+    "qty": "3",
+    "avg_entry_price": "1.46",
+    "side": "long",
+    "market_value": "480",
+    "cost_basis": "438",
+    "unrealized_pl": "42",
+    "current_price": "1.6",
+    "qty_available": "3"
+  },
+  {
+    "asset_id": "00000000-0000-0000-0000-000000000003",
+    "symbol": "UVXY",
+    "exchange": "ARCA",
+    "asset_class": "us_equity",
+    "asset_marginable": true,
+    "qty": "100",
+    "avg_entry_price": "22.905",
+    "side": "long",
+    "market_value": "2341",
+    "cost_basis": "2290.5",
+    "unrealized_pl": "50.5",
+    "current_price": "23.41",
+    "qty_available": "100"
+  }
+]

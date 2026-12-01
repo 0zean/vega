@@ -26,9 +26,10 @@ use vega_domain::{Decimal, Expiry, Instrument, Money, OccSymbol, Strategy, marke
 
 use crate::commands::{Shell, resolve};
 use crate::dto::{
-    AnalyzeRequest, CandidateView, HedgeRequest, HedgeView, IpcError, ModelRequest, TradeRequest,
+    AnalysisSource, AnalyzeRequest, CandidateView, HedgeRequest, HedgeView, IpcError, ModelRequest,
+    TradeRequest,
 };
-use crate::trading::{ASSUMED_PERMISSIONS, strategy_and_chain};
+use crate::trading::{TradeError, check_held, permissions, strategy_and_chain};
 
 /// Paths the explorer scores candidates on, and their seed.
 pub const EXPLORER_PATHS: usize = 4000;
@@ -172,16 +173,36 @@ pub fn hedge<K: Clock, A>(
         vols: Vec::new(),
     };
 
-    let candidates = adjustments::candidates(&Inputs {
-        position: &strategy,
-        chain: &chain,
-        delta_shares: deltas.adjusted,
-        borrowable: !request.hard_to_borrow,
-        permissions: ASSUMED_PERMISSIONS,
-        fill: Decimal::new(5, 1),
-        share_half_spread: Decimal::new(1, 2),
-    })
-    .map_err(|e| invalid(e.to_string()))?;
+    // The explorer adjusts a position the account holds, and nothing else:
+    // a proposed strategy or an offline fixture gets the measures alone.
+    let holdings = shell.trading().holdings();
+    let held = match &request.source {
+        AnalysisSource::Fixture { .. } => Err(TradeError::OfflineSource),
+        AnalysisSource::Live { .. } => holdings.legs().and_then(|legs| check_held(&strategy, legs)),
+    };
+    let explorer_note = held.as_ref().err().map(|why| match why {
+        TradeError::OfflineSource => {
+            "Adjustments are for positions the account holds; this is an offline fixture.".into()
+        }
+        TradeError::NotHeld { .. } => {
+            "Adjustments are for positions the account holds; this one is proposed, not held."
+                .into()
+        }
+        other => other.to_string(),
+    });
+    let candidates = match held {
+        Err(_) => Vec::new(),
+        Ok(()) => adjustments::candidates(&Inputs {
+            position: &strategy,
+            chain: &chain,
+            delta_shares: deltas.adjusted,
+            borrowable: !request.hard_to_borrow,
+            permissions: permissions(&holdings, strategy.underlying()),
+            fill: Decimal::new(5, 1),
+            share_half_spread: Decimal::new(1, 2),
+        })
+        .map_err(|e| invalid(e.to_string()))?,
+    };
     let model = RiskModel {
         market: surface,
         horizon: front.date(),
@@ -255,5 +276,6 @@ pub fn hedge<K: Clock, A>(
             .collect(),
         cvar_before: before.cvar,
         candidates,
+        explorer_note,
     })
 }

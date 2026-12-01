@@ -27,12 +27,12 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use vega_analytics::buying_power;
 use vega_analytics::payoff::ExpiryPayoff;
-use vega_app::ports::{Clock, OrderGateway};
+use vega_app::ports::{AccountSource, Clock, HeldInstrument, OrderGateway, PositionLeg};
 use vega_app::tickets;
 use vega_domain::{
     ChainSnapshot, Decimal, Environment, Instrument, Intent, Money, OccSymbol, OrderDraft,
     OrderState, OrderTracker, OrderUpdate, Permissions, ReviewId, ReviewedOrder, RiskSummary, Side,
-    Strategy, SubmittedOrder, Timestamp,
+    Strategy, SubmittedOrder, Symbol, TimeDelta, Timestamp,
 };
 
 use crate::commands::{Shell, resolve};
@@ -46,11 +46,151 @@ pub const LIVE_CONFIRMATION: &str = "enable live trading";
 
 /// What the shell assumes the account may trade until it reads the
 /// approval level from the account: Alpaca's level 3, which paper
-/// accounts have. Alpaca checks again at submission.
+/// accounts have. Alpaca checks again at submission. The shares come from
+/// the account's holdings ([`permissions`]).
 pub const ASSUMED_PERMISSIONS: Permissions = Permissions {
     options_level: 3,
     shares_held: 0,
 };
+
+/// How old the holdings a ticket or the hedge strip reads may be before
+/// they are read again. A review always reads them again.
+pub const HOLDINGS_MAX_AGE: TimeDelta = TimeDelta::seconds(5);
+
+/// What the account holds, as last read from the broker.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub enum Holdings {
+    /// Never read: no account is connected, or nothing has asked yet.
+    #[default]
+    NotRead,
+    /// The last read failed, and why.
+    Unreadable(String),
+    Read {
+        at: Timestamp,
+        legs: Vec<PositionLeg>,
+    },
+}
+
+impl Holdings {
+    /// The holdings, or why there are none to go by.
+    pub fn legs(&self) -> Result<&[PositionLeg], TradeError> {
+        match self {
+            Self::Read { legs, .. } => Ok(legs),
+            Self::NotRead => Err(TradeError::HoldingsNotRead {
+                why: "no account is connected".into(),
+            }),
+            Self::Unreadable(why) => Err(TradeError::HoldingsNotRead { why: why.clone() }),
+        }
+    }
+}
+
+/// Why a ticket is refused before any order check runs.
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
+pub enum TradeError {
+    #[error("An offline fixture cannot be traded. Load a live chain and add the legs from it.")]
+    OfflineSource,
+    #[error(
+        "The account's positions could not be read ({why}), so nothing can be traded against them."
+    )]
+    HoldingsNotRead { why: String },
+    /// Leg `leg` of the position on screen, counting from 0, is not in the
+    /// account, or not in that size or on that side.
+    #[error(
+        "The account does not hold leg {} of the position on screen, so there is nothing to adjust.",
+        leg + 1
+    )]
+    NotHeld { leg: usize },
+    #[error("The account holds {held} and the trade would close {asked}.")]
+    ExceedsHolding { held: u64, asked: u64 },
+}
+
+impl TradeError {
+    /// The code the UI can tell refusals apart by.
+    pub fn code(&self) -> &'static str {
+        match self {
+            Self::OfflineSource => "offline_source",
+            Self::HoldingsNotRead { .. } => "holdings_not_read",
+            Self::NotHeld { .. } => "not_held",
+            Self::ExceedsHolding { .. } => "exceeds_holding",
+        }
+    }
+}
+
+impl From<TradeError> for IpcError {
+    fn from(error: TradeError) -> Self {
+        IpcError::Refused {
+            code: error.code().to_string(),
+            message: error.to_string(),
+        }
+    }
+}
+
+/// What the account holds of `instrument`, signed. An adjusted series
+/// trades under a root its contract does not keep, so it is never matched.
+pub fn held_quantity(holdings: &[PositionLeg], instrument: &Instrument) -> i64 {
+    let wanted = match instrument {
+        Instrument::Shares(symbol) => HeldInstrument::Shares(symbol.clone()),
+        Instrument::Option(c) if c.is_standard() => {
+            match OccSymbol::new(c.underlying.clone(), c.expiry, c.right, c.strike) {
+                Ok(symbol) => HeldInstrument::Option(symbol),
+                Err(_) => return 0,
+            }
+        }
+        Instrument::Option(_) => return 0,
+    };
+    holdings
+        .iter()
+        .filter(|h| h.instrument == wanted)
+        .map(|h| h.quantity)
+        .sum()
+}
+
+/// Whether the account holds every leg of `position`, on its side and in at
+/// least its size.
+pub fn check_held(position: &Strategy, holdings: &[PositionLeg]) -> Result<(), TradeError> {
+    for (leg, held) in position.legs().iter().enumerate() {
+        let wanted = i64::from(held.quantity.get());
+        let have = held_quantity(holdings, &held.instrument);
+        if have.signum() != wanted.signum() || have.abs() < wanted.abs() {
+            return Err(TradeError::NotHeld { leg });
+        }
+    }
+    Ok(())
+}
+
+/// The shares of `underlying` free to cover a new short call: those held
+/// long, less 100 for every call on it the account is already short. Longer
+/// calls that cover those shorts are not counted back, so this errs low.
+pub fn free_shares(holdings: &[PositionLeg], underlying: &Symbol) -> i64 {
+    let mut shares = 0i64;
+    let mut short_calls = 0i64;
+    for h in holdings {
+        match &h.instrument {
+            HeldInstrument::Shares(symbol) if symbol == underlying => shares += h.quantity,
+            HeldInstrument::Option(symbol)
+                if symbol.root() == underlying
+                    && symbol.right() == vega_domain::Right::Call
+                    && h.quantity < 0 =>
+            {
+                short_calls -= h.quantity;
+            }
+            _ => {}
+        }
+    }
+    (shares - 100 * short_calls).max(0)
+}
+
+/// What the account may trade in `underlying`: the assumed level, and the
+/// shares its holdings leave free. With no holdings read, no shares.
+pub fn permissions(holdings: &Holdings, underlying: &Symbol) -> Permissions {
+    Permissions {
+        shares_held: holdings
+            .legs()
+            .map(|legs| free_shares(legs, underlying))
+            .unwrap_or(0),
+        ..ASSUMED_PERMISSIONS
+    }
+}
 
 /// A review waiting to be submitted.
 #[derive(Debug, Clone)]
@@ -71,6 +211,8 @@ pub struct Trading {
     tracker: Mutex<OrderTracker>,
     /// The last analysis sent to the screen, and its request.
     shown: Mutex<Option<(AnalyzeRequest, Vec<u8>)>>,
+    /// The account's positions, as last read.
+    holdings: Mutex<Holdings>,
 }
 
 impl Trading {
@@ -83,7 +225,13 @@ impl Trading {
             submitted: Mutex::default(),
             tracker: Mutex::default(),
             shown: Mutex::default(),
+            holdings: Mutex::default(),
         }
+    }
+
+    /// The account's positions, as last read.
+    pub fn holdings(&self) -> Holdings {
+        lock(&self.holdings).clone()
     }
 
     pub fn live_enabled(&self) -> bool {
@@ -128,11 +276,33 @@ fn invalid(message: impl Into<String>) -> IpcError {
     }
 }
 
+/// Reads the account's positions again unless they were read within
+/// `max_age` on the shell's clock. A failure is kept as the reason, and
+/// whatever was read before is dropped: a ticket never trades against
+/// holdings older than it was told to accept.
+pub async fn refresh_holdings<K: Clock, A: AccountSource>(shell: &Shell<K, A>, max_age: TimeDelta) {
+    let Some(account) = shell.account() else {
+        return;
+    };
+    let now = shell.clock().now();
+    if let Holdings::Read { at, .. } = &*lock(&shell.trading().holdings)
+        && now - *at < max_age
+    {
+        return;
+    }
+    let read = match account.positions().await {
+        Ok(legs) => Holdings::Read { at: now, legs },
+        Err(e) => Holdings::Unreadable(e.message),
+    };
+    *lock(&shell.trading().holdings) = read;
+}
+
 /// A ticket, and what review needs from it.
 struct Built {
     draft: OrderDraft,
     view: TicketView,
     risk: RiskSummary,
+    permissions: Permissions,
 }
 
 /// The order ticket for `request`, changing nothing.
@@ -144,10 +314,14 @@ pub fn ticket<K: Clock, A>(
 }
 
 fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Built, IpcError> {
+    if matches!(request.source, AnalysisSource::Fixture { .. }) {
+        return Err(TradeError::OfflineSource.into());
+    }
     let (strategy, chain) = strategy_and_chain(shell, &request.source)?;
+    let holdings = shell.trading().holdings();
     let draft = match &request.trades {
         None => OrderDraft::open(&strategy),
-        Some(trades) => trade_draft(&strategy, &chain, trades)?,
+        Some(trades) => trade_draft(&strategy, holdings.legs()?, &chain, trades)?,
     };
     let prices = tickets::prices(&draft, &chain).map_err(|e| invalid(e.to_string()))?;
     let limit = match request.limit.as_deref().map(str::trim) {
@@ -157,7 +331,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         }
     };
     let draft = draft.with_limit(limit);
-    let permissions = ASSUMED_PERMISSIONS;
+    let permissions = permissions(&holdings, strategy.underlying());
     let problem = if limit.round_dp(2) != limit {
         Some(format!("The limit {limit} is finer than a cent."))
     } else {
@@ -205,6 +379,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
             max_loss,
             buying_power: estimate.map(|e| e.amount()),
         },
+        permissions,
     })
 }
 
@@ -247,16 +422,21 @@ fn max_loss(
     (amount, view)
 }
 
-/// An order of `trades` against `position`, held: each option symbol must
-/// be in the chain; a leg that reduces a holding closes it.
-fn trade_draft(
+/// An order of `trades` against `position`, which the account must hold:
+/// each option symbol must be in the chain; a leg that reduces what the
+/// account holds closes it, and none may close more than is held. The
+/// order's cover is every option the account holds in this chain, not only
+/// the position's.
+pub fn trade_draft(
     position: &Strategy,
+    holdings: &[PositionLeg],
     chain: &ChainSnapshot,
     trades: &[TradeRequest],
 ) -> Result<OrderDraft, IpcError> {
     if trades.is_empty() {
         return Err(invalid("there is nothing to trade"));
     }
+    check_held(position, holdings)?;
     let underlying = position.underlying().clone();
     let mut legs = Vec::with_capacity(trades.len());
     for trade in trades {
@@ -278,13 +458,15 @@ fn trade_draft(
             Instrument::Option(row.contract.clone())
         };
         let n = i64::from(trade.quantity);
-        let held: i64 = position
-            .legs()
-            .iter()
-            .filter(|l| l.instrument == instrument)
-            .map(|l| i64::from(l.quantity.get()))
-            .sum();
-        let intent = if held != 0 && held.signum() != n.signum() && n.abs() <= held.abs() {
+        let held = held_quantity(holdings, &instrument);
+        let intent = if held != 0 && held.signum() != n.signum() {
+            if n.abs() > held.abs() {
+                return Err(TradeError::ExceedsHolding {
+                    held: held.unsigned_abs(),
+                    asked: n.unsigned_abs(),
+                }
+                .into());
+            }
             Intent::Close
         } else {
             Intent::Open
@@ -292,7 +474,33 @@ fn trade_draft(
         let side = if n > 0 { Side::Buy } else { Side::Sell };
         legs.push((instrument, side, intent, n.unsigned_abs()));
     }
-    Ok(OrderDraft::of_counts(underlying, legs).with_holding(position))
+    let draft = OrderDraft::of_counts(underlying, legs);
+    Ok(match held_in_chain(holdings, chain) {
+        Some(held) => draft.with_holding(&held),
+        None => draft,
+    })
+}
+
+/// The options the account holds that `chain` lists, as one position;
+/// `None` when it holds none of them.
+fn held_in_chain(holdings: &[PositionLeg], chain: &ChainSnapshot) -> Option<Strategy> {
+    let legs: Vec<vega_domain::Leg> = holdings
+        .iter()
+        .filter_map(|h| {
+            let HeldInstrument::Option(symbol) = &h.instrument else {
+                return None;
+            };
+            let row = chain
+                .get(symbol.expiry(), symbol.strike(), symbol.right())
+                .filter(|row| row.contract.underlying == *symbol.root())?;
+            let quantity = vega_domain::Quantity::new(i32::try_from(h.quantity).ok()?).ok()?;
+            Some(vega_domain::Leg::new(
+                Instrument::Option(row.contract.clone()),
+                quantity,
+            ))
+        })
+        .collect();
+    Strategy::new(legs).ok()
 }
 
 fn symbol_of(instrument: &vega_domain::Instrument) -> String {
@@ -345,7 +553,7 @@ pub fn review_order<K: Clock, A>(
     let id = shell.trading().next_id();
     let order = built
         .draft
-        .review(&ASSUMED_PERMISSIONS, built.risk, id)
+        .review(&built.permissions, built.risk, id)
         .map_err(|e| invalid(e.to_string()))?;
     let analysis = shell.trading().shown_for(&request.source);
     lock(&shell.trading().reviews).insert(id.value(), Pending { order, analysis });

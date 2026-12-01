@@ -60,7 +60,12 @@ export function HedgeStrip({
           {explorerOpen ? "Hide suggestions" : "Suggest"}
         </button>
       </div>
-      {explorerOpen && (
+      {explorerOpen && view.candidates.length === 0 && (
+        <p className="explorer-note" data-hedge="explorerNote">
+          {view.explorerNote ?? "There is nothing to suggest for this position."}
+        </p>
+      )}
+      {explorerOpen && view.candidates.length > 0 && (
         <Explorer
           candidates={view.candidates}
           cvarBefore={view.cvarBefore}

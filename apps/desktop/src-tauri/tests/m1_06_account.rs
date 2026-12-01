@@ -18,6 +18,10 @@ impl AccountSource for Failing {
     async fn balances(&self) -> Result<Balances, PortError> {
         Err(PortError::new("Alpaca refused the API keys (401)"))
     }
+
+    async fn positions(&self) -> Result<Vec<vega_app::ports::PositionLeg>, PortError> {
+        Err(PortError::new("Alpaca refused the API keys (401)"))
+    }
 }
 
 // Not a Tokio test: `account_view` drives the command on its own runtime, as

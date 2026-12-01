@@ -90,9 +90,29 @@ pub struct Balances {
 /// The reason code when the broker leaves a figure out.
 pub const NOT_REPORTED: &str = "not_reported";
 
-/// The brokerage account's balances.
+/// What a holding is in: an option, by its OCC symbol, or shares.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HeldInstrument {
+    Option(vega_domain::OccSymbol),
+    Shares(vega_domain::Symbol),
+}
+
+/// One holding as the broker reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PositionLeg {
+    pub instrument: HeldInstrument,
+    /// Contracts or shares, signed: negative is short. Never zero.
+    pub quantity: i64,
+    /// What it was entered at on average, per share.
+    pub average_entry: vega_domain::Price,
+}
+
+/// The brokerage account's balances and holdings.
 pub trait AccountSource {
     fn balances(&self) -> impl Future<Output = Result<Balances, PortError>> + Send;
+
+    /// Every position the account holds now.
+    fn positions(&self) -> impl Future<Output = Result<Vec<PositionLeg>, PortError>> + Send;
 }
 
 /// Where orders go. `submit` takes only a [`ReviewedOrder`]: an order that

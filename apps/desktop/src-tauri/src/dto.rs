@@ -658,6 +658,10 @@ pub enum IpcError {
     Invalid { message: String },
     #[error("no fixture or preset called {name}")]
     NotFound { name: String },
+    /// A ticket refused before any order check ran: `offline_source`,
+    /// `holdings_not_read`, `not_held` or `exceeds_holding`.
+    #[error("{message}")]
+    Refused { code: String, message: String },
 }
 
 impl From<AppError> for IpcError {
@@ -807,7 +811,11 @@ pub struct HedgeView {
     pub prompts: Vec<String>,
     /// CVaR of the position as it stands, to the first expiry.
     pub cvar_before: f64,
+    /// Adjustments to a position the account holds; empty for anything
+    /// else, with `explorer_note` saying why.
     pub candidates: Vec<CandidateView>,
+    /// Why there are no candidates; null when there are.
+    pub explorer_note: Option<String>,
 }
 
 /// The most an order's position can lose, as the ticket states it.

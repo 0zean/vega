@@ -82,24 +82,34 @@ fn saved_keys(environment: Environment) -> Option<Credentials> {
     }
 }
 
+// The hedge strip and tickets read the account's holdings first: the
+// explorer and adjustments act only on what it holds (M7-01).
+
 #[tauri::command]
-fn hedge(shell: tauri::State<'_, AppShell>, request: HedgeRequest) -> Result<HedgeView, IpcError> {
+async fn hedge(
+    shell: tauri::State<'_, AppShell>,
+    request: HedgeRequest,
+) -> Result<HedgeView, IpcError> {
+    trading::refresh_holdings(&shell, trading::HOLDINGS_MAX_AGE).await;
     hedging::hedge(&shell, &request)
 }
 
 #[tauri::command]
-fn ticket(
+async fn ticket(
     shell: tauri::State<'_, AppShell>,
     request: TicketRequest,
 ) -> Result<TicketView, IpcError> {
+    trading::refresh_holdings(&shell, trading::HOLDINGS_MAX_AGE).await;
     trading::ticket(&shell, &request)
 }
 
+/// A review always reads the holdings again, whatever their age.
 #[tauri::command]
-fn review_order(
+async fn review_order(
     shell: tauri::State<'_, AppShell>,
     request: TicketRequest,
 ) -> Result<ReviewedView, IpcError> {
+    trading::refresh_holdings(&shell, vega_domain::TimeDelta::zero()).await;
     trading::review_order(&shell, &request)
 }
 

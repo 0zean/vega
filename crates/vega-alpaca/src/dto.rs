@@ -131,6 +131,20 @@ pub(crate) struct Account {
     pub options_buying_power: Option<Decimal>,
 }
 
+/// One entry of `GET /v2/positions`.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Position {
+    /// A stock symbol or an OCC option symbol.
+    pub symbol: Option<String>,
+    /// `us_equity` or `us_option`.
+    pub asset_class: Option<String>,
+    /// Shares or contracts. Its sign is not relied on: `side` gives it.
+    pub qty: Option<Decimal>,
+    /// `long` or `short`.
+    pub side: Option<String>,
+    pub avg_entry_price: Option<Decimal>,
+}
+
 /// `GET /v2/stocks/{symbol}/snapshot`. Only the latest trade is used.
 #[derive(Debug, Deserialize)]
 pub(crate) struct StockSnapshot {

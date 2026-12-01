@@ -111,6 +111,7 @@ export function StrategyBar({
   draft,
   onClearDraft,
   onReview,
+  reviewBlocked,
 }: {
   fixture: FixtureView;
   preset: string;
@@ -120,6 +121,8 @@ export function StrategyBar({
   onClearDraft: () => void;
   /** Opens the order ticket; absent where orders cannot be sent. */
   onReview?: () => void;
+  /** Why no ticket can be opened, when it is not for want of a broker. */
+  reviewBlocked?: string;
 }) {
   return (
     <div className="strategy-bar">
@@ -157,7 +160,11 @@ export function StrategyBar({
         type="button"
         className="review"
         disabled={!onReview}
-        title={onReview ? "Open the order ticket for this strategy" : "Orders cannot be sent here"}
+        title={
+          onReview
+            ? "Open the order ticket for this strategy"
+            : (reviewBlocked ?? "Orders cannot be sent here")
+        }
         onClick={onReview}
       >
         Review order

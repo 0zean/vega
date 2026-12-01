@@ -21,6 +21,10 @@ import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
 /** The hedge strip's defaults: 20 basis points to trade shares, a middling
  * risk aversion, and no IV response to spot until one is fitted (M5-02). */
+/** Why Review is off on a fixture: orders are priced on a live chain only. */
+export const OFFLINE_ORDERS =
+  "Orders need a live chain. This is an offline fixture: open Chain and add the legs from it.";
+
 const HEDGE_COST = 0.002;
 const HEDGE_RISK_AVERSION = 0.001;
 const SPOT_VOL_PER_DOLLAR = 0;
@@ -227,13 +231,14 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         draft={draft}
         onClearDraft={clearDraft}
         onReview={
-          trading && source
+          trading && source?.kind === "live"
             ? () => {
                 setTicketTrades(undefined);
                 setTicketOpen(true);
               }
             : undefined
         }
+        reviewBlocked={trading && source?.kind === "fixture" ? OFFLINE_ORDERS : undefined}
       />
       <HedgeStrip
         view={hedge}

@@ -629,12 +629,21 @@ prompts: Array<string>,
 /**
  * CVaR of the position as it stands, to the first expiry.
  */
-cvarBefore: number, candidates: Array<CandidateView>, };
+cvarBefore: number, 
+/**
+ * Adjustments to a position the account holds; empty for anything
+ * else, with `explorer_note` saying why.
+ */
+candidates: Array<CandidateView>, 
+/**
+ * Why there are no candidates; null when there are.
+ */
+explorerNote: string | null, };
 
 /**
  * Why a command failed, for the UI to show or ignore.
  */
-export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, };
+export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, } | { "kind": "refused", code: string, message: string, };
 
 /** What must be sent to enable live trading for the session. */
 export const LIVE_CONFIRMATION = "enable live trading";
