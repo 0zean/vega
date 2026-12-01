@@ -486,11 +486,16 @@ impl OrderDraft {
         }
     }
 
-    /// The order split into pieces of at most [`MAX_LEGS`] legs, keeping
-    /// every short with the longs that cover it, packed first fit in leg
-    /// order. `None` when some short needs more legs than one order holds.
-    fn plan(&self, pairs: &[(usize, usize)]) -> Option<SequencedPlan> {
-        // Units: legs joined by a cover, each labelled by its lowest leg.
+    /// The order's legs grouped as validation matches them: every short
+    /// with the longs that cover it, and each other leg on its own. Every
+    /// leg is in exactly one group, groups in the order of their first leg,
+    /// legs ascending within each.
+    pub fn cover_groups(&self, permissions: &Permissions) -> Vec<Vec<usize>> {
+        self.units(&self.covers(permissions).pairs)
+    }
+
+    /// Legs joined by a cover, each group labelled by its lowest leg.
+    fn units(&self, pairs: &[(usize, usize)]) -> Vec<Vec<usize>> {
         let mut label: Vec<usize> = (0..self.legs.len()).collect();
         loop {
             let mut changed = false;
@@ -514,6 +519,14 @@ impl OrderDraft {
                 None => units.push(vec![i]),
             }
         }
+        units
+    }
+
+    /// The order split into pieces of at most [`MAX_LEGS`] legs, keeping
+    /// every short with the longs that cover it, packed first fit in leg
+    /// order. `None` when some short needs more legs than one order holds.
+    fn plan(&self, pairs: &[(usize, usize)]) -> Option<SequencedPlan> {
+        let units = self.units(pairs);
         if units.iter().any(|u| u.len() > MAX_LEGS) {
             return None;
         }

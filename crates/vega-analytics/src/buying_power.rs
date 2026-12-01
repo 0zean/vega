@@ -5,14 +5,23 @@
 //! labelled as an estimate and reconciled against the account after the
 //! fill. Hence every result is an [`Estimate`], never a bare amount.
 //!
-//! **Rule.** The requirement is the net cash paid plus the worst the opening
-//! legs can be worth at the first expiry among them, when that is a loss:
+//! **Rule.** The opening legs are grouped as validation matches them, each
+//! short with the longs that cover it, and each group belongs to the first
+//! expiry among its legs. The requirement is the net cash paid plus, for
+//! each expiry, the worst its groups can be worth together, when that is a
+//! loss:
 //!
 //! ```text
-//! requirement = net debit + max(0, −min over S of V(S))
+//! requirement = net debit + Σ over expiries of max(0, −min over S of V_e(S))
 //! ```
 //!
-//! `V(S)` values every opening option at intrinsic, `max(S − K, 0)` or
+//! Groups in one expiry settle at one price, so they are worst-cased at one
+//! price: an iron condor can lose on one wing only. Groups in different
+//! expiries settle at different prices, so their worst cases are summed: a
+//! December call spread and a January put spread can both finish at full
+//! loss.
+//!
+//! `V_e(S)` values every opening option at intrinsic, `max(S − K, 0)` or
 //! `max(K − S, 0)` times contracts × multiplier, signed by side, and shares
 //! at `S`. A long that expires later is worth at least its intrinsic value,
 //! so this is the strike-based rule brokers use for spreads, calendars and
@@ -64,6 +73,9 @@ pub enum BuyingPowerError {
     NoLimit,
     #[error("the order's opening legs can lose without limit as the price rises")]
     Unbounded,
+    /// Validation refuses the order, so there is nothing to estimate.
+    #[error("the order would be refused, so it has no estimate")]
+    Refused,
 }
 
 /// One opening leg, in dollars of value per $1 of the underlying.
@@ -112,8 +124,20 @@ pub fn estimate(
         .unwrap_or(1);
     let debit = limit * quantity * Decimal::from(multiplier);
 
-    let terms = terms(order, permissions);
+    let mut at_risk = Decimal::ZERO;
+    for terms in by_expiry(order, permissions) {
+        at_risk += worst_loss(&terms)?;
+    }
+    // A loss without limit is said as that. Anything else validation
+    // refuses has a figure that would describe an order nobody can send.
+    if order.validate(permissions).is_err() {
+        return Err(BuyingPowerError::Refused);
+    }
+    Ok(Estimate(Money::new(debit + at_risk)))
+}
 
+/// The most `terms` can lose together at one price: zero when they cannot.
+fn worst_loss(terms: &[Term]) -> Result<Decimal, BuyingPowerError> {
     let slope: Decimal = terms.iter().map(Term::upside_slope).sum();
     if slope < Decimal::ZERO {
         return Err(BuyingPowerError::Unbounded);
@@ -131,36 +155,68 @@ pub fn estimate(
         .map(|&spot| terms.iter().map(|t| t.value_at(spot)).sum::<Decimal>())
         .min()
         .expect("zero is always a kink");
-
-    Ok(Estimate(Money::new(debit + (-worst).max(Decimal::ZERO))))
+    Ok((-worst).max(Decimal::ZERO))
 }
 
-fn opening(order: &OrderDraft) -> impl Iterator<Item = &vega_domain::OrderLeg> {
-    order.legs().iter().filter(|leg| leg.intent == Intent::Open)
+/// The opening legs' terms, one set for each expiry that settles on its
+/// own: a leg goes with the first expiry in its cover group, so a later
+/// long stays with the short it covers. Shares have no expiry and go with
+/// the first set, where the calls they cover are worst-cased with them.
+fn by_expiry(order: &OrderDraft, permissions: &Permissions) -> Vec<Vec<Term>> {
+    let expiry_of = |leg: usize| match &order.legs()[leg].instrument {
+        Instrument::Option(contract) => Some(contract.expiry),
+        Instrument::Shares(_) => None,
+    };
+    let mut settles = vec![None; order.legs().len()];
+    for group in order.cover_groups(permissions) {
+        let first = group.iter().filter_map(|&leg| expiry_of(leg)).min();
+        for leg in group {
+            settles[leg] = first;
+        }
+    }
+    let mut expiries: Vec<_> = settles.iter().flatten().copied().collect();
+    expiries.sort();
+    expiries.dedup();
+    let mut sets: Vec<Vec<Term>> = vec![Vec::new(); expiries.len().max(1)];
+    for (leg, term) in terms(order, permissions) {
+        let set = settles[leg]
+            .and_then(|expiry| expiries.iter().position(|e| *e == expiry))
+            .unwrap_or(0);
+        sets[set].push(term);
+    }
+    sets
 }
 
-/// The opening legs as value terms over the whole quantity, less the short
-/// calls that held shares cover.
-fn terms(order: &OrderDraft, permissions: &Permissions) -> Vec<Term> {
+fn opening(order: &OrderDraft) -> impl Iterator<Item = (usize, &vega_domain::OrderLeg)> {
+    order
+        .legs()
+        .iter()
+        .enumerate()
+        .filter(|(_, leg)| leg.intent == Intent::Open)
+}
+
+/// The opening legs as value terms over the whole quantity, each with its
+/// leg's place in the order, less the short calls that held shares cover.
+fn terms(order: &OrderDraft, permissions: &Permissions) -> Vec<(usize, Term)> {
     let quantity = Decimal::from(order.quantity());
     let mut held = Decimal::from(permissions.shares_held.max(0));
 
     // Held shares cover the lowest strikes first: those calls cost most.
     let mut legs: Vec<_> = opening(order).collect();
-    legs.sort_by_key(|leg| match &leg.instrument {
+    legs.sort_by_key(|(_, leg)| match &leg.instrument {
         Instrument::Option(contract) => Some(contract.strike),
         Instrument::Shares(_) => None,
     });
 
     let mut terms = Vec::with_capacity(legs.len());
-    for leg in legs {
+    for (index, leg) in legs {
         let sign = match leg.side {
             Side::Buy => Decimal::ONE,
             Side::Sell => -Decimal::ONE,
         };
         let units = Decimal::from(leg.ratio) * quantity;
         match &leg.instrument {
-            Instrument::Shares(_) => terms.push(Term::Shares { size: sign * units }),
+            Instrument::Shares(_) => terms.push((index, Term::Shares { size: sign * units })),
             Instrument::Option(contract) => {
                 let per = Decimal::from(contract.multiplier.get());
                 let mut contracts = units;
@@ -171,10 +227,13 @@ fn terms(order: &OrderDraft, permissions: &Permissions) -> Vec<Term> {
                 }
                 let size = sign * contracts * per;
                 let strike = contract.strike.value();
-                terms.push(match contract.right {
-                    Right::Call => Term::Call { strike, size },
-                    Right::Put => Term::Put { strike, size },
-                });
+                terms.push((
+                    index,
+                    match contract.right {
+                        Right::Call => Term::Call { strike, size },
+                        Right::Put => Term::Put { strike, size },
+                    },
+                ));
             }
         }
     }

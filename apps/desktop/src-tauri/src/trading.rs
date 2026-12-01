@@ -442,7 +442,8 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         (unsound.as_ref().map(|e| e.to_string()), None)
     };
     let estimate = buying_power::estimate(&draft, &permissions).ok();
-    let (max_loss, max_loss_view) = if request.trades.is_some() {
+    // An order validation refuses is not one whose loss can be stated.
+    let (max_loss, max_loss_view) = if request.trades.is_some() || unsound.is_some() {
         (None, MaxLossView::NotShown)
     } else {
         max_loss(&strategy, &draft, limit, estimate.map(|e| e.amount()))
