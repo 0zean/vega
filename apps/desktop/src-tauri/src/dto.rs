@@ -899,6 +899,9 @@ pub struct OrderStatusView {
     pub filled: String,
     /// Why it was rejected, or what replaced it.
     pub detail: Option<String>,
+    /// Why the journal's record of orders and fills may be incomplete;
+    /// null while it is keeping up.
+    pub journal_problem: Option<String>,
 }
 
 /// An order the broker accepted.
@@ -907,6 +910,36 @@ pub struct OrderStatusView {
 pub struct SubmittedView {
     pub broker_id: String,
     pub client_order_id: String,
+    /// Set when the order was sent but the journal could not record it.
+    pub journal_problem: Option<String>,
+}
+
+/// An order that can still change, from this session or an earlier one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenOrderView {
+    pub client_order_id: String,
+    /// What cancel takes; null until the broker has answered.
+    pub broker_id: Option<String>,
+    pub underlying: String,
+    pub legs: Vec<TicketLegView>,
+    /// Units of the leg ratio.
+    pub quantity: u32,
+    /// The net limit per unit, as decimal text.
+    pub limit: String,
+    /// `pending` (recorded, no answer from the broker yet), `working` or
+    /// `partiallyFilled`.
+    pub state: String,
+    /// Units filled so far, as decimal text.
+    pub filled: String,
+}
+
+/// The orders still open, and whether the journal is keeping up.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct OpenOrdersView {
+    pub orders: Vec<OpenOrderView>,
+    pub journal_problem: Option<String>,
 }
 
 /// Asks for the live chain of one underlying.

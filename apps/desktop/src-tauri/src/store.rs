@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 2;
+pub const SCHEMA_VERSION: i64 = 3;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -116,6 +116,88 @@ const MIGRATIONS: &[&str] = &[
         UNIQUE (execution_id, leg)
     );
     CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);",
+    // 3: no fill is lost (plan unit M7-02). An order is recorded before it
+    // is sent, so it is known by its client order id and its broker id
+    // comes later; it keeps its state, so the ones still open can be read
+    // again; an execution says whether the trade stream reported it or a
+    // reread of the order found it; and a fill of an order not yet known
+    // waits in `journal_parked`. The key changes, so the four tables are
+    // rebuilt, children first. Orders already there are taken as working:
+    // the first reread settles them.
+    "CREATE TEMP TABLE m3_orders AS SELECT * FROM journal_orders;
+    CREATE TEMP TABLE m3_legs AS SELECT * FROM journal_order_legs;
+    CREATE TEMP TABLE m3_executions AS SELECT * FROM journal_executions;
+    CREATE TEMP TABLE m3_lots AS SELECT * FROM journal_lots;
+    DROP TABLE journal_lots;
+    DROP TABLE journal_executions;
+    DROP TABLE journal_order_legs;
+    DROP TABLE journal_orders;
+    CREATE TABLE journal_orders (
+        client_order_id TEXT PRIMARY KEY,
+        broker_id TEXT UNIQUE,
+        underlying TEXT NOT NULL,
+        quantity INTEGER NOT NULL,
+        limit_price TEXT NOT NULL,
+        submitted_at_ns INTEGER NOT NULL,
+        replaces TEXT,
+        strategy_id INTEGER REFERENCES journal_strategies (id),
+        analysis BLOB,
+        state TEXT NOT NULL CHECK (state IN ('pending', 'unsent', 'working',
+            'partially_filled', 'filled', 'canceled', 'expired', 'rejected', 'replaced')),
+        detail TEXT
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_order_legs (
+        client_order_id TEXT NOT NULL REFERENCES journal_orders (client_order_id),
+        leg INTEGER NOT NULL,
+        instrument TEXT NOT NULL,
+        side TEXT NOT NULL CHECK (side IN ('buy', 'sell')),
+        intent TEXT NOT NULL CHECK (intent IN ('open', 'close')),
+        ratio INTEGER NOT NULL CHECK (ratio > 0),
+        PRIMARY KEY (client_order_id, leg)
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_executions (
+        execution_id TEXT PRIMARY KEY,
+        client_order_id TEXT NOT NULL REFERENCES journal_orders (client_order_id),
+        units INTEGER NOT NULL CHECK (units > 0),
+        price TEXT NOT NULL,
+        at_ns INTEGER NOT NULL,
+        source TEXT NOT NULL CHECK (source IN ('stream', 'reread'))
+    ) WITHOUT ROWID;
+    CREATE TABLE journal_lots (
+        id INTEGER PRIMARY KEY,
+        execution_id TEXT NOT NULL REFERENCES journal_executions (execution_id),
+        leg INTEGER NOT NULL,
+        instrument TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity <> 0),
+        strategy_id INTEGER REFERENCES journal_strategies (id),
+        UNIQUE (execution_id, leg)
+    );
+    CREATE TABLE journal_parked (
+        execution_id TEXT PRIMARY KEY,
+        broker_id TEXT NOT NULL,
+        client_order_id TEXT NOT NULL,
+        units INTEGER NOT NULL CHECK (units > 0),
+        price TEXT NOT NULL,
+        at_ns INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    INSERT INTO journal_orders (client_order_id, broker_id, underlying, quantity,
+        limit_price, submitted_at_ns, replaces, strategy_id, analysis, state)
+        SELECT client_order_id, broker_id, underlying, quantity, limit_price,
+            submitted_at_ns, replaces, strategy_id, analysis, 'working' FROM m3_orders;
+    INSERT INTO journal_order_legs (client_order_id, leg, instrument, side, intent, ratio)
+        SELECT o.client_order_id, l.leg, l.instrument, l.side, l.intent, l.ratio
+        FROM m3_legs l JOIN m3_orders o USING (broker_id);
+    INSERT INTO journal_executions (execution_id, client_order_id, units, price, at_ns, source)
+        SELECT e.execution_id, o.client_order_id, CAST(e.units AS INTEGER), e.price, e.at_ns,
+            'stream' FROM m3_executions e JOIN m3_orders o USING (broker_id);
+    INSERT INTO journal_lots (id, execution_id, leg, instrument, quantity, strategy_id)
+        SELECT id, execution_id, leg, instrument, quantity, strategy_id FROM m3_lots;
+    DROP TABLE m3_lots;
+    DROP TABLE m3_executions;
+    DROP TABLE m3_legs;
+    DROP TABLE m3_orders;
+    CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
+    CREATE INDEX journal_parked_by_order ON journal_parked (broker_id);",
 ];
 
 /// Why the archive could not do what was asked.

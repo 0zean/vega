@@ -129,6 +129,7 @@ impl Default for StreamConfig {
 pub struct StreamStats {
     malformed: AtomicU64,
     reconnects: AtomicU64,
+    listens: AtomicU64,
 }
 
 impl StreamStats {
@@ -140,6 +141,18 @@ impl StreamStats {
     /// Connection attempts after the first.
     pub fn reconnects(&self) -> u64 {
         self.reconnects.load(Ordering::Relaxed)
+    }
+
+    /// Times the trade stream has begun listening: once when it first
+    /// connects, and again after every reconnect that succeeds. Updates
+    /// sent before each of these were not received, so whoever follows the
+    /// stream rereads its open orders whenever this moves.
+    pub fn listens(&self) -> u64 {
+        self.listens.load(Ordering::Relaxed)
+    }
+
+    pub(crate) fn count_listen(&self) {
+        self.listens.fetch_add(1, Ordering::Relaxed);
     }
 
     pub(crate) fn count_malformed(&self) {

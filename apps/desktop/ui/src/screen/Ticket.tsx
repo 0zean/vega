@@ -69,6 +69,9 @@ export function Ticket({
 }) {
   const [state, dispatch] = useReducer(reduce, INITIAL);
   const [error, setError] = useState<string | null>(null);
+  // Why the journal's record of this order may be incomplete, as the
+  // shell last said with the order or its status.
+  const [journalProblem, setJournalProblem] = useState<string | null>(null);
   const latest = useRef(0);
 
   // Price the ticket for the limit as typed; only the latest answer counts.
@@ -105,6 +108,7 @@ export function Ticket({
     trading.submitOrder(state.reviewId).then(
       (sent) => {
         dispatch({ kind: "submitted", brokerId: sent.brokerId });
+        setJournalProblem(sent.journalProblem);
         setError(null);
       },
       (e: unknown) => {
@@ -122,7 +126,10 @@ export function Ticket({
     if (!brokerId || final) return;
     const ask = () => {
       trading.orderStatus(brokerId).then(
-        (status) => dispatch({ kind: "status", status }),
+        (status) => {
+          dispatch({ kind: "status", status });
+          setJournalProblem(status.journalProblem);
+        },
         () => {},
       );
     };
@@ -150,6 +157,11 @@ export function Ticket({
       {error && (
         <p role="alert" className="error">
           {error}
+        </p>
+      )}
+      {journalProblem && (
+        <p role="alert" className="warning" data-warning="journal">
+          {journalProblem}
         </p>
       )}
       {ticket && (

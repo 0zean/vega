@@ -16,6 +16,13 @@
 //! session with [`LIVE_CONFIRMATION`]; the account view says when it is on,
 //! and the top bar shows it for as long as it is.
 //!
+//! **The journal** records an order before it is sent, so a fill that beats
+//! the broker's reply has an order to belong to (M7-02). A journal write
+//! that fails before the order goes stops it going; one that fails after
+//! is kept and shown with every order view until the app restarts, never
+//! only printed. [`reread_orders`] asks the broker again about every order
+//! that could have changed while nobody was listening.
+//!
 //! **Review ids** are the session's start time in nanoseconds in the high
 //! 64 bits and a counter in the low, so they are unique across sessions
 //! without randomness.
@@ -28,6 +35,8 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use vega_analytics::buying_power;
 use vega_analytics::payoff::ExpiryPayoff;
 use vega_app::ports::{AccountSource, Clock, HeldInstrument, OrderGateway, PositionLeg};
+
+use crate::journal::{JournalError, JournalOrder, JournalState, REREAD_PREFIX};
 use vega_app::tickets;
 use vega_domain::{
     ChainSnapshot, Decimal, Environment, Instrument, Intent, Money, OccSymbol, OrderDraft,
@@ -37,8 +46,9 @@ use vega_domain::{
 
 use crate::commands::{Shell, resolve};
 use crate::dto::{
-    AnalysisSource, AnalyzeRequest, IpcError, MaxLossView, ModelRequest, OrderStatusView,
-    ReviewedView, SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
+    AnalysisSource, AnalyzeRequest, IpcError, MaxLossView, ModelRequest, OpenOrderView,
+    OpenOrdersView, OrderStatusView, ReviewedView, SubmittedView, TicketLegView, TicketRequest,
+    TicketView, TradeRequest,
 };
 
 /// What must be sent to enable live trading for the session.
@@ -213,6 +223,12 @@ pub struct Trading {
     shown: Mutex<Option<(AnalyzeRequest, Vec<u8>)>>,
     /// The account's positions, as last read.
     holdings: Mutex<Holdings>,
+    /// Why the journal's record may be incomplete, once something has
+    /// gone wrong with it.
+    journal_problem: Mutex<Option<String>>,
+    /// Why the last reread of the open orders was incomplete; cleared by
+    /// the next one that is not.
+    reread_problem: Mutex<Option<String>>,
 }
 
 impl Trading {
@@ -226,7 +242,26 @@ impl Trading {
             tracker: Mutex::default(),
             shown: Mutex::default(),
             holdings: Mutex::default(),
+            journal_problem: Mutex::default(),
+            reread_problem: Mutex::default(),
         }
+    }
+
+    /// Why the journal's record of orders and fills may be incomplete: a
+    /// write that failed, which stays for the session, or else a reread of
+    /// the open orders that could not finish, until one does.
+    pub fn journal_problem(&self) -> Option<String> {
+        lock(&self.journal_problem)
+            .clone()
+            .or_else(|| lock(&self.reread_problem).clone())
+    }
+
+    /// Keeps `problem` to show with every order view. The first one stays:
+    /// it is where the record began to be in doubt.
+    pub fn note_journal_problem(&self, problem: impl Into<String>) -> String {
+        lock(&self.journal_problem)
+            .get_or_insert_with(|| problem.into())
+            .clone()
     }
 
     /// The account's positions, as last read.
@@ -345,22 +380,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
     };
     let view = TicketView {
         underlying: draft.underlying().to_string(),
-        legs: draft
-            .legs()
-            .iter()
-            .map(|leg| TicketLegView {
-                symbol: symbol_of(&leg.instrument),
-                side: match leg.side {
-                    Side::Buy => "buy".into(),
-                    Side::Sell => "sell".into(),
-                },
-                intent: match leg.intent {
-                    Intent::Open => "open".into(),
-                    Intent::Close => "close".into(),
-                },
-                ratio: leg.ratio,
-            })
-            .collect(),
+        legs: draft.legs().iter().map(leg_view).collect(),
         quantity: draft.quantity(),
         natural: prices.natural.normalize().to_string(),
         mid: prices.mid.normalize().to_string(),
@@ -503,6 +523,21 @@ fn held_in_chain(holdings: &[PositionLeg], chain: &ChainSnapshot) -> Option<Stra
     Strategy::new(legs).ok()
 }
 
+fn leg_view(leg: &vega_domain::OrderLeg) -> TicketLegView {
+    TicketLegView {
+        symbol: symbol_of(&leg.instrument),
+        side: match leg.side {
+            Side::Buy => "buy".into(),
+            Side::Sell => "sell".into(),
+        },
+        intent: match leg.intent {
+            Intent::Open => "open".into(),
+            Intent::Close => "close".into(),
+        },
+        ratio: leg.ratio,
+    }
+}
+
 fn symbol_of(instrument: &vega_domain::Instrument) -> String {
     match instrument {
         vega_domain::Instrument::Option(c) => {
@@ -582,23 +617,46 @@ pub async fn submit_order<K: Clock, A: OrderGateway>(
     let pending = lock(&shell.trading().reviews)
         .remove(&id)
         .ok_or_else(|| invalid("No reviewed order has that id: review the ticket first."))?;
+    // The journal first: a fill can arrive before the broker's reply does,
+    // and it needs an order to belong to.
+    let client_order_id = account.client_order_id(&pending.order);
+    if let Some(journal) = shell.journal() {
+        let recorded = lock(journal).record_pending(
+            &pending.order,
+            &client_order_id,
+            shell.clock().now(),
+            pending.analysis.as_deref(),
+            None,
+        );
+        if let Err(e) = recorded {
+            lock(&shell.trading().reviews).insert(id, pending);
+            return Err(IpcError::Data {
+                message: format!("The journal could not record the order, so it was not sent: {e}"),
+            });
+        }
+    }
     match account.submit(&pending.order).await {
         Ok(submitted) => {
             lock(&shell.trading().tracker).track(&submitted);
-            if let Some(journal) = shell.journal() {
-                let mut journal = lock(journal);
-                if let Err(e) = journal.record_order(
-                    &submitted,
-                    shell.clock().now(),
-                    pending.analysis.as_deref(),
-                    None,
-                ) {
-                    eprintln!("vega: the journal could not record the order: {e}");
-                }
-            }
+            let journal_problem =
+                match shell.journal() {
+                    Some(journal) => {
+                        let acknowledged = lock(journal).acknowledge(&submitted);
+                        acknowledged.err().map(|e| {
+                            shell.trading().note_journal_problem(format!(
+                                "The order was sent, but the journal could not record the broker's \
+                             answer: {e}"
+                            ))
+                        })
+                    }
+                    None => Some(shell.trading().note_journal_problem(
+                        "No journal is open, so this order is not recorded.",
+                    )),
+                };
             let view = SubmittedView {
                 broker_id: submitted.broker_id.clone(),
                 client_order_id: submitted.client_order_id.clone(),
+                journal_problem,
             };
             lock(&shell.trading().submitted).insert(submitted.broker_id.clone(), submitted);
             Ok(view)
@@ -611,13 +669,23 @@ pub async fn submit_order<K: Clock, A: OrderGateway>(
     }
 }
 
-/// Asks the broker to cancel an order sent this session.
+/// Whether `broker_id` is an order Vega sent, in this session or, by the
+/// journal, an earlier one.
+fn sent_by_vega<K, A>(shell: &Shell<K, A>, broker_id: &str) -> bool {
+    shell.trading().submitted(broker_id).is_some()
+        || shell.journal().is_some_and(|journal| {
+            matches!(lock(journal).order_by_broker_id(broker_id), Ok(Some(_)))
+        })
+}
+
+/// Asks the broker to cancel an order Vega sent, in this session or an
+/// earlier one.
 pub async fn cancel_order<K: Clock, A: OrderGateway>(
     shell: &Shell<K, A>,
     broker_id: &str,
 ) -> Result<(), IpcError> {
-    if shell.trading().submitted(broker_id).is_none() {
-        return Err(invalid("No order with that id was sent this session."));
+    if !sent_by_vega(shell, broker_id) {
+        return Err(invalid("Vega sent no order with that id."));
     }
     let account = shell.account().ok_or_else(|| IpcError::Data {
         message: "no brokerage account is connected".into(),
@@ -628,7 +696,8 @@ pub async fn cancel_order<K: Clock, A: OrderGateway>(
         .map_err(|e| IpcError::Data { message: e.message })
 }
 
-/// Where an order sent this session stands.
+/// Where an order Vega sent stands: one from this session, or one from an
+/// earlier session that [`reread_orders`] took up again.
 pub fn order_status<K, A>(
     shell: &Shell<K, A>,
     broker_id: &str,
@@ -636,7 +705,7 @@ pub fn order_status<K, A>(
     let tracker = lock(&shell.trading().tracker);
     let order = tracker
         .get(broker_id)
-        .ok_or_else(|| invalid("No order with that id was sent this session."))?;
+        .ok_or_else(|| invalid("Vega sent no order with that id."))?;
     let (state, detail) = match &order.state {
         OrderState::Working => ("working", None),
         OrderState::PartiallyFilled => ("partiallyFilled", None),
@@ -651,16 +720,174 @@ pub fn order_status<K, A>(
         state: state.to_string(),
         filled: order.filled().normalize().to_string(),
         detail,
+        journal_problem: shell.trading().journal_problem(),
     })
 }
 
-/// Applies a trade-stream update to the tracker and the journal.
-pub fn apply_update<K, A>(shell: &Shell<K, A>, update: &OrderUpdate) {
+/// Applies a trade-stream update to the tracker and the journal. Returns
+/// whether the open orders should be read again: the fill landed on an
+/// order that also holds units a reread recorded, and only the broker can
+/// say how many of those this fill accounts for.
+pub fn apply_update<K, A>(shell: &Shell<K, A>, update: &OrderUpdate) -> bool {
     lock(&shell.trading().tracker).apply(update);
-    if let Some(journal) = shell.journal()
-        && let Err(e) = lock(journal).apply(update)
-    {
-        eprintln!("vega: the journal could not record a fill: {e}");
+    let Some(journal) = shell.journal() else {
+        return false;
+    };
+    let mut journal = lock(journal);
+    let applied = journal.apply(update).and_then(|new| {
+        if !new {
+            return Ok(false);
+        }
+        Ok(journal
+            .order_by_broker_id(&update.broker_id)?
+            .is_some_and(|order| {
+                order
+                    .executions
+                    .iter()
+                    .any(|e| e.id.starts_with(REREAD_PREFIX))
+            }))
+    });
+    applied.unwrap_or_else(|e| {
+        shell.trading().note_journal_problem(format!(
+            "The journal could not record an update to order {}: {e}",
+            update.broker_id
+        ));
+        false
+    })
+}
+
+fn journal_failed<K, A>(shell: &Shell<K, A>, what: &str, e: &JournalError) -> IpcError {
+    IpcError::Data {
+        message: shell.trading().note_journal_problem(format!("{what}: {e}")),
+    }
+}
+
+/// Takes up every order the journal holds that could still change, and
+/// asks the broker where each stands: at startup, and whenever the trade
+/// stream starts listening again, since what it would have said meanwhile
+/// is not replayed.
+///
+/// Each is first put before the order tracker as the journal has it, so an
+/// order from an earlier session can be seen and cancelled even if the
+/// broker cannot be reached. Then the broker's report settles it: filled
+/// units the journal lacks are recorded, and its state follows. An order
+/// still pending that the broker has never heard of was not sent.
+///
+/// Returns how many orders changed. Doing it again changes nothing.
+pub async fn reread_orders<K: Clock, A: OrderGateway>(
+    shell: &Shell<K, A>,
+) -> Result<usize, IpcError> {
+    let Some(journal) = shell.journal() else {
+        return Ok(0);
+    };
+    let unsettled = lock(journal).unsettled();
+    let orders =
+        unsettled.map_err(|e| journal_failed(shell, "The journal could not be read", &e))?;
+    for order in &orders {
+        restore(shell, order);
+    }
+    let Some(account) = shell.account() else {
+        return Ok(0);
+    };
+    let mut changed = 0;
+    let mut unreachable = None;
+    for order in &orders {
+        let id = &order.client_order_id;
+        match account.report(id).await {
+            Ok(Some(report)) => {
+                let now = shell.clock().now();
+                let settled = {
+                    let mut journal = lock(journal);
+                    journal
+                        .reconcile(&report, now)
+                        .and_then(|moved| Ok((moved, journal.order(id)?)))
+                };
+                let (moved, held) = settled.map_err(|e| {
+                    journal_failed(
+                        shell,
+                        "The journal could not record what the broker reports",
+                        &e,
+                    )
+                })?;
+                changed += usize::from(moved);
+                if let Some(held) = held {
+                    restore(shell, &held);
+                }
+            }
+            Ok(None) if order.state == JournalState::Pending => {
+                let marked = lock(journal).mark_unsent(id);
+                changed += usize::from(marked.map_err(|e| {
+                    journal_failed(shell, "The journal could not mark an order unsent", &e)
+                })?);
+            }
+            Ok(None) => {}
+            Err(e) => unreachable = Some(e.message),
+        }
+    }
+    let problem = unreachable.map(|message| {
+        format!("The broker could not be asked about every open order, so a fill may be missing: {message}")
+    });
+    lock(&shell.trading().reread_problem).clone_from(&problem);
+    match problem {
+        Some(message) => Err(IpcError::Data { message }),
+        None => Ok(changed),
+    }
+}
+
+/// Puts `order` before the tracker as the journal has it.
+fn restore<K, A>(shell: &Shell<K, A>, order: &JournalOrder) {
+    if let Some((broker_id, tracked)) = order.tracked() {
+        lock(&shell.trading().tracker).restore(&broker_id, tracked);
+    }
+}
+
+/// The orders that can still change, from the journal: this session's and
+/// earlier ones'.
+pub fn open_orders<K, A>(shell: &Shell<K, A>) -> Result<OpenOrdersView, IpcError> {
+    let orders = match shell.journal() {
+        None => Vec::new(),
+        Some(journal) => {
+            let open = lock(journal).open_orders();
+            open.map_err(|e| journal_failed(shell, "The journal could not be read", &e))?
+        }
+    };
+    Ok(OpenOrdersView {
+        orders: orders
+            .iter()
+            .map(|order| OpenOrderView {
+                client_order_id: order.client_order_id.clone(),
+                broker_id: order.broker_id.clone(),
+                underlying: order.underlying.to_string(),
+                legs: order.legs.iter().map(leg_view).collect(),
+                quantity: order.quantity,
+                limit: order.limit.to_string(),
+                state: match order.state {
+                    JournalState::Pending => "pending",
+                    JournalState::PartiallyFilled => "partiallyFilled",
+                    _ => "working",
+                }
+                .to_string(),
+                filled: order.filled().normalize().to_string(),
+            })
+            .collect(),
+        journal_problem: shell.trading().journal_problem(),
+    })
+}
+
+/// Whether the trade stream has started listening since last asked: when
+/// it has, the open orders are read again.
+#[derive(Debug, Default)]
+pub struct ListenWatch {
+    seen: u64,
+}
+
+impl ListenWatch {
+    /// `listens` is the stream's count so far. True once for each time it
+    /// has moved.
+    pub fn moved(&mut self, listens: u64) -> bool {
+        let moved = listens != self.seen;
+        self.seen = listens;
+        moved
     }
 }
 

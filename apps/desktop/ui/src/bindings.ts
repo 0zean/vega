@@ -528,7 +528,11 @@ export type ReviewedView = { reviewId: string, ticket: TicketView, };
 /**
  * An order the broker accepted.
  */
-export type SubmittedView = { brokerId: string, clientOrderId: string, };
+export type SubmittedView = { brokerId: string, clientOrderId: string, 
+/**
+ * Set when the order was sent but the journal could not record it.
+ */
+journalProblem: string | null, };
 
 /**
  * Where an order sent this session stands, as the trade stream reports.
@@ -546,7 +550,43 @@ filled: string,
 /**
  * Why it was rejected, or what replaced it.
  */
-detail: string | null, };
+detail: string | null, 
+/**
+ * Why the journal's record of orders and fills may be incomplete;
+ * null while it is keeping up.
+ */
+journalProblem: string | null, };
+
+/**
+ * An order that can still change, from this session or an earlier one.
+ */
+export type OpenOrderView = { clientOrderId: string, 
+/**
+ * What cancel takes; null until the broker has answered.
+ */
+brokerId: string | null, underlying: string, legs: Array<TicketLegView>, 
+/**
+ * Units of the leg ratio.
+ */
+quantity: number, 
+/**
+ * The net limit per unit, as decimal text.
+ */
+limit: string, 
+/**
+ * `pending` (recorded, no answer from the broker yet), `working` or
+ * `partiallyFilled`.
+ */
+state: string, 
+/**
+ * Units filled so far, as decimal text.
+ */
+filled: string, };
+
+/**
+ * The orders still open, and whether the journal is keeping up.
+ */
+export type OpenOrdersView = { orders: Array<OpenOrderView>, journalProblem: string | null, };
 
 /**
  * Asks for the hedge strip and explorer for `source`'s strategy.
@@ -688,6 +728,7 @@ export const COMMANDS = {
   submitOrder: "submit_order",
   cancelOrder: "cancel_order",
   orderStatus: "order_status",
+  openOrders: "open_orders",
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
 } as const;

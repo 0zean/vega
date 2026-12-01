@@ -18,9 +18,21 @@
 //!   with nothing left is closed.
 //!
 //! Closing and rolling orders name the strategy their fills belong to
-//! (M4-08); fills of orders the journal never saw are left to M4-06's
-//! reconciliation. Everything is in the archive's SQLite file, under the
-//! same migrations, and each change is one transaction.
+//! (M4-08).
+//!
+//! **No fill is lost (M7-02).** An order is recorded before it is sent,
+//! under the client order id it goes out under, and takes the broker's id
+//! when the reply arrives. So a fill that beats the reply finds its order;
+//! one for an order the journal does not know at all is parked and applied
+//! when the order is recorded (what stays parked is an order Vega did not
+//! send, which M4-06's reconciliation shows). An order keeps its state, and
+//! the ones still open are read again from the broker at startup and
+//! whenever the trade stream has been away ([`Journal::unsettled`],
+//! [`Journal::reconcile`]): filled units the journal lacks are recorded
+//! then, as an execution marked `reread`.
+//!
+//! Everything is in the archive's SQLite file, under the same migrations,
+//! and each change is one transaction.
 //!
 //! [`Analysis`]: vega_app::analysis::Analysis
 
@@ -28,9 +40,10 @@ use std::path::Path;
 use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
+use vega_app::ports::OrderReport;
 use vega_domain::{
-    Decimal, Instrument, Intent, Leg, OrderUpdate, Quantity, Side, Strategy, SubmittedOrder,
-    Symbol, Timestamp, TradeEvent,
+    Decimal, Execution, Instrument, Intent, Leg, OrderLeg, OrderState, OrderUpdate, Quantity,
+    ReviewedOrder, Side, Strategy, SubmittedOrder, Symbol, Timestamp, TrackedOrder, TradeEvent,
 };
 
 use crate::store::{StoreError, nanos, open_connection};
@@ -55,8 +68,132 @@ pub enum JournalError {
     EmptyGroup,
     #[error("an execution of {units} units is not a whole number of units")]
     PartUnit { units: Decimal },
+    #[error("order {0} is not in the journal")]
+    UnknownOrder(String),
     #[error("journal {field} `{value}` is not valid")]
     Corrupt { field: &'static str, value: String },
+}
+
+/// Where an order stands, as the journal keeps it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum JournalState {
+    /// Recorded and about to be sent, or sent with no answer yet.
+    Pending,
+    /// The broker holds no order under its id: it was never sent.
+    Unsent,
+    Working,
+    PartiallyFilled,
+    Filled,
+    Canceled,
+    Expired,
+    Rejected,
+    Replaced,
+}
+
+impl JournalState {
+    const ALL: [Self; 9] = [
+        Self::Pending,
+        Self::Unsent,
+        Self::Working,
+        Self::PartiallyFilled,
+        Self::Filled,
+        Self::Canceled,
+        Self::Expired,
+        Self::Rejected,
+        Self::Replaced,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Unsent => "unsent",
+            Self::Working => "working",
+            Self::PartiallyFilled => "partially_filled",
+            Self::Filled => "filled",
+            Self::Canceled => "canceled",
+            Self::Expired => "expired",
+            Self::Rejected => "rejected",
+            Self::Replaced => "replaced",
+        }
+    }
+
+    /// A state moves only to one of a higher rank, so it never moves back
+    /// and an end is an end.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Pending | Self::Unsent => 0,
+            Self::Working => 1,
+            Self::PartiallyFilled => 2,
+            _ => 3,
+        }
+    }
+}
+
+impl FromStr for JournalState {
+    type Err = JournalError;
+
+    fn from_str(text: &str) -> Result<Self, Self::Err> {
+        Self::ALL
+            .into_iter()
+            .find(|state| state.as_str() == text)
+            .ok_or_else(|| corrupt("state", text))
+    }
+}
+
+/// An order as the journal holds it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct JournalOrder {
+    /// The id it was sent under.
+    pub client_order_id: String,
+    /// The broker's id, once the broker has answered or reported a fill.
+    pub broker_id: Option<String>,
+    pub underlying: Symbol,
+    /// Units ordered.
+    pub quantity: u32,
+    /// The net limit per unit.
+    pub limit: Decimal,
+    pub state: JournalState,
+    /// Why it was rejected, or the broker id of what replaced it.
+    pub detail: Option<String>,
+    /// The broker id of the order it replaced.
+    pub replaces: Option<String>,
+    pub legs: Vec<OrderLeg>,
+    /// Each execution once, oldest first.
+    pub executions: Vec<Execution>,
+}
+
+impl JournalOrder {
+    /// Units filled: the sum of its executions.
+    pub fn filled(&self) -> Decimal {
+        self.executions.iter().map(|e| e.qty).sum()
+    }
+
+    /// The order for the tracker, once the broker has given it an id.
+    pub fn tracked(&self) -> Option<(String, TrackedOrder)> {
+        let state = match self.state {
+            JournalState::Pending | JournalState::Unsent => return None,
+            JournalState::Working => OrderState::Working,
+            JournalState::PartiallyFilled => OrderState::PartiallyFilled,
+            JournalState::Filled => OrderState::Filled,
+            JournalState::Canceled => OrderState::Canceled,
+            JournalState::Expired => OrderState::Expired,
+            JournalState::Rejected => OrderState::Rejected {
+                reason: self.detail.clone().unwrap_or_default(),
+            },
+            JournalState::Replaced => OrderState::Replaced {
+                by: self.detail.clone().unwrap_or_default(),
+            },
+        };
+        Some((
+            self.broker_id.clone()?,
+            TrackedOrder {
+                client_order_id: self.client_order_id.clone(),
+                state,
+                executions: self.executions.clone(),
+                replaces: self.replaces.clone(),
+            },
+        ))
+    }
 }
 
 impl From<rusqlite::Error> for JournalError {
@@ -133,12 +270,76 @@ impl Journal {
         })
     }
 
-    /// Records an order the broker accepted, with the analysis shown when
-    /// it was confirmed. Its fills will join `into` when given (a close or
-    /// a roll); otherwise a replacement's join the order it replaced, a
-    /// multi-leg order's a new strategy, and a single-leg order's none.
-    /// Recording the same order again changes nothing. Returns the strategy
-    /// its fills will join.
+    /// Records an order about to be sent, under the id it will be sent
+    /// under, with the analysis shown when it was confirmed. It is
+    /// `pending` until [`Journal::acknowledge`] gives it the broker's id.
+    /// Its fills will join `into` when given (a close or a roll);
+    /// otherwise a multi-leg order's found a new strategy, and a
+    /// single-leg order's none. Recording the same order again changes
+    /// nothing, except that one marked unsent is pending once more.
+    /// Returns the strategy its fills will join.
+    pub fn record_pending(
+        &mut self,
+        order: &ReviewedOrder,
+        client_order_id: &str,
+        at: Timestamp,
+        analysis: Option<&[u8]>,
+        into: Option<StrategyId>,
+    ) -> Result<Option<StrategyId>, JournalError> {
+        let tx = self.conn.transaction()?;
+        let strategy = match known(&tx, "", client_order_id)? {
+            Some(held) => {
+                tx.execute(
+                    "UPDATE journal_orders SET state = 'pending'
+                     WHERE client_order_id = ?1 AND state = 'unsent'",
+                    [client_order_id],
+                )?;
+                held.strategy
+            }
+            None => {
+                let new = NewOrder {
+                    order,
+                    client_order_id,
+                    broker_id: None,
+                    replaces: None,
+                    state: JournalState::Pending,
+                };
+                let strategy = insert_order(&tx, &new, at, analysis, into)?;
+                unpark(&tx, client_order_id)?;
+                strategy
+            }
+        };
+        tx.commit()?;
+        Ok(strategy)
+    }
+
+    /// Gives a recorded order the broker's id, now that the broker has
+    /// answered, and applies any fill that was waiting for it. Returns how
+    /// many were.
+    pub fn acknowledge(&mut self, order: &SubmittedOrder) -> Result<usize, JournalError> {
+        let tx = self.conn.transaction()?;
+        let held = known(&tx, "", &order.client_order_id)?
+            .ok_or_else(|| JournalError::UnknownOrder(order.client_order_id.clone()))?;
+        adopt(&tx, &held, &order.broker_id)?;
+        if let Some(replaces) = &order.replaces {
+            tx.execute(
+                "UPDATE journal_orders SET replaces = ?1
+                 WHERE client_order_id = ?2 AND replaces IS NULL",
+                params![replaces, held.client_order_id],
+            )?;
+        }
+        advance(&tx, &held, JournalState::Working, None)?;
+        let applied = unpark(&tx, &held.client_order_id)?;
+        tx.commit()?;
+        Ok(applied)
+    }
+
+    /// Records an order the broker accepted, in one step: what
+    /// [`Journal::record_pending`] and [`Journal::acknowledge`] do between
+    /// them, for an order that was not recorded before it was sent. A
+    /// replacement's fills join the order it replaced. Recording the same
+    /// order again changes nothing. Returns the strategy its fills will
+    /// join.
     pub fn record_order(
         &mut self,
         order: &SubmittedOrder,
@@ -147,147 +348,266 @@ impl Journal {
         into: Option<StrategyId>,
     ) -> Result<Option<StrategyId>, JournalError> {
         let tx = self.conn.transaction()?;
-        if let Some(existing) = tx
-            .query_row(
-                "SELECT strategy_id FROM journal_orders WHERE broker_id = ?1",
-                [&order.broker_id],
-                |r| r.get::<_, Option<StrategyId>>(0),
-            )
-            .optional()?
-        {
-            return Ok(existing);
-        }
-        let draft = order.order.order();
-        let underlying = draft.underlying().to_string();
-        let at_ns = nanos(at)?;
-        if let Some(id) = into {
-            exists(&tx, id)?;
-        }
-        let replaced = match &order.replaces {
-            Some(old) => tx
-                .query_row(
-                    "SELECT strategy_id FROM journal_orders WHERE broker_id = ?1",
-                    [old],
-                    |r| r.get::<_, Option<StrategyId>>(0),
-                )
-                .optional()?
-                .flatten(),
-            None => None,
-        };
-        let strategy = match (into, replaced) {
-            (Some(id), _) | (None, Some(id)) => Some(id),
-            (None, None) if draft.legs().len() > 1 => {
-                Some(new_strategy(&tx, &underlying, at_ns, "order")?)
+        let strategy = match known(&tx, &order.broker_id, &order.client_order_id)? {
+            Some(held) => {
+                adopt(&tx, &held, &order.broker_id)?;
+                advance(&tx, &held, JournalState::Working, None)?;
+                held.strategy
             }
-            (None, None) => None,
+            None => {
+                let new = NewOrder {
+                    order: &order.order,
+                    client_order_id: &order.client_order_id,
+                    broker_id: Some(&order.broker_id),
+                    replaces: order.replaces.as_deref(),
+                    state: JournalState::Working,
+                };
+                insert_order(&tx, &new, at, analysis, into)?
+            }
         };
-        tx.execute(
-            "INSERT INTO journal_orders (broker_id, client_order_id, underlying, quantity,
-                limit_price, submitted_at_ns, replaces, strategy_id, analysis)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)",
-            params![
-                order.broker_id,
-                order.client_order_id,
-                underlying,
-                draft.quantity(),
-                order.order.limit().to_string(),
-                at_ns,
-                order.replaces,
-                strategy,
-                analysis,
-            ],
-        )?;
-        for (i, leg) in draft.legs().iter().enumerate() {
-            tx.execute(
-                "INSERT INTO journal_order_legs (broker_id, leg, instrument, side, intent, ratio)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
-                params![
-                    order.broker_id,
-                    i as i64,
-                    instrument_text(&leg.instrument),
-                    match leg.side {
-                        Side::Buy => "buy",
-                        Side::Sell => "sell",
-                    },
-                    match leg.intent {
-                        Intent::Open => "open",
-                        Intent::Close => "close",
-                    },
-                    leg.ratio,
-                ],
-            )?;
-        }
+        unpark(&tx, &order.client_order_id)?;
         tx.commit()?;
         Ok(strategy)
     }
 
-    /// Records a fill from the trade stream. Returns whether it was new:
-    /// an execution already recorded, an update that is not a fill, and a
-    /// fill of an order the journal never saw change nothing.
+    /// Folds in an update from the trade stream. Returns whether it was a
+    /// fill not recorded before.
+    ///
+    /// The order is found by its broker id or, failing that, by its client
+    /// order id: a fill can arrive before the submission's own reply, and
+    /// the journal then learns the broker id from the fill. A fill of an
+    /// order the journal does not know at all is parked, and applied when
+    /// the order is recorded. Other updates move the order's state forward.
+    ///
+    /// A fill is recorded whatever state the order is in. If a reread had
+    /// already counted units this fill also reports, so that the order
+    /// would hold more than its quantity, the reread's share gives way.
     pub fn apply(&mut self, update: &OrderUpdate) -> Result<bool, JournalError> {
-        let execution = match &update.event {
-            TradeEvent::Fill { execution } | TradeEvent::PartialFill { execution } => execution,
-            _ => return Ok(false),
+        let fill = match &update.event {
+            TradeEvent::Fill { execution } | TradeEvent::PartialFill { execution } => {
+                Some((execution, whole_units(execution.qty)?))
+            }
+            _ => None,
         };
-        let units = execution.qty;
-        if units.fract() != Decimal::ZERO {
-            return Err(JournalError::PartUnit { units });
-        }
-        let units = i64::try_from(units).map_err(|_| JournalError::PartUnit { units })?;
         let tx = self.conn.transaction()?;
-        let Some(strategy) = tx
-            .query_row(
-                "SELECT strategy_id FROM journal_orders WHERE broker_id = ?1",
-                [&update.broker_id],
-                |r| r.get::<_, Option<StrategyId>>(0),
-            )
-            .optional()?
-        else {
+        let Some(held) = known(&tx, &update.broker_id, &update.client_order_id)? else {
+            if let Some((execution, units)) = fill {
+                tx.execute(
+                    "INSERT OR IGNORE INTO journal_parked
+                        (execution_id, broker_id, client_order_id, units, price, at_ns)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                    params![
+                        execution.id,
+                        update.broker_id,
+                        update.client_order_id,
+                        units,
+                        execution.price.to_string(),
+                        nanos(execution.at)?,
+                    ],
+                )?;
+                tx.commit()?;
+            }
             return Ok(false);
         };
-        let inserted = tx.execute(
-            "INSERT OR IGNORE INTO journal_executions (execution_id, broker_id, units, price, at_ns)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
-            params![
-                execution.id,
-                update.broker_id,
-                execution.qty.to_string(),
-                execution.price.to_string(),
-                nanos(execution.at)?,
-            ],
-        )?;
-        if inserted == 0 {
-            return Ok(false);
+        adopt(&tx, &held, &update.broker_id)?;
+        let new = match fill {
+            Some((execution, units)) => {
+                let new = record_execution(
+                    &tx,
+                    &held,
+                    &execution.id,
+                    units,
+                    execution.price,
+                    nanos(execution.at)?,
+                    "stream",
+                )?;
+                if new {
+                    trim_rereads(&tx, &held.client_order_id, held.quantity)?;
+                }
+                new
+            }
+            None => false,
+        };
+        if let Some((state, detail)) = state_after(&update.event) {
+            advance(&tx, &held, state, detail.as_deref())?;
         }
-        let legs: Vec<(i64, String, String, i64)> = tx
+        tx.commit()?;
+        Ok(new)
+    }
+
+    /// Brings an order in line with the broker's own report of it: its
+    /// broker id and state, and any filled units the journal lacks, which
+    /// are recorded as one execution at the price that makes the order's
+    /// average the broker's. If the journal holds more than the broker
+    /// reports, units an earlier reread recorded give way. Returns whether
+    /// anything changed; a second reconcile with the same report changes
+    /// nothing.
+    pub fn reconcile(
+        &mut self,
+        report: &OrderReport,
+        now: Timestamp,
+    ) -> Result<bool, JournalError> {
+        let filled = whole_units(report.filled)?;
+        let tx = self.conn.transaction()?;
+        let Some(held) = known(&tx, &report.broker_id, &report.client_order_id)? else {
+            return Ok(false);
+        };
+        let mut changed = adopt(&tx, &held, &report.broker_id)?;
+        let executions = executions_of(&tx, &held.client_order_id)?;
+        let have: i64 = executions.iter().map(|e| e.units).sum();
+        if filled > have {
+            let lacking = filled - have;
+            let price = match report.average_price {
+                Some(average) => {
+                    let paid: Decimal = executions
+                        .iter()
+                        .map(|e| e.price * Decimal::from(e.units))
+                        .sum();
+                    ((average * Decimal::from(filled) - paid) / Decimal::from(lacking)).normalize()
+                }
+                None => held.limit,
+            };
+            let id = format!("{REREAD_PREFIX}{}:{filled}", report.broker_id);
+            let at = nanos(report.filled_at.unwrap_or(now))?;
+            changed |= record_execution(&tx, &held, &id, lacking, price, at, "reread")?;
+        } else if filled < have {
+            changed |= trim_rereads(&tx, &held.client_order_id, filled)?;
+        }
+        let (state, detail) = journal_state(&report.state);
+        changed |= advance(&tx, &held, state, detail.as_deref())?;
+        tx.commit()?;
+        Ok(changed)
+    }
+
+    /// Marks a pending order as never sent: the broker holds no order under
+    /// its id. Sending the same review again makes it pending once more.
+    pub fn mark_unsent(&mut self, client_order_id: &str) -> Result<bool, JournalError> {
+        Ok(self.conn.execute(
+            "UPDATE journal_orders SET state = 'unsent'
+             WHERE client_order_id = ?1 AND state = 'pending'",
+            [client_order_id],
+        )? > 0)
+    }
+
+    /// Orders that can still change: pending, working or partly filled.
+    /// Oldest first.
+    pub fn open_orders(&self) -> Result<Vec<JournalOrder>, JournalError> {
+        self.orders_where(OPEN, "")
+    }
+
+    /// Orders to read again from the broker: the open ones, and any marked
+    /// filled whose recorded executions fall short of its quantity (the
+    /// final fill was seen and an earlier one missed).
+    pub fn unsettled(&self) -> Result<Vec<JournalOrder>, JournalError> {
+        self.orders_where(
+            "o.state IN ('pending', 'working', 'partially_filled')
+             OR (o.state = 'filled' AND o.quantity > (SELECT COALESCE(SUM(e.units), 0)
+                 FROM journal_executions e WHERE e.client_order_id = o.client_order_id))",
+            "",
+        )
+    }
+
+    /// One order, by the id it was sent under.
+    pub fn order(&self, client_order_id: &str) -> Result<Option<JournalOrder>, JournalError> {
+        Ok(self
+            .orders_where("o.client_order_id = ?1", client_order_id)?
+            .pop())
+    }
+
+    /// The order the broker knows as `broker_id`, if the journal holds it.
+    pub fn order_by_broker_id(
+        &self,
+        broker_id: &str,
+    ) -> Result<Option<JournalOrder>, JournalError> {
+        Ok(self.orders_where("o.broker_id = ?1", broker_id)?.pop())
+    }
+
+    /// How many fills are waiting for an order the journal does not know.
+    pub fn parked(&self) -> Result<usize, JournalError> {
+        let n: i64 = self
+            .conn
+            .query_row("SELECT COUNT(*) FROM journal_parked", [], |r| r.get(0))?;
+        Ok(n as usize)
+    }
+
+    /// Orders matching `condition`, which may use `?1` for `key`.
+    fn orders_where(&self, condition: &str, key: &str) -> Result<Vec<JournalOrder>, JournalError> {
+        let rows: Vec<OrderRow> = self
+            .conn
+            .prepare(&format!(
+                "SELECT o.client_order_id, o.broker_id, o.underlying, o.quantity, o.limit_price,
+                    o.state, o.detail, o.replaces
+                 FROM journal_orders o WHERE (?1 = ?1) AND ({condition})
+                 ORDER BY o.submitted_at_ns, o.client_order_id"
+            ))?
+            .query_map([key], |r| {
+                Ok(OrderRow {
+                    client_order_id: r.get(0)?,
+                    broker_id: r.get(1)?,
+                    underlying: r.get(2)?,
+                    quantity: r.get(3)?,
+                    limit: r.get(4)?,
+                    state: r.get(5)?,
+                    detail: r.get(6)?,
+                    replaces: r.get(7)?,
+                })
+            })?
+            .collect::<Result<_, _>>()?;
+        rows.into_iter().map(|row| self.order_of(row)).collect()
+    }
+
+    fn order_of(&self, row: OrderRow) -> Result<JournalOrder, JournalError> {
+        let legs: Vec<(String, String, String, u32)> = self
+            .conn
             .prepare(
-                "SELECT leg, instrument, side, ratio FROM journal_order_legs
-                 WHERE broker_id = ?1 ORDER BY leg",
+                "SELECT instrument, side, intent, ratio FROM journal_order_legs
+                 WHERE client_order_id = ?1 ORDER BY leg",
             )?
-            .query_map([&update.broker_id], |r| {
+            .query_map([&row.client_order_id], |r| {
                 Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
             })?
             .collect::<Result<_, _>>()?;
-        for (leg, instrument, side, ratio) in legs {
-            let sign = match side.as_str() {
-                "buy" => 1,
-                "sell" => -1,
-                other => return Err(corrupt("side", other)),
-            };
-            tx.execute(
-                "INSERT INTO journal_lots (execution_id, leg, instrument, quantity, strategy_id)
-                 VALUES (?1, ?2, ?3, ?4, ?5)",
-                params![
-                    execution.id,
-                    leg,
-                    instrument,
-                    sign * ratio * units,
-                    strategy
-                ],
-            )?;
-        }
-        tx.commit()?;
-        Ok(true)
+        let legs = legs
+            .into_iter()
+            .map(|(instrument, side, intent, ratio)| {
+                Ok(OrderLeg {
+                    instrument: instrument_of(&instrument)?,
+                    side: match side.as_str() {
+                        "buy" => Side::Buy,
+                        "sell" => Side::Sell,
+                        other => return Err(corrupt("side", other)),
+                    },
+                    intent: match intent.as_str() {
+                        "open" => Intent::Open,
+                        "close" => Intent::Close,
+                        other => return Err(corrupt("intent", other)),
+                    },
+                    ratio,
+                })
+            })
+            .collect::<Result<Vec<_>, JournalError>>()?;
+        let executions = executions_of(&self.conn, &row.client_order_id)?
+            .into_iter()
+            .map(|e| Execution {
+                id: e.id,
+                qty: Decimal::from(e.units),
+                price: e.price,
+                at: Timestamp::from_timestamp_nanos(e.at_ns),
+            })
+            .collect();
+        Ok(JournalOrder {
+            underlying: Symbol::parse(&row.underlying)
+                .map_err(|_| corrupt("underlying", &row.underlying))?,
+            quantity: u32::try_from(row.quantity).map_err(|_| corrupt("quantity", row.quantity))?,
+            limit: Decimal::from_str(&row.limit).map_err(|_| corrupt("limit", &row.limit))?,
+            state: row.state.parse()?,
+            client_order_id: row.client_order_id,
+            broker_id: row.broker_id,
+            detail: row.detail,
+            replaces: row.replaces,
+            legs,
+            executions,
+        })
     }
 
     /// Every strategy, oldest first.
@@ -390,7 +710,7 @@ impl Journal {
             .conn
             .query_row(
                 "SELECT analysis FROM journal_orders WHERE strategy_id = ?1
-                 ORDER BY submitted_at_ns, broker_id LIMIT 1",
+                 ORDER BY submitted_at_ns, broker_id, client_order_id LIMIT 1",
                 [id],
                 |r| r.get::<_, Option<Vec<u8>>>(0),
             )
@@ -413,8 +733,9 @@ impl Journal {
 
     fn lots_where(&self, strategy: Option<StrategyId>) -> Result<Vec<Lot>, JournalError> {
         let mut stmt = self.conn.prepare(
-            "SELECT l.id, l.instrument, l.quantity, e.broker_id, l.execution_id
+            "SELECT l.id, l.instrument, l.quantity, COALESCE(o.broker_id, ''), l.execution_id
              FROM journal_lots l JOIN journal_executions e USING (execution_id)
+                JOIN journal_orders o USING (client_order_id)
              WHERE l.strategy_id IS ?1 ORDER BY l.id",
         )?;
         let rows: Vec<(LotId, String, i64, String, String)> = stmt
@@ -434,6 +755,395 @@ impl Journal {
             })
             .collect()
     }
+}
+
+/// How the id of an execution a reread recorded begins. The broker's own
+/// execution ids are UUIDs, so the two never meet.
+pub const REREAD_PREFIX: &str = "reread:";
+
+/// The states an order can still leave.
+const OPEN: &str = "o.state IN ('pending', 'working', 'partially_filled')";
+
+/// A row of `journal_orders`, as stored.
+struct OrderRow {
+    client_order_id: String,
+    broker_id: Option<String>,
+    underlying: String,
+    quantity: i64,
+    limit: String,
+    state: String,
+    detail: Option<String>,
+    replaces: Option<String>,
+}
+
+/// What the journal needs of an order to act on it.
+struct Held {
+    client_order_id: String,
+    broker_id: Option<String>,
+    strategy: Option<StrategyId>,
+    quantity: i64,
+    limit: Decimal,
+    state: JournalState,
+}
+
+/// A [`Held`] as stored: the limit and the state are still text.
+type HeldRow = (
+    String,
+    Option<String>,
+    Option<StrategyId>,
+    i64,
+    String,
+    String,
+);
+
+/// The order with this broker id or, failing that, this client order id.
+/// An empty id matches nothing.
+fn known(
+    conn: &Connection,
+    broker_id: &str,
+    client_order_id: &str,
+) -> Result<Option<Held>, JournalError> {
+    let row: Option<HeldRow> = conn
+        .query_row(
+            "SELECT client_order_id, broker_id, strategy_id, quantity, limit_price, state
+             FROM journal_orders
+             WHERE (?1 <> '' AND broker_id = ?1) OR (?2 <> '' AND client_order_id = ?2)
+             ORDER BY (broker_id IS ?1) DESC LIMIT 1",
+            params![broker_id, client_order_id],
+            |r| {
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
+            },
+        )
+        .optional()?;
+    row.map(
+        |(client_order_id, broker_id, strategy, quantity, limit, state)| {
+            Ok(Held {
+                client_order_id,
+                broker_id,
+                strategy,
+                quantity,
+                limit: Decimal::from_str(&limit).map_err(|_| corrupt("limit", &limit))?,
+                state: state.parse()?,
+            })
+        },
+    )
+    .transpose()
+}
+
+/// Gives `held` the broker's id if it has none. Returns whether it did.
+fn adopt(conn: &Connection, held: &Held, broker_id: &str) -> Result<bool, JournalError> {
+    if held.broker_id.is_some() || broker_id.is_empty() {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE journal_orders SET broker_id = ?1 WHERE client_order_id = ?2",
+        params![broker_id, held.client_order_id],
+    )?;
+    Ok(true)
+}
+
+/// Moves `held` to `state` if that is forward. Returns whether it moved.
+fn advance(
+    conn: &Connection,
+    held: &Held,
+    state: JournalState,
+    detail: Option<&str>,
+) -> Result<bool, JournalError> {
+    if state.rank() <= held.state.rank() {
+        return Ok(false);
+    }
+    conn.execute(
+        "UPDATE journal_orders SET state = ?1, detail = ?2 WHERE client_order_id = ?3",
+        params![state.as_str(), detail, held.client_order_id],
+    )?;
+    Ok(true)
+}
+
+/// The state an update leaves an order in, if it says.
+fn state_after(event: &TradeEvent) -> Option<(JournalState, Option<String>)> {
+    Some(match event {
+        TradeEvent::Working => (JournalState::Working, None),
+        TradeEvent::PartialFill { .. } => (JournalState::PartiallyFilled, None),
+        TradeEvent::Fill { .. } => (JournalState::Filled, None),
+        TradeEvent::Canceled => (JournalState::Canceled, None),
+        TradeEvent::Expired => (JournalState::Expired, None),
+        TradeEvent::Rejected { reason } => (JournalState::Rejected, Some(reason.clone())),
+        TradeEvent::Replaced { by } => (JournalState::Replaced, Some(by.clone())),
+        TradeEvent::Other { .. } => return None,
+    })
+}
+
+fn journal_state(state: &OrderState) -> (JournalState, Option<String>) {
+    match state {
+        OrderState::Working => (JournalState::Working, None),
+        OrderState::PartiallyFilled => (JournalState::PartiallyFilled, None),
+        OrderState::Filled => (JournalState::Filled, None),
+        OrderState::Canceled => (JournalState::Canceled, None),
+        OrderState::Expired => (JournalState::Expired, None),
+        OrderState::Rejected { reason } => (JournalState::Rejected, Some(reason.clone())),
+        OrderState::Replaced { by } => (JournalState::Replaced, Some(by.clone())),
+    }
+}
+
+fn whole_units(units: Decimal) -> Result<i64, JournalError> {
+    if units.fract() != Decimal::ZERO {
+        return Err(JournalError::PartUnit { units });
+    }
+    i64::try_from(units).map_err(|_| JournalError::PartUnit { units })
+}
+
+/// An order to write.
+struct NewOrder<'a> {
+    order: &'a ReviewedOrder,
+    client_order_id: &'a str,
+    broker_id: Option<&'a str>,
+    replaces: Option<&'a str>,
+    state: JournalState,
+}
+
+/// Writes `new` and its legs. Returns the strategy its fills will join.
+fn insert_order(
+    tx: &Transaction<'_>,
+    new: &NewOrder<'_>,
+    at: Timestamp,
+    analysis: Option<&[u8]>,
+    into: Option<StrategyId>,
+) -> Result<Option<StrategyId>, JournalError> {
+    let draft = new.order.order();
+    let underlying = draft.underlying().to_string();
+    let at_ns = nanos(at)?;
+    if let Some(id) = into {
+        exists(tx, id)?;
+    }
+    let replaced = match new.replaces {
+        Some(old) => tx
+            .query_row(
+                "SELECT strategy_id FROM journal_orders WHERE broker_id = ?1",
+                [old],
+                |r| r.get::<_, Option<StrategyId>>(0),
+            )
+            .optional()?
+            .flatten(),
+        None => None,
+    };
+    let strategy = match (into, replaced) {
+        (Some(id), _) | (None, Some(id)) => Some(id),
+        (None, None) if draft.legs().len() > 1 => {
+            Some(new_strategy(tx, &underlying, at_ns, "order")?)
+        }
+        (None, None) => None,
+    };
+    tx.execute(
+        "INSERT INTO journal_orders (client_order_id, broker_id, underlying, quantity,
+            limit_price, submitted_at_ns, replaces, strategy_id, analysis, state)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10)",
+        params![
+            new.client_order_id,
+            new.broker_id,
+            underlying,
+            draft.quantity(),
+            new.order.limit().to_string(),
+            at_ns,
+            new.replaces,
+            strategy,
+            analysis,
+            new.state.as_str(),
+        ],
+    )?;
+    for (i, leg) in draft.legs().iter().enumerate() {
+        tx.execute(
+            "INSERT INTO journal_order_legs
+                (client_order_id, leg, instrument, side, intent, ratio)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                new.client_order_id,
+                i as i64,
+                instrument_text(&leg.instrument),
+                match leg.side {
+                    Side::Buy => "buy",
+                    Side::Sell => "sell",
+                },
+                match leg.intent {
+                    Intent::Open => "open",
+                    Intent::Close => "close",
+                },
+                leg.ratio,
+            ],
+        )?;
+    }
+    Ok(strategy)
+}
+
+/// One recorded execution.
+struct Recorded {
+    id: String,
+    units: i64,
+    price: Decimal,
+    at_ns: i64,
+    reread: bool,
+}
+
+/// An order's executions, oldest first.
+fn executions_of(conn: &Connection, client_order_id: &str) -> Result<Vec<Recorded>, JournalError> {
+    let rows: Vec<(String, i64, String, i64, String)> = conn
+        .prepare(
+            "SELECT execution_id, units, price, at_ns, source FROM journal_executions
+             WHERE client_order_id = ?1 ORDER BY at_ns, execution_id",
+        )?
+        .query_map([client_order_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    rows.into_iter()
+        .map(|(id, units, price, at_ns, source)| {
+            Ok(Recorded {
+                id,
+                units,
+                price: Decimal::from_str(&price).map_err(|_| corrupt("price", &price))?,
+                at_ns,
+                reread: source == "reread",
+            })
+        })
+        .collect()
+}
+
+/// Records one execution of `held` and its lots, one per order leg.
+/// Returns whether it was new.
+fn record_execution(
+    conn: &Connection,
+    held: &Held,
+    execution_id: &str,
+    units: i64,
+    price: Decimal,
+    at_ns: i64,
+    source: &str,
+) -> Result<bool, JournalError> {
+    let inserted = conn.execute(
+        "INSERT OR IGNORE INTO journal_executions
+            (execution_id, client_order_id, units, price, at_ns, source)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        params![
+            execution_id,
+            held.client_order_id,
+            units,
+            price.to_string(),
+            at_ns,
+            source
+        ],
+    )?;
+    if inserted == 0 {
+        return Ok(false);
+    }
+    let legs: Vec<(i64, String, String, i64)> = conn
+        .prepare(
+            "SELECT leg, instrument, side, ratio FROM journal_order_legs
+             WHERE client_order_id = ?1 ORDER BY leg",
+        )?
+        .query_map([&held.client_order_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (leg, instrument, side, ratio) in legs {
+        let sign = match side.as_str() {
+            "buy" => 1,
+            "sell" => -1,
+            other => return Err(corrupt("side", other)),
+        };
+        conn.execute(
+            "INSERT INTO journal_lots (execution_id, leg, instrument, quantity, strategy_id)
+             VALUES (?1, ?2, ?3, ?4, ?5)",
+            params![
+                execution_id,
+                leg,
+                instrument,
+                sign * ratio * units,
+                held.strategy
+            ],
+        )?;
+    }
+    Ok(true)
+}
+
+/// Brings an order's recorded units down to `cap` by taking them from the
+/// executions a reread recorded, newest first; those the stream reported
+/// are never touched. Returns whether anything was taken.
+fn trim_rereads(conn: &Connection, client_order_id: &str, cap: i64) -> Result<bool, JournalError> {
+    let executions = executions_of(conn, client_order_id)?;
+    let mut excess = executions.iter().map(|e| e.units).sum::<i64>() - cap;
+    let mut trimmed = false;
+    for execution in executions.iter().rev().filter(|e| e.reread) {
+        if excess <= 0 {
+            break;
+        }
+        let keep = (execution.units - excess).max(0);
+        excess -= execution.units - keep;
+        trimmed = true;
+        if keep == 0 {
+            conn.execute(
+                "DELETE FROM journal_lots WHERE execution_id = ?1",
+                [&execution.id],
+            )?;
+            conn.execute(
+                "DELETE FROM journal_executions WHERE execution_id = ?1",
+                [&execution.id],
+            )?;
+        } else {
+            // A lot is its leg's ratio times the units, signed.
+            conn.execute(
+                "UPDATE journal_lots SET quantity = quantity / ?1 * ?2 WHERE execution_id = ?3",
+                params![execution.units, keep, execution.id],
+            )?;
+            conn.execute(
+                "UPDATE journal_executions SET units = ?1 WHERE execution_id = ?2",
+                params![keep, execution.id],
+            )?;
+        }
+    }
+    Ok(trimmed)
+}
+
+/// Applies the fills parked for an order now known. Returns how many.
+fn unpark(conn: &Connection, client_order_id: &str) -> Result<usize, JournalError> {
+    let Some(held) = known(conn, "", client_order_id)? else {
+        return Ok(0);
+    };
+    let broker_id = held.broker_id.clone().unwrap_or_default();
+    let parked: Vec<(String, i64, String, i64)> = conn
+        .prepare(
+            "SELECT execution_id, units, price, at_ns FROM journal_parked
+             WHERE (?1 <> '' AND broker_id = ?1) OR client_order_id = ?2
+             ORDER BY at_ns, execution_id",
+        )?
+        .query_map(params![broker_id, held.client_order_id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+        })?
+        .collect::<Result<_, _>>()?;
+    for (id, units, price, at_ns) in &parked {
+        let price = Decimal::from_str(price).map_err(|_| corrupt("price", price))?;
+        record_execution(conn, &held, id, *units, price, *at_ns, "stream")?;
+        conn.execute("DELETE FROM journal_parked WHERE execution_id = ?1", [id])?;
+    }
+    if !parked.is_empty() {
+        trim_rereads(conn, &held.client_order_id, held.quantity)?;
+        let filled: i64 = executions_of(conn, &held.client_order_id)?
+            .iter()
+            .map(|e| e.units)
+            .sum();
+        let state = if filled >= held.quantity {
+            JournalState::Filled
+        } else {
+            JournalState::PartiallyFilled
+        };
+        advance(conn, &held, state, None)?;
+    }
+    Ok(parked.len())
 }
 
 fn exists(conn: &Connection, id: StrategyId) -> Result<(), JournalError> {

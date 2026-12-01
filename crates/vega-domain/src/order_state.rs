@@ -4,7 +4,9 @@
 //! Updates can arrive twice (a stream that reconnects and replays), out of
 //! order (a late "new" after the first fill) or before the submission's own
 //! reply. The tracker is built for that: every execution is applied once,
-//! by its id; a state never moves back; and a final state is final.
+//! by its id; a state never moves back; and a final state is final. A fill
+//! that arrives after the final state is still counted: the state stays,
+//! and `filled()` is the sum of the distinct executions.
 
 use std::collections::BTreeMap;
 
@@ -142,13 +144,35 @@ impl OrderTracker {
         }
     }
 
+    /// Takes up an order as it was last known, from the journal or the
+    /// broker's own report: one sent in an earlier session, or one whose
+    /// updates were missed. Executions not yet held are added, and the
+    /// state moves to `order`'s unless the one held is already final.
+    pub fn restore(&mut self, broker_id: &str, order: TrackedOrder) {
+        let held = self
+            .orders
+            .entry(broker_id.to_string())
+            .or_insert_with(|| TrackedOrder::new(&order.client_order_id));
+        for execution in order.executions {
+            if !held.executions.iter().any(|e| e.id == execution.id) {
+                held.executions.push(execution);
+            }
+        }
+        if held.replaces.is_none() {
+            held.replaces = order.replaces;
+        }
+        if !held.state.is_final() {
+            held.state = order.state;
+        }
+    }
+
     pub fn get(&self, broker_id: &str) -> Option<&TrackedOrder> {
         self.orders.get(broker_id)
     }
 
     /// Folds `update` in. Returns whether anything changed: false for a
-    /// repeated execution, a state that would move back, or anything after
-    /// a final state. An update for an order not yet tracked starts
+    /// repeated execution, a state that would move back, or anything but a
+    /// new execution after a final state. An update for an order not yet tracked starts
     /// tracking it, since the stream can beat the submission's reply.
     pub fn apply(&mut self, update: &OrderUpdate) -> bool {
         let fresh = !self.orders.contains_key(&update.broker_id);
@@ -157,7 +181,20 @@ impl OrderTracker {
             .entry(update.broker_id.clone())
             .or_insert_with(|| TrackedOrder::new(&update.client_order_id));
         if order.state.is_final() {
-            return fresh;
+            // The state is settled, but a fill is a fact whenever it is
+            // reported: one that arrives late still counts towards
+            // `filled()`.
+            let late = match &update.event {
+                TradeEvent::PartialFill { execution } | TradeEvent::Fill { execution } => {
+                    let repeated = order.executions.iter().any(|e| e.id == execution.id);
+                    if !repeated {
+                        order.executions.push(execution.clone());
+                    }
+                    !repeated
+                }
+                _ => false,
+            };
+            return fresh || late;
         }
         let changed = match &update.event {
             TradeEvent::Working | TradeEvent::Other { .. } => false,

@@ -7,9 +7,12 @@
 //! connection is reopened after a backoff; refused keys end the stream.
 //!
 //! Updates missed while disconnected are not replayed by Alpaca. Whoever
-//! consumes the stream should reread open orders over REST after
-//! [`StreamStats::reconnects`] moves; the tracker applies each fill once,
-//! so overlap is harmless.
+//! consumes the stream rereads its open orders over REST whenever
+//! [`StreamStats::listens`] moves: that is once the stream is listening
+//! again, where [`StreamStats::reconnects`] moves before the new connection
+//! is even opened, so a reread then could miss a fill that lands before the
+//! stream listens. The tracker applies each fill once, so overlap is
+//! harmless.
 //!
 //! Event names follow Alpaca's documentation; M4-10 confirms them, and the
 //! shape of multi-leg fills, against recorded updates.
@@ -154,6 +157,7 @@ impl<C: Connector> TradeStream<C> {
             return ended;
         }
         tracing::info!("alpaca trade stream listening");
+        self.stats.count_listen();
 
         loop {
             let next = tokio::select! {

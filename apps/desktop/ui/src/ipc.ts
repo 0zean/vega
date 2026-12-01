@@ -12,6 +12,7 @@ import {
   type HedgeRequest,
   type HedgeView,
   type IpcError,
+  type OpenOrdersView,
   type OrderStatusView,
   type ReviewedView,
   type SubmittedView,
@@ -38,6 +39,8 @@ export interface TradingIpc {
   submitOrder(reviewId: string): Promise<SubmittedView>;
   cancelOrder(brokerId: string): Promise<void>;
   orderStatus(brokerId: string): Promise<OrderStatusView>;
+  /** Orders that can still change, from this session or an earlier one. */
+  openOrders(): Promise<OpenOrdersView>;
   enableLiveTrading(confirmation: string): Promise<void>;
 }
 
@@ -74,6 +77,7 @@ export const tauriIpc: Ipc = {
     submitOrder: (reviewId) => invoke<SubmittedView>(COMMANDS.submitOrder, { reviewId }),
     cancelOrder: (brokerId) => invoke<void>(COMMANDS.cancelOrder, { brokerId }),
     orderStatus: (brokerId) => invoke<OrderStatusView>(COMMANDS.orderStatus, { brokerId }),
+    openOrders: () => invoke<OpenOrdersView>(COMMANDS.openOrders),
     enableLiveTrading: (confirmation) =>
       invoke<void>(COMMANDS.enableLiveTrading, { confirmation }),
   },

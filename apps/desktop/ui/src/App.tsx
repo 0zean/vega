@@ -16,6 +16,7 @@ import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
 import { HedgeStrip } from "./screen/HedgeStrip";
 import { StatsColumn } from "./screen/StatsColumn";
+import { OpenOrders } from "./screen/OpenOrders";
 import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
@@ -215,7 +216,11 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       : undefined;
   return (
     <main className="app">
-      <TopBar state={account} onEnableLive={onEnableLive} />
+      <TopBar
+        state={account}
+        onEnableLive={onEnableLive}
+        orders={trading && <OpenOrders trading={trading} refresh={ticketOpen} />}
+      />
       <SymbolBar
         fixture={fixture}
         live={view?.source.kind === "live" ? view : null}

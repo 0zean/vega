@@ -712,6 +712,47 @@ table.scoreboard .scored-from {
   max-width: 720px;
 }
 
+/* Open orders, in the top bar. */
+.open-orders {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-left: auto;
+}
+
+.open-orders .journal-problem {
+  color: #92400e;
+  background: #fef3c7;
+  padding: 1px 8px;
+  border-radius: 4px;
+  max-width: 420px;
+}
+
+.open-orders ul {
+  position: absolute;
+  top: 100%;
+  right: 0;
+  z-index: 5;
+  margin: 6px 0 0;
+  padding: 8px 12px;
+  list-style: none;
+  display: grid;
+  gap: 6px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+
+.open-orders li {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
 .explorer-note {
   margin: 8px 0 0;
   font-size: 12px;

@@ -28,7 +28,7 @@ vega-alpaca = { version = "0.1.0", path = "../../../crates/vega-alpaca" }
 vega-app = { version = "0.1.0", path = "../../../crates/vega-app" }
 vega-domain = { version = "0.1.0", path = "../../../crates/vega-domain" }
 vega-quant = { version = "0.1.0", path = "../../../crates/vega-quant" }
-tokio = { version = "1.54.1", default-features = false, features = ["time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "time"] }
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }

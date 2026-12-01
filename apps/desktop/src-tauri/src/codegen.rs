@@ -15,8 +15,8 @@ use std::path::PathBuf;
 
 use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{
-    AccountSource, Balances, Clock, HeldInstrument, LiveChainSource, OrderGateway, PortError,
-    PositionLeg,
+    AccountSource, Balances, Clock, HeldInstrument, LiveChainSource, OrderGateway, OrderReport,
+    PortError, PositionLeg,
 };
 use vega_domain::{
     Environment, OccSymbol, Price, ReviewedOrder, SubmittedOrder, Symbol, TimeDelta, Timestamp,
@@ -97,12 +97,21 @@ impl LiveChainSource for FixedBroker {
 /// It accepts every order, numbering them `order-1`, `order-2`, … in turn
 /// under the client order id M4-03 makes from the review.
 impl OrderGateway for FixedBroker {
+    fn client_order_id(&self, order: &ReviewedOrder) -> String {
+        vega_alpaca::orders::client_order_id(order.id())
+    }
+
+    /// It keeps no orders, so it has nothing to report.
+    async fn report(&self, _: &str) -> Result<Option<OrderReport>, PortError> {
+        Ok(None)
+    }
+
     async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
         let n = self.sent.fetch_add(1, std::sync::atomic::Ordering::SeqCst) + 1;
         Ok(SubmittedOrder {
             order: order.clone(),
             broker_id: format!("order-{n}"),
-            client_order_id: vega_alpaca::orders::client_order_id(order.id()),
+            client_order_id: self.client_order_id(order),
             replaces: None,
         })
     }
@@ -197,17 +206,26 @@ pub fn f3_shell(
     environment: Environment,
     positions: Vec<PositionLeg>,
 ) -> Shell<StoppedClock, FixedBroker> {
-    let chain = f3_listing();
-    let shell = Shell::with_account(
-        StoppedClock(chain.as_of),
-        environment,
-        Some(FixedBroker {
-            balances: fixture_account().0,
-            positions,
-            chain,
-            sent: Default::default(),
-        }),
-    );
+    f3_shell_on(environment, f3_broker(positions))
+}
+
+/// The broker of [`f3_shell`]: it lists F3 and holds `positions`.
+pub fn f3_broker(positions: Vec<PositionLeg>) -> FixedBroker {
+    FixedBroker {
+        balances: fixture_account().0,
+        positions,
+        chain: f3_listing(),
+        sent: Default::default(),
+    }
+}
+
+/// [`f3_shell`] on any broker that lists F3, with the chain loaded and the
+/// holdings read.
+pub fn f3_shell_on<A: AccountSource + LiveChainSource>(
+    environment: Environment,
+    broker: A,
+) -> Shell<StoppedClock, A> {
+    let shell = Shell::with_account(StoppedClock(f3_listing().as_of), environment, Some(broker));
     tauri::async_runtime::block_on(async {
         commands::load_chain(
             &shell,

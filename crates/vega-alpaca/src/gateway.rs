@@ -14,13 +14,16 @@
 //! from these replies: a cancel here is a request, and the order is
 //! cancelled when the stream says so.
 
+use std::str::FromStr;
+
 use serde_json::Value;
-use vega_app::ports::{OrderGateway, PortError};
-use vega_domain::{ReviewedOrder, SubmittedOrder};
+use vega_app::ports::{OrderGateway, OrderReport, PortError};
+use vega_domain::{Decimal, OrderState, ReviewedOrder, SubmittedOrder, Timestamp};
 
 use crate::http::{HttpResponse, Method, Transport};
-use crate::orders::{OrderMappingError, order_request};
+use crate::orders::{OrderMappingError, client_order_id, order_request};
 use crate::rest::{RestClient, RestError, error_message};
+use crate::trade_stream::NO_REASON;
 
 const ORDERS: &str = "/v2/orders";
 const BY_CLIENT_ID: &str = "/v2/orders:by_client_order_id";
@@ -96,6 +99,12 @@ impl<T: Transport> AlpacaGateway<T> {
     pub async fn cancel(&self, broker_id: &str) -> Result<(), GatewayError> {
         self.calls().cancel(broker_id).await
     }
+
+    /// The order sent under `client_order_id` as Alpaca holds it:
+    /// `GET /v2/orders:by_client_order_id`. `None` when it holds none.
+    pub async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, GatewayError> {
+        self.calls().report(client_order_id).await
+    }
 }
 
 /// The gateway's calls on a borrowed client.
@@ -159,6 +168,25 @@ impl<T: Transport> Calls<'_, T> {
         Err(GatewayError::Unanswered { attempts, last })
     }
 
+    /// The order sent under `client_order_id` as Alpaca holds it. A read,
+    /// so it is retried on an unclear answer.
+    pub async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, GatewayError> {
+        let attempts = self.client.config().max_attempts.get();
+        let mut last = String::new();
+        for attempt in 1..=attempts {
+            if attempt > 1 {
+                tokio::time::sleep(self.client.config().backoff(attempt - 1)).await;
+            }
+            match self.find(client_order_id).await {
+                Found::Order(order) => return order_report(&order).map(Some),
+                Found::Nothing => return Ok(None),
+                Found::Refused(reply) => return Err(refusal(&reply)),
+                Found::Unclear(why) => last = why,
+            }
+        }
+        Err(GatewayError::Unanswered { attempts, last })
+    }
+
     /// Sends a request that creates an order under `client_order_id`, at
     /// most once in effect: after an unclear answer, the order is looked
     /// up by that id before the request goes again.
@@ -177,6 +205,10 @@ impl<T: Transport> Calls<'_, T> {
                 match self.find(client_order_id).await {
                     Found::Order(order) => return Ok(order),
                     Found::Nothing => {}
+                    Found::Refused(reply) => {
+                        last = format!("lookup answered {}", reply.status);
+                        continue;
+                    }
                     Found::Unclear(why) => {
                         last = why;
                         continue;
@@ -209,7 +241,7 @@ impl<T: Transport> Calls<'_, T> {
                 Err(e) => Found::Unclear(e.to_string()),
             },
             Outcome::Done(reply) if reply.status == 404 => Found::Nothing,
-            Outcome::Done(reply) => Found::Unclear(format!("lookup answered {}", reply.status)),
+            Outcome::Done(reply) => Found::Refused(reply),
             Outcome::Unclear(why) => Found::Unclear(why),
         }
     }
@@ -243,6 +275,9 @@ impl<T: Transport> Calls<'_, T> {
 enum Found {
     Order(Value),
     Nothing,
+    /// A definite answer that is neither the order nor its absence: the
+    /// keys refused, say.
+    Refused(HttpResponse),
     Unclear(String),
 }
 
@@ -295,7 +330,61 @@ fn submitted(
     })
 }
 
+/// An order reply as a report: its state, and how much of it has filled.
+/// Statuses follow Alpaca's documentation; any that is not an end is read
+/// as open.
+pub fn order_report(order: &Value) -> Result<OrderReport, GatewayError> {
+    let text = |name: &str| order.get(name).and_then(Value::as_str);
+    let need = |name: &str| {
+        text(name).ok_or_else(|| GatewayError::Unreadable(format!("an order without `{name}`")))
+    };
+    let decimal = |name: &str| match order.get(name) {
+        None | Some(Value::Null) => Ok(None),
+        Some(Value::String(s)) => Decimal::from_str(s)
+            .map(Some)
+            .map_err(|_| GatewayError::Unreadable(format!("an order whose `{name}` is `{s}`"))),
+        Some(Value::Number(n)) => Decimal::from_str(&n.to_string())
+            .map(Some)
+            .map_err(|_| GatewayError::Unreadable(format!("an order whose `{name}` is `{n}`"))),
+        Some(other) => Err(GatewayError::Unreadable(format!(
+            "an order whose `{name}` is `{other}`"
+        ))),
+    };
+    let filled = decimal("filled_qty")?.unwrap_or(Decimal::ZERO);
+    let state = match need("status")? {
+        "filled" => OrderState::Filled,
+        "canceled" => OrderState::Canceled,
+        "expired" => OrderState::Expired,
+        "rejected" => OrderState::Rejected {
+            reason: text("reject_reason").unwrap_or(NO_REASON).to_string(),
+        },
+        "replaced" => OrderState::Replaced {
+            by: need("replaced_by")?.to_string(),
+        },
+        _ if filled > Decimal::ZERO => OrderState::PartiallyFilled,
+        _ => OrderState::Working,
+    };
+    Ok(OrderReport {
+        broker_id: need("id")?.to_string(),
+        client_order_id: need("client_order_id")?.to_string(),
+        state,
+        filled,
+        average_price: decimal("filled_avg_price")?,
+        filled_at: text("filled_at").and_then(|at| Timestamp::from_str(at).ok()),
+    })
+}
+
 impl<T: Transport> OrderGateway for AlpacaGateway<T> {
+    fn client_order_id(&self, order: &ReviewedOrder) -> String {
+        client_order_id(order.id())
+    }
+
+    async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, PortError> {
+        AlpacaGateway::report(self, client_order_id)
+            .await
+            .map_err(port)
+    }
+
     async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
         self.place(order).await.map_err(port)
     }
@@ -306,6 +395,17 @@ impl<T: Transport> OrderGateway for AlpacaGateway<T> {
 }
 
 impl<T: Transport> OrderGateway for RestClient<T> {
+    fn client_order_id(&self, order: &ReviewedOrder) -> String {
+        client_order_id(order.id())
+    }
+
+    async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, PortError> {
+        Calls { client: self }
+            .report(client_order_id)
+            .await
+            .map_err(port)
+    }
+
     async fn submit(&self, order: &ReviewedOrder) -> Result<SubmittedOrder, PortError> {
         Calls { client: self }.place(order).await.map_err(port)
     }

@@ -24,7 +24,8 @@ use std::time::Duration;
 use commands::{Shell, SystemClock};
 use dto::{
     AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, HedgeRequest, HedgeView,
-    IpcError, OrderStatusView, ReviewedView, SubmittedView, TicketRequest, TicketView,
+    IpcError, OpenOrdersView, OrderStatusView, ReviewedView, SubmittedView, TicketRequest,
+    TicketView,
 };
 use tauri::Manager;
 use tauri::ipc::Response;
@@ -138,6 +139,11 @@ fn order_status(
 }
 
 #[tauri::command]
+fn open_orders(shell: tauri::State<'_, AppShell>) -> Result<OpenOrdersView, IpcError> {
+    trading::open_orders(&shell)
+}
+
+#[tauri::command]
 fn enable_live_trading(
     shell: tauri::State<'_, AppShell>,
     confirmation: String,
@@ -160,8 +166,21 @@ fn connect_account(environment: Environment, keys: Credentials) -> Option<Accoun
     }
 }
 
+/// How often the trade stream is asked whether it has started listening
+/// again.
+const LISTEN_CHECK: Duration = Duration::from_secs(2);
+
+/// Asks the broker about every order that could have changed unseen. What
+/// goes wrong is kept by the shell for the order views to show, so the
+/// result needs no reporting here.
+async fn reread(app: &tauri::AppHandle) {
+    let _ = trading::reread_orders(&app.state::<AppShell>()).await;
+}
+
 /// Follows the trading stream for as long as the app is open, feeding the
-/// order tracker and the journal.
+/// order tracker and the journal. Alpaca does not replay what the stream
+/// missed, so each time it starts listening, the first time included, the
+/// open orders are read again.
 fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Credentials) {
     let (updates, mut received) = tokio::sync::mpsc::channel(64);
     let stream = TradeStream::new(
@@ -169,14 +188,26 @@ fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Cre
         keys,
         StreamConfig::default(),
     );
+    let stats = stream.stats();
     tauri::async_runtime::spawn(async move {
         if let Err(e) = stream.run(updates).await {
             eprintln!("vega: the trade stream stopped: {e}");
         }
     });
     tauri::async_runtime::spawn(async move {
-        while let Some(update) = received.recv().await {
-            trading::apply_update(&app.state::<AppShell>(), &update);
+        let mut watch = trading::ListenWatch::default();
+        let mut check = tokio::time::interval(LISTEN_CHECK);
+        loop {
+            let again = tokio::select! {
+                update = received.recv() => match update {
+                    Some(update) => trading::apply_update(&app.state::<AppShell>(), &update),
+                    None => break,
+                },
+                _ = check.tick() => watch.moved(stats.listens()),
+            };
+            if again {
+                reread(&app).await;
+            }
         }
     });
 }
@@ -217,8 +248,16 @@ fn start_archive(app: tauri::AppHandle) {
             if app.state::<AppShell>().attach_journal(journal).is_err() {
                 eprintln!("vega: the journal was already open");
             }
+            // Orders from earlier sessions: the journal's view at once,
+            // then the broker's.
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move { reread(&app).await });
         }
-        Err(e) => eprintln!("vega: the journal could not be opened: {e}"),
+        Err(e) => {
+            app.state::<AppShell>()
+                .trading()
+                .note_journal_problem(format!("The journal could not be opened: {e}"));
+        }
     }
     tauri::async_runtime::spawn(async move {
         loop {
@@ -270,6 +309,7 @@ pub fn run() {
             submit_order,
             cancel_order,
             order_status,
+            open_orders,
             enable_live_trading,
             hedge
         ])

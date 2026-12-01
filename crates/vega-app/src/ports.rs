@@ -8,7 +8,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use vega_domain::{
-    ChainSnapshot, Expiry, Money, ReviewedOrder, Stat, SubmittedOrder, Symbol, Timestamp,
+    ChainSnapshot, Decimal, Expiry, Money, OrderState, ReviewedOrder, Stat, SubmittedOrder, Symbol,
+    Timestamp,
 };
 
 use crate::analysis::Analysis;
@@ -115,10 +116,36 @@ pub trait AccountSource {
     fn positions(&self) -> impl Future<Output = Result<Vec<PositionLeg>, PortError>> + Send;
 }
 
+/// An order as the broker holds it: how fills missed on the trade stream
+/// are found again.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OrderReport {
+    pub broker_id: String,
+    pub client_order_id: String,
+    pub state: OrderState,
+    /// Units filled so far.
+    pub filled: Decimal,
+    /// The average net price per unit of what has filled.
+    pub average_price: Option<Decimal>,
+    /// When it last filled, if the broker says.
+    pub filled_at: Option<Timestamp>,
+}
+
 /// Where orders go. `submit` takes only a [`ReviewedOrder`]: an order that
 /// passed every local check and carries the risk you confirmed
 /// (docs/DESIGN.md section 5). A draft does not type-check.
 pub trait OrderGateway {
+    /// The id `order` is sent under, the same every time it is asked: what
+    /// the journal records the order by before it is sent.
+    fn client_order_id(&self, order: &ReviewedOrder) -> String;
+
+    /// The order sent under `client_order_id` as the broker holds it now,
+    /// or `None` when it holds no such order.
+    fn report(
+        &self,
+        client_order_id: &str,
+    ) -> impl Future<Output = Result<Option<OrderReport>, PortError>> + Send;
+
     fn submit(
         &self,
         order: &ReviewedOrder,

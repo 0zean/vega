@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import type { AccountView, IpcError } from "../bindings";
 import { formatMoney } from "../format";
 
@@ -25,9 +25,12 @@ export function accountFailure(error: unknown): string {
 export function TopBar({
   state,
   onEnableLive,
+  orders,
 }: {
   state: AccountState;
   onEnableLive?: () => void;
+  /** The open orders, shown after the account's figures. */
+  orders?: ReactNode;
 }) {
   const environment = state.status === "loaded" ? state.account.environment : "paper";
   const liveTrading = state.status === "loaded" && state.account.liveTrading;
@@ -43,6 +46,7 @@ export function TopBar({
         <EnableLive onEnable={onEnableLive} />
       )}
       <Figures state={state} />
+      {orders}
     </header>
   );
 }

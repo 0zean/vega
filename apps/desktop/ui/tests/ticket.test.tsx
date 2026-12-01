@@ -1,8 +1,15 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { afterEach, describe, expect, test } from "vitest";
-import type { AccountView, AnalysisSource, TicketRequest, TicketView } from "../src/bindings";
+import type {
+  AccountView,
+  AnalysisSource,
+  OpenOrderView,
+  TicketRequest,
+  TicketView,
+} from "../src/bindings";
 import type { TradingIpc } from "../src/ipc";
+import { NOT_ANSWERED, OpenOrders } from "../src/screen/OpenOrders";
 import { Ticket } from "../src/screen/Ticket";
 import { TopBar } from "../src/screen/TopBar";
 import { canSubmit, INITIAL, reduce } from "../src/ticket/state";
@@ -56,10 +63,17 @@ function fakeTrading() {
     },
     submitOrder: async (reviewId) => {
       calls.submit.push(reviewId);
-      return { brokerId: "order-1", clientOrderId: `vega-${reviewId}` };
+      return { brokerId: "order-1", clientOrderId: `vega-${reviewId}`, journalProblem: null };
     },
     cancelOrder: async () => {},
-    orderStatus: async (brokerId) => ({ brokerId, state: "working", filled: "0", detail: null }),
+    orderStatus: async (brokerId) => ({
+      brokerId,
+      state: "working",
+      filled: "0",
+      detail: null,
+      journalProblem: null,
+    }),
+    openOrders: async () => ({ orders: [], journalProblem: null }),
     enableLiveTrading: async () => {},
   };
   return { trading, calls };
@@ -144,6 +158,172 @@ describe("review ticket", () => {
     // Back at or under the natural price, the warning goes.
     fireEvent.change(within(ticket).getByLabelText(/Limit/), { target: { value: "1.29" } });
     await waitFor(() => expect(within(ticket).queryByRole("alert")).toBeNull());
+  });
+});
+
+describe("no fill is lost", () => {
+  /** Review, then Submit. */
+  async function send(ticket: HTMLElement) {
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Review" }));
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Submit" }));
+  }
+
+  test("M7-02 5: a journal that cannot record the order: the ticket says so and nothing is sent", async () => {
+    const { trading } = fakeTrading();
+    const message = "The journal could not record the order, so it was not sent: disk full";
+    const ticket = showTicket({
+      ...trading,
+      submitOrder: async () => {
+        throw { kind: "data", message };
+      },
+    });
+    await send(ticket);
+    const alert = await within(ticket).findByRole("alert");
+    expect(alert.textContent).toBe(message);
+    // Not sent: no order line, and the reviewed order is still there to send.
+    expect(within(ticket).queryByText(/Sent:/)).toBeNull();
+    expect(within(ticket).getByRole("button", { name: "Submit" })).toBeTruthy();
+  });
+
+  test("M7-02 5: an order sent that the journal could not record shows as sent, with the problem", async () => {
+    const { trading } = fakeTrading();
+    const problem = "The order was sent, but the journal could not record the broker's answer: disk full";
+    const ticket = showTicket({
+      ...trading,
+      submitOrder: async (reviewId) => ({
+        brokerId: "order-1",
+        clientOrderId: `vega-${reviewId}`,
+        journalProblem: problem,
+      }),
+      orderStatus: async (brokerId) => ({
+        brokerId,
+        state: "working",
+        filled: "0",
+        detail: null,
+        journalProblem: problem,
+      }),
+    });
+    await send(ticket);
+    await within(ticket).findByText(/Sent:/);
+    const alert = await within(ticket).findByRole("alert");
+    expect(alert.textContent).toBe(problem);
+    expect(alert.getAttribute("data-warning")).toBe("journal");
+  });
+
+  test("M7-02 5: a problem the journal meets later reaches the ticket with the order's status", async () => {
+    const { trading } = fakeTrading();
+    const problem = "The journal could not record an update to order order-1: disk full";
+    const ticket = showTicket({
+      ...trading,
+      orderStatus: async (brokerId) => ({
+        brokerId,
+        state: "filled",
+        filled: "1",
+        detail: null,
+        journalProblem: problem,
+      }),
+    });
+    await send(ticket);
+    expect((await within(ticket).findByRole("alert")).textContent).toBe(problem);
+    expect(within(ticket).getByText("Sent: filled")).toBeTruthy();
+  });
+
+  const F4_OPEN: OpenOrderView = {
+    clientOrderId: "vega-00000000000000000000000000000001",
+    brokerId: "order-1",
+    underlying: "UVXY",
+    legs: F4_TICKET.legs,
+    quantity: 1,
+    limit: "1.14",
+    state: "working",
+    filled: "0",
+  };
+
+  test("M7-02 7: an order from an earlier session is listed and can be cancelled", async () => {
+    const { trading } = fakeTrading();
+    const cancelled: string[] = [];
+    let open: OpenOrderView[] = [F4_OPEN];
+    render(
+      <OpenOrders
+        trading={{
+          ...trading,
+          openOrders: async () => ({ orders: open, journalProblem: null }),
+          cancelOrder: async (brokerId) => {
+            cancelled.push(brokerId);
+            open = [];
+          },
+        }}
+      />,
+    );
+    const orders = await screen.findByRole("region", { name: "Open orders" });
+    fireEvent.click(within(orders).getByRole("button", { name: "1 open order" }));
+    expect(
+      within(orders).getByText(
+        "Sell 2 UVXY261218C00025000 to open, Buy 3 UVXY270115C00030000 to open at 1.14: working, 0 of 1 filled",
+      ),
+    ).toBeTruthy();
+    fireEvent.click(within(orders).getByRole("button", { name: "Cancel order" }));
+    await waitFor(() => expect(cancelled).toEqual(["order-1"]));
+    // Asked again after the cancel: with nothing open, the list goes.
+    await waitFor(() => expect(screen.queryByRole("region", { name: "Open orders" })).toBeNull());
+  });
+
+  test("M7-02 7: an order the broker has not answered for is listed but cannot be cancelled yet", async () => {
+    const { trading } = fakeTrading();
+    render(
+      <OpenOrders
+        trading={{
+          ...trading,
+          openOrders: async () => ({
+            orders: [{ ...F4_OPEN, brokerId: null, state: "pending" }],
+            journalProblem: null,
+          }),
+        }}
+      />,
+    );
+    const orders = await screen.findByRole("region", { name: "Open orders" });
+    fireEvent.click(within(orders).getByRole("button", { name: "1 open order" }));
+    expect(within(orders).getByText(/sent, no answer yet/)).toBeTruthy();
+    const cancel = within(orders).getByRole("button", { name: "Cancel order" }) as HTMLButtonElement;
+    expect(cancel.disabled).toBe(true);
+    expect(cancel.title).toBe(NOT_ANSWERED);
+  });
+
+  test("M7-02 5: with no ticket open, the journal's problem shows beside the account", async () => {
+    const { trading } = fakeTrading();
+    const problem = "The journal could not be opened: disk full";
+    render(
+      <TopBar
+        state={{ status: "loaded", account: ACCOUNT }}
+        orders={
+          <OpenOrders
+            trading={{ ...trading, openOrders: async () => ({ orders: [], journalProblem: problem }) }}
+          />
+        }
+      />,
+    );
+    const bar = screen.getByRole("banner", { name: "Account" });
+    expect((await within(bar).findByRole("alert")).textContent).toBe(problem);
+    // No orders: nothing to expand.
+    expect(within(bar).queryByRole("button", { name: /open order/ })).toBeNull();
+  });
+
+  test("M7-02: with no open orders and no problem, nothing is shown", async () => {
+    const { trading } = fakeTrading();
+    let asked = 0;
+    render(
+      <OpenOrders
+        trading={{
+          ...trading,
+          openOrders: async () => {
+            asked++;
+            return { orders: [], journalProblem: null };
+          },
+        }}
+      />,
+    );
+    await waitFor(() => expect(asked).toBe(1));
+    expect(screen.queryByRole("region", { name: "Open orders" })).toBeNull();
   });
 });
 

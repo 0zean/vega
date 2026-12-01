@@ -9,9 +9,9 @@ use crate::dto::{
     ExpectedMoveView, ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice,
     FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
     LegView, MaxLossView, ModelPopView, ModelRequest, NonstandardView, OffsetRequest,
-    OrderStatusView, PercentilesView, PresetView, QuoteCellView, ReviewedView, RightView,
-    ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView, TicketLegView, TicketRequest,
-    TicketView, TradeRequest,
+    OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PresetView, QuoteCellView,
+    ReviewedView, RightView, ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView,
+    TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
@@ -141,6 +141,8 @@ pub fn render() -> String {
     declare::<ReviewedView>(&cfg, &mut out);
     declare::<SubmittedView>(&cfg, &mut out);
     declare::<OrderStatusView>(&cfg, &mut out);
+    declare::<OpenOrderView>(&cfg, &mut out);
+    declare::<OpenOrdersView>(&cfg, &mut out);
     declare::<HedgeRequest>(&cfg, &mut out);
     declare::<CandidateView>(&cfg, &mut out);
     declare::<HedgeView>(&cfg, &mut out);
@@ -189,6 +191,7 @@ pub fn render() -> String {
     out.push_str("  submitOrder: \"submit_order\",\n");
     out.push_str("  cancelOrder: \"cancel_order\",\n");
     out.push_str("  orderStatus: \"order_status\",\n");
+    out.push_str("  openOrders: \"open_orders\",\n");
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
     out.push_str("} as const;\n");
