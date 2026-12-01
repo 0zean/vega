@@ -97,7 +97,7 @@ pub async fn run_due<K: Clock, A: LiveChainSource>(
         // The archive is not held while the chain loads.
         let chain = match shell
             .live()
-            .load(broker, &underlying, Series::Standard)
+            .load_at(broker, &underlying, Series::Standard, now)
             .await
         {
             Ok(chain) => chain,

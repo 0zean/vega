@@ -108,6 +108,16 @@ impl Quote {
 /// The calendar date in New York at `at`: the date that day counts and
 /// expiries are measured from. A UTC date would be a day ahead every evening
 /// after 19:00 or 20:00 New York time.
+/// Whether `at` falls in the regular trading session: Monday to Friday,
+/// 09:30 up to but not including 16:00 in New York. Holidays and early
+/// closes are not known here, so on those days this still says yes.
+pub fn in_regular_session(at: Timestamp) -> bool {
+    use chrono::{Datelike, Timelike, Weekday};
+    let local = at.with_timezone(&chrono_tz::America::New_York);
+    let minute = local.hour() * 60 + local.minute();
+    !matches!(local.weekday(), Weekday::Sat | Weekday::Sun) && (570..960).contains(&minute)
+}
+
 pub fn market_date(at: Timestamp) -> chrono::NaiveDate {
     at.with_timezone(&chrono_tz::America::New_York).date_naive()
 }

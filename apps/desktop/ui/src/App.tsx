@@ -197,6 +197,17 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     [hedge, trading],
   );
 
+  // What a ticket calls to price from fresh quotes: the live chain of the
+  // strategy on screen, loaded again.
+  const liveUnderlying = source?.kind === "live" ? source.underlying : null;
+  const reloadChain = useCallback(
+    () =>
+      liveUnderlying
+        ? ipc.loadChain({ underlying: liveUnderlying, includeNonstandard: false })
+        : Promise.resolve(),
+    [ipc, liveUnderlying],
+  );
+
   if (!fixture) {
     return <main className="app loading">{error ? <p role="alert">{error}</p> : "Loading…"}</main>;
   }
@@ -285,6 +296,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           trading={trading}
           source={source}
           trades={ticketTrades}
+          reloadChain={reloadChain}
           onClose={() => setTicketOpen(false)}
         />
       )}

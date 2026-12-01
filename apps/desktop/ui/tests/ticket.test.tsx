@@ -161,6 +161,146 @@ describe("review ticket", () => {
   });
 });
 
+describe("fresh prices on every ticket", () => {
+  const loadsIn = (log: string[]) => log.filter((call) => call === "loadChain").length;
+
+  /** A ticket whose every call to the shell, chain loads included, is logged in order. */
+  function logged(priced: (ticket: TicketView, loads: number) => TicketView = (t) => t) {
+    const { trading } = fakeTrading();
+    const log: string[] = [];
+    let loads = 0;
+    const reloadChain = async () => {
+      loads++;
+      log.push("loadChain");
+    };
+    const watched: TradingIpc = {
+      ...trading,
+      ticket: async (request) => {
+        log.push("ticket");
+        return priced(await trading.ticket(request), loads);
+      },
+      reviewOrder: async (request) => {
+        log.push("reviewOrder");
+        return trading.reviewOrder(request);
+      },
+    };
+    render(<Ticket trading={watched} source={SOURCE} reloadChain={reloadChain} onClose={() => {}} />);
+    return { log, ticket: screen.getByRole("complementary", { name: "Order ticket" }) };
+  }
+
+  test("M7-03 3: opening loads the chain once and prices from the reply; Review loads it again first", async () => {
+    const { log, ticket } = logged();
+    const review = await within(ticket).findByRole("button", { name: "Review" });
+    // One load, and no price asked for before it answered. (The ticket
+    // prices twice as it settles on its default limit: once is not the claim.)
+    expect(loadsIn(log)).toBe(1);
+    expect(log[0]).toBe("loadChain");
+    expect(log.slice(1).every((call) => call === "ticket")).toBe(true);
+
+    fireEvent.click(review);
+    await within(ticket).findByRole("button", { name: "Submit" });
+    expect(loadsIn(log)).toBe(2);
+    expect(log.slice(-2)).toEqual(["loadChain", "reviewOrder"]);
+  });
+
+  test("M7-03 3: typing a limit prices again without loading the chain again", async () => {
+    const { log, ticket } = logged();
+    await within(ticket).findByRole("button", { name: "Review" });
+    const before = log.length;
+    fireEvent.change(within(ticket).getByLabelText(/Limit/), { target: { value: "1.15" } });
+    await waitFor(() => expect(log.length).toBeGreaterThan(before));
+    expect(log.slice(before).every((call) => call === "ticket")).toBe(true);
+    expect(loadsIn(log)).toBe(1);
+  });
+
+  test("M7-03 5: the ticket says when its quotes were fetched", async () => {
+    const { ticket } = logged();
+    await within(ticket).findByRole("button", { name: "Review" });
+    expect(F4_TICKET.quotesAsOf).toBe("16:00:00 ET");
+    expect(ticket.querySelector('[data-ticket="quotesAsOf"]')?.textContent).toBe(
+      "Quotes as of 16:00:00 ET",
+    );
+  });
+
+  test("M7-03: outside the session the ticket says its quotes are the market's last, and can be reviewed", async () => {
+    // The generated ticket is priced at the close.
+    expect(F4_TICKET.sessionNote).toContain("market is closed");
+    const { ticket } = logged();
+    const review = (await within(ticket).findByRole("button", { name: "Review" })) as HTMLButtonElement;
+    expect(ticket.querySelector('[data-warning="session"]')?.textContent).toBe(F4_TICKET.sessionNote);
+    expect(review.disabled).toBe(false);
+  });
+
+  test("M7-03: in the session there is no such note", async () => {
+    const { ticket } = logged((priced) => ({ ...priced, sessionNote: null }));
+    await within(ticket).findByRole("button", { name: "Review" });
+    expect(ticket.querySelector('[data-warning="session"]')).toBeNull();
+  });
+
+  const STALE = "The chain was loaded 4 hours ago, so its prices may have moved. Reload it to price this order.";
+
+  test("M7-03 2: a ticket priced on a stale chain loads the chain and prices again", async () => {
+    // Stale on the first pricing, fresh once the chain has been loaded again.
+    const { log, ticket } = logged((priced, loads) =>
+      loads < 2 ? { ...priced, problem: STALE, problemCode: "stale_chain" } : priced,
+    );
+    await waitFor(() => expect(loadsIn(log)).toBe(2));
+    await waitFor(() => expect(within(ticket).queryByText(STALE)).toBeNull());
+    expect(log.at(-1)).toBe("ticket");
+    expect(loadsIn(log)).toBe(2);
+    const review = within(ticket).getByRole("button", { name: "Review" }) as HTMLButtonElement;
+    expect(review.disabled).toBe(false);
+  });
+
+  test("M7-03 2: a chain that stays stale is reloaded once, shown, and left to Review", async () => {
+    const { log, ticket } = logged((priced) => ({
+      ...priced,
+      problem: STALE,
+      problemCode: "stale_chain",
+    }));
+    await waitFor(() => expect(loadsIn(log)).toBe(2));
+    expect(await within(ticket).findByText(STALE)).toBeTruthy();
+    // No loop: the reload is tried once, however long the ticket sits there.
+    await new Promise((done) => setTimeout(done, 50));
+    expect(loadsIn(log)).toBe(2);
+    // Review is what reloads, so the stale chain does not disable it.
+    const review = within(ticket).getByRole("button", { name: "Review" }) as HTMLButtonElement;
+    expect(review.disabled).toBe(false);
+  });
+
+  test("M7-03 4: a crossed leg is named on the ticket and blocks Review", async () => {
+    const crossed = "Leg 2's quote is crossed (bid above ask), so the order cannot be priced from it.";
+    const { log, ticket } = logged((priced) => ({
+      ...priced,
+      problem: crossed,
+      problemCode: "quote_crossed",
+    }));
+    expect(await within(ticket).findByText(crossed)).toBeTruthy();
+    const review = within(ticket).getByRole("button", { name: "Review" }) as HTMLButtonElement;
+    expect(review.disabled).toBe(true);
+    // A bad quote is not something a reload is tried for.
+    await new Promise((done) => setTimeout(done, 20));
+    expect(loadsIn(log)).toBe(1);
+  });
+
+  test("M7-03 3: a chain that cannot be loaded is said, and the ticket still prices", async () => {
+    const { trading } = fakeTrading();
+    render(
+      <Ticket
+        trading={trading}
+        source={SOURCE}
+        reloadChain={async () => {
+          throw { kind: "data", message: "Alpaca answered 503" };
+        }}
+        onClose={() => {}}
+      />,
+    );
+    const ticket = screen.getByRole("complementary", { name: "Order ticket" });
+    await within(ticket).findByText("Natural");
+    expect(price(ticket, "mid")).toBe("1.138539");
+  });
+});
+
 describe("no fill is lost", () => {
   /** Review, then Submit. */
   async function send(ticket: HTMLElement) {

@@ -358,7 +358,16 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         None => OrderDraft::open(&strategy),
         Some(trades) => trade_draft(&strategy, holdings.legs()?, &chain, trades)?,
     };
-    let prices = tickets::prices(&draft, &chain).map_err(|e| invalid(e.to_string()))?;
+    // How old the prices are, on the clock: review refuses an order priced
+    // from a chain fetched too long ago or from a leg with no fresh,
+    // two-sided quote.
+    let fetched = shell.live().fetched(strategy.underlying());
+    let unfresh = tickets::freshness(&draft, &chain, fetched, shell.clock().now()).err();
+    let prices = tickets::prices(&draft, &chain).map_err(|e| match unfresh {
+        // A leg with no market on its side is first of all a bad quote.
+        Some(quote @ tickets::Unfresh::Quote { .. }) => invalid(quote.to_string()),
+        _ => invalid(e.to_string()),
+    })?;
     let limit = match request.limit.as_deref().map(str::trim) {
         None | Some("") => to_cent(prices.mid),
         Some(text) => {
@@ -367,10 +376,18 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
     };
     let draft = draft.with_limit(limit);
     let permissions = permissions(&holdings, strategy.underlying());
-    let problem = if limit.round_dp(2) != limit {
-        Some(format!("The limit {limit} is finer than a cent."))
+    let (problem, problem_code) = if let Some(unfresh) = unfresh {
+        (Some(unfresh.to_string()), Some(unfresh.code().to_string()))
+    } else if limit.round_dp(2) != limit {
+        (
+            Some(format!("The limit {limit} is finer than a cent.")),
+            None,
+        )
     } else {
-        draft.validate(&permissions).err().map(|e| e.to_string())
+        (
+            draft.validate(&permissions).err().map(|e| e.to_string()),
+            None,
+        )
     };
     let estimate = buying_power::estimate(&draft, &permissions).ok();
     let (max_loss, max_loss_view) = if request.trades.is_some() {
@@ -390,6 +407,13 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
         buying_power: estimate.map(|e| e.amount().to_string()),
         max_loss: max_loss_view,
         problem,
+        problem_code,
+        quotes_as_of: fetched.map(|at| {
+            at.with_timezone(&chrono_tz::America::New_York)
+                .format("%H:%M:%S ET")
+                .to_string()
+        }),
+        session_note: tickets::session_note(shell.clock().now()).map(str::to_string),
         environment: shell.environment().into(),
     };
     Ok(Built {

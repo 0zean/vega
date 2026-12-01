@@ -230,7 +230,7 @@ pub async fn load_account<K, A: AccountSource>(
 
 /// The live chain of an underlying. A second load of the same underlying is
 /// a refresh, merged into the chain already held.
-pub async fn load_chain<K, A: LiveChainSource>(
+pub async fn load_chain<K: Clock, A: LiveChainSource>(
     shell: &Shell<K, A>,
     request: &ChainRequest,
 ) -> Result<ChainView, IpcError> {
@@ -251,7 +251,11 @@ pub async fn load_chain<K, A: LiveChainSource>(
     } else {
         Series::Standard
     };
-    let chain = shell.live.load(account, &underlying, series).await?;
+    let now = shell.analyzer.clock().now();
+    let chain = shell
+        .live
+        .load_at(account, &underlying, series, now)
+        .await?;
     let figures = baseline(&chain.snapshot, LIVE_RATES, STALE_AFTER);
     let mut view = ChainView::of(&chain, &figures, LIVE_RATES);
     view.iv_standing = shell.archive.get().and_then(|archive| {

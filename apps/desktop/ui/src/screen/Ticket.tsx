@@ -51,20 +51,30 @@ const STATUS_EVERY_MS = 2000;
 /** States after which an order can change no more. */
 const FINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced"]);
 
+/** Nothing to reload: the ticket prices from the chain as it is. */
+const NO_RELOAD = () => Promise.resolve();
+
 /**
  * The review ticket: the order, its market three ways, the limit and what
  * review will check, then Review, and only after review, Submit.
+ *
+ * Prices are fetched, not remembered: the chain is loaded again when the
+ * ticket opens and when Review is pressed, and once more if the shell says
+ * the chain it priced from has gone stale.
  */
 export function Ticket({
   trading,
   source,
   trades,
+  reloadChain = NO_RELOAD,
   onClose,
 }: {
   trading: TradingIpc;
   source: AnalysisSource;
   /** A trade against the position held, such as an adjustment, instead of opening it. */
   trades?: TradeRequest[];
+  /** Loads the source's chain again, so the ticket prices from fresh quotes. */
+  reloadChain?: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const [state, dispatch] = useReducer(reduce, INITIAL);
@@ -73,10 +83,34 @@ export function Ticket({
   // shell last said with the order or its status.
   const [journalProblem, setJournalProblem] = useState<string | null>(null);
   const latest = useRef(0);
+  // How many times the chain has been loaded for this ticket. Nothing is
+  // priced before the first, and each later one prices again.
+  const [loads, setLoads] = useState(0);
+  // Where the reload for a stale chain stands: tried once, and not again
+  // until a pricing comes back fresh, so a chain that stays stale cannot
+  // make the ticket reload forever.
+  const staleReload = useRef<"idle" | "loading" | "tried">("idle");
+
+  // Opening the ticket loads the chain. A failure is shown, and the ticket
+  // still prices from what the shell holds, which says if that is stale.
+  useEffect(() => {
+    let current = true;
+    reloadChain()
+      .catch((e: unknown) => {
+        if (current) setError(describeError(e));
+      })
+      .then(() => {
+        if (current) setLoads((n) => n + 1);
+      });
+    return () => {
+      current = false;
+    };
+  }, [reloadChain]);
 
   // Price the ticket for the limit as typed; only the latest answer counts.
   const { limit, step } = state;
   useEffect(() => {
+    if (loads === 0) return;
     if (step !== "pricing" && step !== "draft") return;
     const id = ++latest.current;
     trading.ticket({ source, limit: limit === "" ? null : limit, trades: trades ?? null }).then(
@@ -84,23 +118,38 @@ export function Ticket({
         if (id !== latest.current) return;
         dispatch({ kind: "priced", ticket });
         setError(null);
+        // Left open past the chain's age limit: fetch it and price again.
+        if (ticket.problemCode !== "stale_chain") {
+          if (staleReload.current === "tried") staleReload.current = "idle";
+        } else if (staleReload.current === "idle") {
+          staleReload.current = "loading";
+          reloadChain()
+            .catch((e: unknown) => setError(describeError(e)))
+            .then(() => {
+              staleReload.current = "tried";
+              setLoads((n) => n + 1);
+            });
+        }
       },
       (e: unknown) => {
         if (id === latest.current) setError(describeError(e));
       },
     );
-  }, [trading, source, trades, limit, step]);
+  }, [trading, source, trades, limit, step, loads, reloadChain]);
 
   const review = useCallback(() => {
     if (state.step !== "draft") return;
-    trading.reviewOrder({ source, limit: state.limit, trades: trades ?? null }).then(
-      (reviewed) => {
-        dispatch({ kind: "reviewed", ticket: reviewed.ticket, reviewId: reviewed.reviewId });
-        setError(null);
-      },
-      (e: unknown) => setError(describeError(e)),
-    );
-  }, [trading, source, trades, state]);
+    // Review checks the order against the market as it is now.
+    reloadChain()
+      .then(() => trading.reviewOrder({ source, limit: state.limit, trades: trades ?? null }))
+      .then(
+        (reviewed) => {
+          dispatch({ kind: "reviewed", ticket: reviewed.ticket, reviewId: reviewed.reviewId });
+          setError(null);
+        },
+        (e: unknown) => setError(describeError(e)),
+      );
+  }, [trading, source, trades, state, reloadChain]);
 
   const submit = useCallback(() => {
     if (!canSubmit(state)) return;
@@ -195,6 +244,16 @@ export function Ticket({
               onChange={(e) => dispatch({ kind: "limit", limit: e.target.value })}
             />
           </label>
+          {ticket.quotesAsOf && (
+            <p className="muted" data-ticket="quotesAsOf">
+              Quotes as of {ticket.quotesAsOf}
+            </p>
+          )}
+          {ticket.sessionNote && (
+            <p className="warning" data-warning="session">
+              {ticket.sessionNote}
+            </p>
+          )}
           {ticket.warning && (
             <p className="warning" role="alert" data-warning="limit">
               {ticket.warning}
@@ -212,7 +271,12 @@ export function Ticket({
           {ticket.problem && <p className="problem">{ticket.problem}</p>}
           <div className="ticket-actions">
             {state.step === "draft" && (
-              <button type="button" onClick={review} disabled={ticket.problem !== null}>
+              <button
+                type="button"
+                onClick={review}
+                // A stale chain is what Review reloads, so it does not block it.
+                disabled={ticket.problem !== null && ticket.problemCode !== "stale_chain"}
+              >
                 Review
               </button>
             )}

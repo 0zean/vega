@@ -518,7 +518,23 @@ buyingPower: string | null, maxLoss: MaxLossView,
 /**
  * Why review would refuse the order; null when it would pass.
  */
-problem: string | null, environment: EnvironmentView, };
+problem: string | null, 
+/**
+ * Set when the problem is the age or quality of the prices:
+ * `stale_chain` (reload the chain and price again), `quote_crossed`,
+ * `quote_one_sided`, `quote_empty` or `quote_stale`. Null otherwise.
+ */
+problemCode: string | null, 
+/**
+ * When the chain these prices come from was fetched, as New York
+ * time, `HH:MM:SS ET`; null if it was never fetched by the clock.
+ */
+quotesAsOf: string | null, 
+/**
+ * Said when the ticket is priced outside the regular session, from
+ * the market's last quotes; null while the market is open.
+ */
+sessionNote: string | null, environment: EnvironmentView, };
 
 /**
  * A ticket that passed review: `reviewId` is what submit takes.

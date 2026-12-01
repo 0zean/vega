@@ -876,6 +876,16 @@ pub struct TicketView {
     pub max_loss: MaxLossView,
     /// Why review would refuse the order; null when it would pass.
     pub problem: Option<String>,
+    /// Set when the problem is the age or quality of the prices:
+    /// `stale_chain` (reload the chain and price again), `quote_crossed`,
+    /// `quote_one_sided`, `quote_empty` or `quote_stale`. Null otherwise.
+    pub problem_code: Option<String>,
+    /// When the chain these prices come from was fetched, as New York
+    /// time, `HH:MM:SS ET`; null if it was never fetched by the clock.
+    pub quotes_as_of: Option<String>,
+    /// Said when the ticket is priced outside the regular session, from
+    /// the market's last quotes; null while the market is open.
+    pub session_note: Option<String>,
     pub environment: EnvironmentView,
 }
 

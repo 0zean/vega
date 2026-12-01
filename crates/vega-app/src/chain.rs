@@ -126,6 +126,8 @@ pub fn merge(held: &ChainSnapshot, fresh: &ChainSnapshot) -> ChainSnapshot {
 #[derive(Debug, Default)]
 pub struct LiveChains {
     held: Mutex<HashMap<Symbol, Arc<ChainSnapshot>>>,
+    /// When each was last fetched, on the caller's clock.
+    fetched: Mutex<HashMap<Symbol, Timestamp>>,
 }
 
 impl LiveChains {
@@ -162,6 +164,36 @@ impl LiveChains {
         held.insert(underlying.clone(), Arc::clone(&snapshot));
         chain.snapshot = snapshot;
         Ok(chain)
+    }
+
+    /// [`LiveChains::load`], remembering that the chain was fetched at
+    /// `now`. A chain's own `as_of` is the latest moment a quote describes,
+    /// which after the close can be hours ago however recently it was
+    /// fetched; an order ticket needs to know how old its prices are on the
+    /// clock, and this is what it measures from ([`crate::tickets::freshness`]).
+    pub async fn load_at<S: LiveChainSource>(
+        &self,
+        source: &S,
+        underlying: &Symbol,
+        series: Series,
+        now: Timestamp,
+    ) -> Result<LiveChain, AppError> {
+        let chain = self.load(source, underlying, series).await?;
+        self.fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(underlying.clone(), now);
+        Ok(chain)
+    }
+
+    /// When `underlying`'s chain was last fetched with
+    /// [`LiveChains::load_at`].
+    pub fn fetched(&self, underlying: &Symbol) -> Option<Timestamp> {
+        self.fetched
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(underlying)
+            .copied()
     }
 
     /// The chain last loaded for `underlying`.
