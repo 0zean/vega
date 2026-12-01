@@ -1,8 +1,8 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
 import type { AnalysisSource, MaxLossView, TradeRequest } from "../bindings";
 import { formatMoney } from "../format";
-import { describeError, type TradingIpc } from "../ipc";
-import { canSubmit, INITIAL, reduce } from "../ticket/state";
+import { describeError, refusalCode, type TradingIpc } from "../ipc";
+import { canEditLimit, canSubmit, INITIAL, reduce } from "../ticket/state";
 
 const SIDE: Record<string, string> = { buy: "Buy", sell: "Sell" };
 const INTENT: Record<string, string> = { open: "to open", close: "to close" };
@@ -51,6 +51,10 @@ const STATUS_EVERY_MS = 2000;
 /** States after which an order can change no more. */
 const FINAL = new Set(["filled", "canceled", "expired", "rejected", "replaced"]);
 
+/** Said when the broker turns out to hold no order for an unanswered submission. */
+export const NOT_SENT =
+  "The broker holds no such order: nothing was sent. Review the order again to send it.";
+
 /** Nothing to reload: the ticket prices from the chain as it is. */
 const NO_RELOAD = () => Promise.resolve();
 
@@ -82,6 +86,9 @@ export function Ticket({
   // Why the journal's record of this order may be incomplete, as the
   // shell last said with the order or its status.
   const [journalProblem, setJournalProblem] = useState<string | null>(null);
+  // What asking the broker settled, kept until the next review: pricing
+  // clears errors, and this must outlast it.
+  const [notice, setNotice] = useState<string | null>(null);
   const latest = useRef(0);
   // How many times the chain has been loaded for this ticket. Nothing is
   // priced before the first, and each later one prices again.
@@ -139,15 +146,28 @@ export function Ticket({
 
   const review = useCallback(() => {
     if (state.step !== "draft") return;
+    // The limit asked for travels with the reply, so a reply for any other
+    // limit than the one then on screen is dropped.
+    const asked = state.limit;
+    setNotice(null);
+    dispatch({ kind: "review" });
     // Review checks the order against the market as it is now.
     reloadChain()
-      .then(() => trading.reviewOrder({ source, limit: state.limit, trades: trades ?? null }))
+      .then(() => trading.reviewOrder({ source, limit: asked, trades: trades ?? null }))
       .then(
         (reviewed) => {
-          dispatch({ kind: "reviewed", ticket: reviewed.ticket, reviewId: reviewed.reviewId });
+          dispatch({
+            kind: "reviewed",
+            limit: asked,
+            ticket: reviewed.ticket,
+            reviewId: reviewed.reviewId,
+          });
           setError(null);
         },
-        (e: unknown) => setError(describeError(e)),
+        (e: unknown) => {
+          dispatch({ kind: "reviewFailed" });
+          setError(describeError(e));
+        },
       );
   }, [trading, source, trades, state, reloadChain]);
 
@@ -161,9 +181,24 @@ export function Ticket({
         setError(null);
       },
       (e: unknown) => {
-        dispatch({ kind: "submitFailed" });
+        // No clear answer: the order may exist, so this is not a failure
+        // to retry but a question for the broker.
+        dispatch({ kind: refusalCode(e) === "unanswered" ? "unanswered" : "submitFailed" });
         setError(describeError(e));
       },
+    );
+  }, [trading, state]);
+
+  const resolve = useCallback(() => {
+    if (state.step !== "unresolved") return;
+    trading.resolveOrder(state.reviewId).then(
+      (found) => {
+        dispatch({ kind: "resolved", brokerId: found.brokerId });
+        setJournalProblem(found.journalProblem);
+        setError(null);
+        setNotice(found.brokerId === null ? NOT_SENT : null);
+      },
+      (e: unknown) => setError(describeError(e)),
     );
   }, [trading, state]);
 
@@ -208,6 +243,11 @@ export function Ticket({
           {error}
         </p>
       )}
+      {notice && (
+        <p role="alert" className="warning" data-warning="notSent">
+          {notice}
+        </p>
+      )}
       {journalProblem && (
         <p role="alert" className="warning" data-warning="journal">
           {journalProblem}
@@ -240,7 +280,7 @@ export function Ticket({
             Limit, net per unit (+ debit)
             <input
               value={state.limit}
-              disabled={state.step === "submitting" || state.step === "submitted"}
+              disabled={!canEditLimit(state)}
               onChange={(e) => dispatch({ kind: "limit", limit: e.target.value })}
             />
           </label>
@@ -269,6 +309,24 @@ export function Ticket({
             <MaxLoss view={ticket.maxLoss} />
           </dl>
           {ticket.problem && <p className="problem">{ticket.problem}</p>}
+          {ticket.plan && (
+            <section className="ticket-plan" aria-label="Sequenced plan">
+              <p>{ticket.plan.warning}</p>
+              <ol>
+                {ticket.plan.orders.map((order, i) => (
+                  // A plan is a fixed sequence, so the position is the key.
+                  <li key={i}>
+                    {order.legs
+                      .map(
+                        (leg) =>
+                          `${SIDE[leg.side]} ${leg.ratio * order.quantity} ${leg.symbol} ${INTENT[leg.intent]}`,
+                      )
+                      .join(", ")}
+                  </li>
+                ))}
+              </ol>
+            </section>
+          )}
           <div className="ticket-actions">
             {state.step === "draft" && (
               <button
@@ -285,7 +343,13 @@ export function Ticket({
                 Submit
               </button>
             )}
+            {state.step === "reviewing" && <span className="muted">Reviewing…</span>}
             {state.step === "submitting" && <span className="muted">Sending…</span>}
+            {state.step === "unresolved" && (
+              <button type="button" onClick={resolve}>
+                Ask the broker
+              </button>
+            )}
             {state.step === "submitted" && (
               <>
                 <span data-order={state.brokerId}>

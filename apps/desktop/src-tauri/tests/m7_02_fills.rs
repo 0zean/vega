@@ -196,7 +196,7 @@ fn shell_on<A: AccountSource + LiveChainSource>(broker: A, path: &Path) -> Shell
 
 /// Reviews F4 at the default limit, 1.14: one unit of −2 Dec 25 calls and
 /// +3 Jan 30 calls. Returns the review id and the id it will be sent under.
-fn review_f4<A>(shell: &Shell<StoppedClock, A>) -> (String, String) {
+fn review_f4<A: OrderGateway>(shell: &Shell<StoppedClock, A>) -> (String, String) {
     let reviewed = review_order(shell, &f4_ticket_request(None)).unwrap();
     let client_order_id = format!("vega-{}", reviewed.review_id);
     (reviewed.review_id, client_order_id)

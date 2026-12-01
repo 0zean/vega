@@ -379,6 +379,10 @@ impl<T: Transport> OrderGateway for AlpacaGateway<T> {
         client_order_id(order.id())
     }
 
+    fn check(&self, order: &ReviewedOrder) -> Result<(), PortError> {
+        check(order)
+    }
+
     async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, PortError> {
         AlpacaGateway::report(self, client_order_id)
             .await
@@ -399,6 +403,10 @@ impl<T: Transport> OrderGateway for RestClient<T> {
         client_order_id(order.id())
     }
 
+    fn check(&self, order: &ReviewedOrder) -> Result<(), PortError> {
+        check(order)
+    }
+
     async fn report(&self, client_order_id: &str) -> Result<Option<OrderReport>, PortError> {
         Calls { client: self }
             .report(client_order_id)
@@ -416,5 +424,16 @@ impl<T: Transport> OrderGateway for RestClient<T> {
 }
 
 fn port(error: GatewayError) -> PortError {
-    PortError::new(error.to_string())
+    match error {
+        GatewayError::Unanswered { .. } => PortError::unanswered(error.to_string()),
+        _ => PortError::new(error.to_string()),
+    }
+}
+
+/// What review can know before anything is sent: whether the order can be
+/// written as an Alpaca order at all.
+fn check(order: &ReviewedOrder) -> Result<(), PortError> {
+    order_request(order)
+        .map(|_| ())
+        .map_err(|e| PortError::new(format!("Alpaca cannot take this order: {e}")))
 }

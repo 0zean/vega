@@ -10,7 +10,7 @@ import type {
 } from "../src/bindings";
 import type { TradingIpc } from "../src/ipc";
 import { NOT_ANSWERED, OpenOrders } from "../src/screen/OpenOrders";
-import { Ticket } from "../src/screen/Ticket";
+import { NOT_SENT, Ticket } from "../src/screen/Ticket";
 import { TopBar } from "../src/screen/TopBar";
 import { canSubmit, INITIAL, reduce } from "../src/ticket/state";
 import { readJson } from "./fixtures";
@@ -74,6 +74,11 @@ function fakeTrading() {
       journalProblem: null,
     }),
     openOrders: async () => ({ orders: [], journalProblem: null }),
+    resolveOrder: async (reviewId) => ({
+      clientOrderId: `vega-${reviewId}`,
+      brokerId: "order-1",
+      journalProblem: null,
+    }),
     enableLiveTrading: async () => {},
   };
   return { trading, calls };
@@ -113,7 +118,12 @@ describe("review ticket", () => {
       expect(canSubmit(state)).toBe(false);
       expect(reduce(state, { kind: "submit" })).toBe(state);
     }
-    const reviewed = reduce(draft, { kind: "reviewed", ticket: F4_TICKET, reviewId: "1" });
+    const reviewed = reduce(draft, {
+      kind: "reviewed",
+      limit: draft.limit,
+      ticket: F4_TICKET,
+      reviewId: "1",
+    });
     expect(canSubmit(reviewed)).toBe(true);
     // Changing the limit after review goes back to draft, and drops the id.
     const edited = reduce(reviewed, { kind: "limit", limit: "1.15" });
@@ -158,6 +168,184 @@ describe("review ticket", () => {
     // Back at or under the natural price, the warning goes.
     fireEvent.change(within(ticket).getByLabelText(/Limit/), { target: { value: "1.29" } });
     await waitFor(() => expect(within(ticket).queryByRole("alert")).toBeNull());
+  });
+});
+
+describe("one review, one order", () => {
+  const draft = reduce(INITIAL, { kind: "priced", ticket: F4_TICKET });
+
+  test("M7-04 1: a review of 1.14 arriving with 1.20 on screen leaves the ticket a draft", () => {
+    expect(draft).toMatchObject({ step: "draft", limit: "1.14" });
+    // Asked at 1.14; the limit became 1.20 before the reply.
+    const edited = reduce(draft, { kind: "limit", limit: "1.20" });
+    const late = reduce(edited, {
+      kind: "reviewed",
+      limit: "1.14",
+      ticket: F4_TICKET,
+      reviewId: "1",
+    });
+    expect(late).toMatchObject({ step: "draft", limit: "1.20" });
+    expect("reviewId" in late).toBe(false);
+    expect(canSubmit(late)).toBe(false);
+    // The reply for the limit on screen is applied.
+    const matching = reduce(edited, {
+      kind: "reviewed",
+      limit: "1.20",
+      ticket: F4_TICKET,
+      reviewId: "2",
+    });
+    expect(matching).toMatchObject({ step: "reviewed", limit: "1.20", reviewId: "2" });
+  });
+
+  test("M7-04 1: the limit cannot change while a review is in flight", async () => {
+    const reviewing = reduce(draft, { kind: "review" });
+    expect(reviewing.step).toBe("reviewing");
+    expect(reduce(reviewing, { kind: "limit", limit: "1.20" })).toBe(reviewing);
+    expect(reduce(reviewing, { kind: "reviewFailed" }).step).toBe("draft");
+
+    // On screen: the box is disabled until the review answers.
+    const { trading } = fakeTrading();
+    let answer: () => void = () => {};
+    const held = new Promise<void>((done) => {
+      answer = done;
+    });
+    const ticket = showTicket({
+      ...trading,
+      reviewOrder: async (request) => {
+        await held;
+        return trading.reviewOrder(request);
+      },
+    });
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Review" }));
+    const limit = within(ticket).getByLabelText(/Limit/) as HTMLInputElement;
+    await waitFor(() => expect(limit.disabled).toBe(true));
+    expect(within(ticket).getByText("Reviewing…")).toBeTruthy();
+    expect(within(ticket).queryByRole("button", { name: "Submit" })).toBeNull();
+    answer();
+    await within(ticket).findByRole("button", { name: "Submit" });
+    expect(limit.disabled).toBe(false);
+  });
+
+  const UNANSWERED = {
+    kind: "refused",
+    code: "unanswered",
+    message: "The broker gave no clear answer, so order vega-1 may or may not exist.",
+  };
+
+  /** A ticket taken to Submit, whose submission the broker never answers. */
+  async function unanswered(resolveOrder: TradingIpc["resolveOrder"]) {
+    const { trading, calls } = fakeTrading();
+    const ticket = showTicket({
+      ...trading,
+      submitOrder: async (reviewId) => {
+        calls.submit.push(reviewId);
+        throw UNANSWERED;
+      },
+      resolveOrder,
+    });
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Review" }));
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Submit" }));
+    const ask = await within(ticket).findByRole("button", { name: "Ask the broker" });
+    return { ticket, ask, calls };
+  }
+
+  test("M7-04 2: an unanswered submit cannot be sent or reviewed again, only asked about", async () => {
+    const { ticket, calls } = await unanswered(async () => {
+      throw new Error("not asked in this test");
+    });
+    expect(within(ticket).getByRole("alert").textContent).toBe(UNANSWERED.message);
+    expect(within(ticket).queryByRole("button", { name: "Submit" })).toBeNull();
+    expect(within(ticket).queryByRole("button", { name: "Review" })).toBeNull();
+    expect((within(ticket).getByLabelText(/Limit/) as HTMLInputElement).disabled).toBe(true);
+    expect(calls.submit.length).toBe(1);
+  });
+
+  test("M7-04 3: asking finds the order: the ticket shows it sent, with its cancel", async () => {
+    const asked: string[] = [];
+    const { ticket, ask } = await unanswered(async (reviewId) => {
+      asked.push(reviewId);
+      return { clientOrderId: "vega-1", brokerId: "order-7", journalProblem: null };
+    });
+    fireEvent.click(ask);
+    await within(ticket).findByText(/Sent:/);
+    expect(asked).toEqual(["00000000000000000000000000000001"]);
+    expect(ticket.querySelector('[data-order="order-7"]')).toBeTruthy();
+    expect(within(ticket).getByRole("button", { name: "Cancel order" })).toBeTruthy();
+    expect(within(ticket).queryByRole("alert")).toBeNull();
+  });
+
+  test("M7-04 3: asking finds nothing: the ticket is a draft again and says nothing was sent", async () => {
+    const { ticket, ask } = await unanswered(async () => ({
+      clientOrderId: "vega-1",
+      brokerId: null,
+      journalProblem: null,
+    }));
+    fireEvent.click(ask);
+    await within(ticket).findByRole("button", { name: "Review" });
+    expect(within(ticket).getByRole("alert").textContent).toBe(NOT_SENT);
+    expect(within(ticket).queryByRole("button", { name: "Submit" })).toBeNull();
+  });
+
+  test("M7-04 4: a problem review raises is shown and leaves no Submit", async () => {
+    const { trading, calls } = fakeTrading();
+    const wrongWay = "Alpaca cannot take this order: a single buy cannot have a limit of -0.10";
+    const ticket = showTicket({
+      ...trading,
+      reviewOrder: async () => {
+        throw { kind: "invalid", message: wrongWay };
+      },
+    });
+    fireEvent.click(await within(ticket).findByRole("button", { name: "Review" }));
+    expect((await within(ticket).findByRole("alert")).textContent).toBe(wrongWay);
+    // Back to a draft that can be changed and reviewed again.
+    expect(within(ticket).getByRole("button", { name: "Review" })).toBeTruthy();
+    expect(within(ticket).queryByRole("button", { name: "Submit" })).toBeNull();
+    expect(calls.submit).toEqual([]);
+  });
+
+  test("M7-04 5: a structure of more than four legs shows its sequenced plan", async () => {
+    const { trading } = fakeTrading();
+    const leg = (symbol: string, side: string, ratio: number) => ({
+      symbol,
+      side,
+      intent: "open",
+      ratio,
+    });
+    const plan = {
+      warning:
+        "5 legs exceed the 4 one order can hold, so this enters them as 2 orders, one after another, each priced on its own.",
+      orders: [
+        {
+          quantity: 1,
+          legs: [
+            leg("UVXY261218C00025000", "sell", 1),
+            leg("UVXY261218C00030000", "buy", 1),
+            leg("UVXY261218P00020000", "sell", 1),
+            leg("UVXY261218P00015000", "buy", 1),
+          ],
+        },
+        { quantity: 2, legs: [leg("UVXY270115C00030000", "buy", 1)] },
+      ],
+    };
+    const ticket = showTicket({
+      ...trading,
+      ticket: async (request) => ({
+        ...(await trading.ticket(request)),
+        problem: "5 legs is more than the 4 one order can hold",
+        plan,
+      }),
+    });
+    const section = await within(ticket).findByRole("region", { name: "Sequenced plan" });
+    expect(within(section).getByText(plan.warning)).toBeTruthy();
+    const orders = within(section).getAllByRole("listitem");
+    expect(orders.map((o) => o.textContent)).toEqual([
+      "Sell 1 UVXY261218C00025000 to open, Buy 1 UVXY261218C00030000 to open, Sell 1 UVXY261218P00020000 to open, Buy 1 UVXY261218P00015000 to open",
+      "Buy 2 UVXY270115C00030000 to open",
+    ]);
+    // The reason is still there, and the whole thing cannot be reviewed as one.
+    expect(within(ticket).getByText("5 legs is more than the 4 one order can hold")).toBeTruthy();
+    const review = within(ticket).getByRole("button", { name: "Review" }) as HTMLButtonElement;
+    expect(review.disabled).toBe(true);
   });
 });
 

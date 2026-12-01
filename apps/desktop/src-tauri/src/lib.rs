@@ -139,6 +139,14 @@ fn order_status(
 }
 
 #[tauri::command]
+async fn resolve_order(
+    shell: tauri::State<'_, AppShell>,
+    review_id: String,
+) -> Result<dto::ResolvedView, IpcError> {
+    trading::resolve_order(&shell, &review_id).await
+}
+
+#[tauri::command]
 fn open_orders(shell: tauri::State<'_, AppShell>) -> Result<OpenOrdersView, IpcError> {
     trading::open_orders(&shell)
 }
@@ -310,6 +318,7 @@ pub fn run() {
             cancel_order,
             order_status,
             open_orders,
+            resolve_order,
             enable_live_trading,
             hedge
         ])

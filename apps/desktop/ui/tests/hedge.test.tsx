@@ -69,6 +69,9 @@ function fakeIpc(hedge: HedgeView) {
       throw new Error("no orders");
     },
     openOrders: async () => ({ orders: [], journalProblem: null }),
+    resolveOrder: async () => {
+      throw new Error("nothing is unresolved here");
+    },
     enableLiveTrading: async () => {},
   };
   const ipc: Ipc = {

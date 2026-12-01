@@ -20,12 +20,24 @@ use crate::chain::ChainListing;
 #[error("{message}")]
 pub struct PortError {
     pub message: String,
+    /// A submission that got no clear answer: the order may or may not
+    /// exist, and only asking for it by its client order id can tell.
+    pub unanswered: bool,
 }
 
 impl PortError {
     pub fn new(message: impl Into<String>) -> Self {
         Self {
             message: message.into(),
+            unanswered: false,
+        }
+    }
+
+    /// A submission left without a clear answer.
+    pub fn unanswered(message: impl Into<String>) -> Self {
+        Self {
+            message: message.into(),
+            unanswered: true,
         }
     }
 }
@@ -146,6 +158,15 @@ pub trait OrderGateway {
         client_order_id: &str,
     ) -> impl Future<Output = Result<Option<OrderReport>, PortError>> + Send;
 
+    /// Whether `order` can be written as an order this broker takes: what
+    /// can be known before sending is said at review, not at submission.
+    /// A gateway with no such limits accepts everything.
+    fn check(&self, _order: &ReviewedOrder) -> Result<(), PortError> {
+        Ok(())
+    }
+
+    /// Sends `order`. An error with [`PortError::unanswered`] set means it
+    /// may have reached the broker all the same.
     fn submit(
         &self,
         order: &ReviewedOrder,

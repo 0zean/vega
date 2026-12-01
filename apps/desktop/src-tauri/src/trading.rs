@@ -23,6 +23,14 @@
 //! only printed. [`reread_orders`] asks the broker again about every order
 //! that could have changed while nobody was listening.
 //!
+//! **One review, one order (M7-04).** A submission the broker never
+//! clearly answered may or may not have placed an order. It is held as
+//! unresolved under its client order id, and no new review of that
+//! strategy is issued until [`resolve_order`] has asked the broker for it:
+//! found, it is tracked and journalled like any other; not found, nothing
+//! was sent and the hold is cleared. What the broker's order format cannot
+//! express is refused at review, before there is an id to submit.
+//!
 //! **Review ids** are the session's start time in nanoseconds in the high
 //! 64 bits and a counter in the low, so they are unique across sessions
 //! without randomness.
@@ -47,8 +55,8 @@ use vega_domain::{
 use crate::commands::{Shell, resolve};
 use crate::dto::{
     AnalysisSource, AnalyzeRequest, IpcError, MaxLossView, ModelRequest, OpenOrderView,
-    OpenOrdersView, OrderStatusView, ReviewedView, SubmittedView, TicketLegView, TicketRequest,
-    TicketView, TradeRequest,
+    OpenOrdersView, OrderStatusView, PlanOrderView, PlanView, ResolvedView, ReviewedView,
+    SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 
 /// What must be sent to enable live trading for the session.
@@ -112,6 +120,19 @@ pub enum TradeError {
     NotHeld { leg: usize },
     #[error("The account holds {held} and the trade would close {asked}.")]
     ExceedsHolding { held: u64, asked: u64 },
+    /// An order for this strategy was sent and never clearly answered.
+    #[error(
+        "An order for this strategy went out as {client_order_id} and the broker has not said whether it holds it. Ask the broker about it before reviewing another."
+    )]
+    UnresolvedOrder { client_order_id: String },
+    /// The submission got no clear answer.
+    #[error(
+        "The broker gave no clear answer, so order {client_order_id} may or may not exist ({why}). Ask the broker about it before doing anything else with this strategy."
+    )]
+    Unanswered {
+        client_order_id: String,
+        why: String,
+    },
 }
 
 impl TradeError {
@@ -122,6 +143,8 @@ impl TradeError {
             Self::HoldingsNotRead { .. } => "holdings_not_read",
             Self::NotHeld { .. } => "not_held",
             Self::ExceedsHolding { .. } => "exceeds_holding",
+            Self::UnresolvedOrder { .. } => "unresolved_order",
+            Self::Unanswered { .. } => "unanswered",
         }
     }
 }
@@ -208,6 +231,16 @@ struct Pending {
     order: ReviewedOrder,
     /// The analysis message the screen showed for this strategy.
     analysis: Option<Vec<u8>>,
+    /// The strategy it is an order for.
+    source: AnalysisSource,
+}
+
+/// A review whose submission got no clear answer.
+#[derive(Debug, Clone)]
+struct Unresolved {
+    review: u128,
+    client_order_id: String,
+    pending: Pending,
 }
 
 /// Reviews, orders sent, and the live-trading switch.
@@ -223,6 +256,8 @@ pub struct Trading {
     shown: Mutex<Option<(AnalyzeRequest, Vec<u8>)>>,
     /// The account's positions, as last read.
     holdings: Mutex<Holdings>,
+    /// Submissions the broker never clearly answered.
+    unresolved: Mutex<Vec<Unresolved>>,
     /// Why the journal's record may be incomplete, once something has
     /// gone wrong with it.
     journal_problem: Mutex<Option<String>>,
@@ -242,6 +277,7 @@ impl Trading {
             tracker: Mutex::default(),
             shown: Mutex::default(),
             holdings: Mutex::default(),
+            unresolved: Mutex::default(),
             journal_problem: Mutex::default(),
             reread_problem: Mutex::default(),
         }
@@ -376,6 +412,25 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
     };
     let draft = draft.with_limit(limit);
     let permissions = permissions(&holdings, strategy.underlying());
+    let unsound = draft.validate(&permissions).err();
+    // A structure too large for one order comes with how to enter it as
+    // several, whatever else is wrong with the ticket.
+    let plan = match &unsound {
+        Some(vega_domain::OrderError::TooManyLegs {
+            plan: Some(plan), ..
+        }) => Some(PlanView {
+            orders: plan
+                .orders
+                .iter()
+                .map(|order| PlanOrderView {
+                    legs: order.legs().iter().map(leg_view).collect(),
+                    quantity: order.quantity(),
+                })
+                .collect(),
+            warning: plan.warning.clone(),
+        }),
+        _ => None,
+    };
     let (problem, problem_code) = if let Some(unfresh) = unfresh {
         (Some(unfresh.to_string()), Some(unfresh.code().to_string()))
     } else if limit.round_dp(2) != limit {
@@ -384,10 +439,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
             None,
         )
     } else {
-        (
-            draft.validate(&permissions).err().map(|e| e.to_string()),
-            None,
-        )
+        (unsound.as_ref().map(|e| e.to_string()), None)
     };
     let estimate = buying_power::estimate(&draft, &permissions).ok();
     let (max_loss, max_loss_view) = if request.trades.is_some() {
@@ -414,6 +466,7 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
                 .to_string()
         }),
         session_note: tickets::session_note(shell.clock().now()).map(str::to_string),
+        plan,
         environment: shell.environment().into(),
     };
     Ok(Built {
@@ -601,10 +654,21 @@ pub(crate) fn strategy_and_chain<K: Clock, A>(
 }
 
 /// Reviews the ticket: every check, then a review id to submit with.
-pub fn review_order<K: Clock, A>(
+/// Refused while an earlier order for the same strategy is unresolved, and
+/// for an order the broker's format cannot express; neither issues an id.
+pub fn review_order<K: Clock, A: OrderGateway>(
     shell: &Shell<K, A>,
     request: &TicketRequest,
 ) -> Result<ReviewedView, IpcError> {
+    if let Some(held) = lock(&shell.trading().unresolved)
+        .iter()
+        .find(|u| u.pending.source == request.source)
+    {
+        return Err(TradeError::UnresolvedOrder {
+            client_order_id: held.client_order_id.clone(),
+        }
+        .into());
+    }
     let built = build(shell, request)?;
     if let Some(problem) = &built.view.problem {
         return Err(invalid(problem.clone()));
@@ -614,8 +678,18 @@ pub fn review_order<K: Clock, A>(
         .draft
         .review(&built.permissions, built.risk, id)
         .map_err(|e| invalid(e.to_string()))?;
+    if let Some(account) = shell.account() {
+        account.check(&order).map_err(|e| invalid(e.message))?;
+    }
     let analysis = shell.trading().shown_for(&request.source);
-    lock(&shell.trading().reviews).insert(id.value(), Pending { order, analysis });
+    lock(&shell.trading().reviews).insert(
+        id.value(),
+        Pending {
+            order,
+            analysis,
+            source: request.source.clone(),
+        },
+    );
     Ok(ReviewedView {
         review_id: format!("{:032x}", id.value()),
         ticket: built.view,
@@ -685,12 +759,102 @@ pub async fn submit_order<K: Clock, A: OrderGateway>(
             lock(&shell.trading().submitted).insert(submitted.broker_id.clone(), submitted);
             Ok(view)
         }
+        Err(e) if e.unanswered => {
+            // It may be at the broker. Nothing more for this strategy
+            // until the broker has been asked.
+            lock(&shell.trading().unresolved).push(Unresolved {
+                review: id,
+                client_order_id: client_order_id.clone(),
+                pending,
+            });
+            Err(TradeError::Unanswered {
+                client_order_id,
+                why: e.message,
+            }
+            .into())
+        }
         Err(e) => {
             // Resending this review is safe, so keep it for a retry.
             lock(&shell.trading().reviews).insert(id, pending);
             Err(IpcError::Data { message: e.message })
         }
     }
+}
+
+/// Asks the broker for the order a submission left unanswered, by the id
+/// of its review. Found, it is tracked, journalled and can be cancelled
+/// like any order sent. Not found, nothing was sent: the journal marks it
+/// unsent, and the strategy can be reviewed again. Either way the hold is
+/// cleared; if the broker cannot be asked, it stays.
+pub async fn resolve_order<K: Clock, A: OrderGateway>(
+    shell: &Shell<K, A>,
+    review_id: &str,
+) -> Result<ResolvedView, IpcError> {
+    let id = u128::from_str_radix(review_id.trim(), 16)
+        .map_err(|_| invalid("that is not a review id"))?;
+    let held = lock(&shell.trading().unresolved)
+        .iter()
+        .find(|u| u.review == id)
+        .cloned()
+        .ok_or_else(|| invalid("No order of that review is waiting on the broker."))?;
+    let account = shell.account().ok_or_else(|| IpcError::Data {
+        message: "no brokerage account is connected".into(),
+    })?;
+    let report = account
+        .report(&held.client_order_id)
+        .await
+        .map_err(|e| IpcError::Data { message: e.message })?;
+    let mut journal_problem = None;
+    let broker_id = match report {
+        Some(report) => {
+            let submitted = SubmittedOrder {
+                order: held.pending.order.clone(),
+                broker_id: report.broker_id.clone(),
+                client_order_id: held.client_order_id.clone(),
+                replaces: None,
+            };
+            lock(&shell.trading().tracker).track(&submitted);
+            if let Some(journal) = shell.journal() {
+                let now = shell.clock().now();
+                let settled = {
+                    let mut journal = lock(journal);
+                    journal
+                        .acknowledge(&submitted)
+                        .and_then(|_| journal.reconcile(&report, now))
+                        .and_then(|_| journal.order(&held.client_order_id))
+                };
+                match settled {
+                    Ok(Some(order)) => restore(shell, &order),
+                    Ok(None) => {}
+                    Err(e) => {
+                        journal_problem = Some(shell.trading().note_journal_problem(format!(
+                            "The order is at the broker, but the journal could not record it: {e}"
+                        )));
+                    }
+                }
+            }
+            lock(&shell.trading().submitted).insert(submitted.broker_id.clone(), submitted);
+            Some(report.broker_id)
+        }
+        None => {
+            if let Some(journal) = shell.journal() {
+                let marked = lock(journal).mark_unsent(&held.client_order_id);
+                if let Err(e) = marked {
+                    journal_problem = Some(shell.trading().note_journal_problem(format!(
+                        "The journal could not mark order {} unsent: {e}",
+                        held.client_order_id
+                    )));
+                }
+            }
+            None
+        }
+    };
+    lock(&shell.trading().unresolved).retain(|u| u.review != id);
+    Ok(ResolvedView {
+        client_order_id: held.client_order_id,
+        broker_id,
+        journal_problem,
+    })
 }
 
 /// Whether `broker_id` is an order Vega sent, in this session or, by the

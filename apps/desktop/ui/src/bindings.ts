@@ -489,6 +489,20 @@ intent: string,
 ratio: number, };
 
 /**
+ * One order of a sequenced plan.
+ */
+export type PlanOrderView = { legs: Array<TicketLegView>, quantity: number, };
+
+/**
+ * A structure too large for one order, as several, in sequence.
+ */
+export type PlanView = { orders: Array<PlanOrderView>, 
+/**
+ * What entering in pieces risks.
+ */
+warning: string, };
+
+/**
  * An order ticket: the order, its market, and what review will check.
  * Prices are exact decimal text, dollars per share of one unit, positive
  * a debit.
@@ -534,7 +548,22 @@ quotesAsOf: string | null,
  * Said when the ticket is priced outside the regular session, from
  * the market's last quotes; null while the market is open.
  */
-sessionNote: string | null, environment: EnvironmentView, };
+sessionNote: string | null, 
+/**
+ * For a structure of more legs than one order holds: how to enter it
+ * as several orders. Null otherwise, and when it cannot be split.
+ */
+plan: PlanView | null, environment: EnvironmentView, };
+
+/**
+ * What asking the broker about an unanswered order found.
+ */
+export type ResolvedView = { clientOrderId: string, 
+/**
+ * The order's id at the broker; null when the broker holds no such
+ * order, so nothing was sent and the ticket can be reviewed again.
+ */
+brokerId: string | null, journalProblem: string | null, };
 
 /**
  * A ticket that passed review: `reviewId` is what submit takes.
@@ -745,6 +774,7 @@ export const COMMANDS = {
   cancelOrder: "cancel_order",
   orderStatus: "order_status",
   openOrders: "open_orders",
+  resolveOrder: "resolve_order",
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
 } as const;

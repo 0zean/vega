@@ -14,6 +14,7 @@ import {
   type IpcError,
   type OpenOrdersView,
   type OrderStatusView,
+  type ResolvedView,
   type ReviewedView,
   type SubmittedView,
   type TicketRequest,
@@ -39,6 +40,8 @@ export interface TradingIpc {
   submitOrder(reviewId: string): Promise<SubmittedView>;
   cancelOrder(brokerId: string): Promise<void>;
   orderStatus(brokerId: string): Promise<OrderStatusView>;
+  /** Asks the broker for the order a submission left unanswered. */
+  resolveOrder(reviewId: string): Promise<ResolvedView>;
   /** Orders that can still change, from this session or an earlier one. */
   openOrders(): Promise<OpenOrdersView>;
   enableLiveTrading(confirmation: string): Promise<void>;
@@ -47,6 +50,12 @@ export interface TradingIpc {
 /** True for the error a newer request causes; the UI ignores those. */
 export function isSuperseded(error: unknown): boolean {
   return (error as IpcError | undefined)?.kind === "superseded";
+}
+
+/** The code of a refusal, such as `unanswered`; undefined for any other error. */
+export function refusalCode(error: unknown): string | undefined {
+  const e = error as IpcError | undefined;
+  return e?.kind === "refused" ? e.code : undefined;
 }
 
 /** A failed command's message, for display. */
@@ -78,6 +87,7 @@ export const tauriIpc: Ipc = {
     cancelOrder: (brokerId) => invoke<void>(COMMANDS.cancelOrder, { brokerId }),
     orderStatus: (brokerId) => invoke<OrderStatusView>(COMMANDS.orderStatus, { brokerId }),
     openOrders: () => invoke<OpenOrdersView>(COMMANDS.openOrders),
+    resolveOrder: (reviewId) => invoke<ResolvedView>(COMMANDS.resolveOrder, { reviewId }),
     enableLiveTrading: (confirmation) =>
       invoke<void>(COMMANDS.enableLiveTrading, { confirmation }),
   },

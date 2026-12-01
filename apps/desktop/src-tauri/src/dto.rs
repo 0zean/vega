@@ -659,7 +659,8 @@ pub enum IpcError {
     #[error("no fixture or preset called {name}")]
     NotFound { name: String },
     /// A ticket refused before any order check ran: `offline_source`,
-    /// `holdings_not_read`, `not_held` or `exceeds_holding`.
+    /// `holdings_not_read`, `not_held` or `exceeds_holding`; a review
+    /// refused for `unresolved_order`; or a submission left `unanswered`.
     #[error("{message}")]
     Refused { code: String, message: String },
 }
@@ -852,6 +853,34 @@ pub struct TicketLegView {
     pub ratio: u32,
 }
 
+/// One order of a sequenced plan.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanOrderView {
+    pub legs: Vec<TicketLegView>,
+    pub quantity: u32,
+}
+
+/// A structure too large for one order, as several, in sequence.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanView {
+    pub orders: Vec<PlanOrderView>,
+    /// What entering in pieces risks.
+    pub warning: String,
+}
+
+/// What asking the broker about an unanswered order found.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolvedView {
+    pub client_order_id: String,
+    /// The order's id at the broker; null when the broker holds no such
+    /// order, so nothing was sent and the ticket can be reviewed again.
+    pub broker_id: Option<String>,
+    pub journal_problem: Option<String>,
+}
+
 /// An order ticket: the order, its market, and what review will check.
 /// Prices are exact decimal text, dollars per share of one unit, positive
 /// a debit.
@@ -886,6 +915,9 @@ pub struct TicketView {
     /// Said when the ticket is priced outside the regular session, from
     /// the market's last quotes; null while the market is open.
     pub session_note: Option<String>,
+    /// For a structure of more legs than one order holds: how to enter it
+    /// as several orders. Null otherwise, and when it cannot be split.
+    pub plan: Option<PlanView>,
     pub environment: EnvironmentView,
 }
 

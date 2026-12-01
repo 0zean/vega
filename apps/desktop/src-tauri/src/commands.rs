@@ -74,6 +74,27 @@ impl AccountSource for NoAccount {
     }
 }
 
+impl vega_app::ports::OrderGateway for NoAccount {
+    fn client_order_id(&self, _: &vega_domain::ReviewedOrder) -> String {
+        String::new()
+    }
+
+    async fn report(&self, _: &str) -> Result<Option<vega_app::ports::OrderReport>, PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+
+    async fn submit(
+        &self,
+        _: &vega_domain::ReviewedOrder,
+    ) -> Result<vega_domain::SubmittedOrder, PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+
+    async fn cancel(&self, _: &str) -> Result<(), PortError> {
+        Err(PortError::new("no brokerage account is connected"))
+    }
+}
+
 impl LiveChainSource for NoAccount {
     async fn listing(&self, _: &Symbol) -> Result<ChainListing, PortError> {
         Err(PortError::new("no brokerage account is connected"))

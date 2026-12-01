@@ -29,5 +29,6 @@
   "problemCode": null,
   "quotesAsOf": "16:00:00 ET",
   "sessionNote": "The market is closed, so these are its last quotes, not live ones. Check the prices again before the order can fill.",
+  "plan": null,
   "environment": "paper"
 }
