@@ -7,7 +7,7 @@
 use std::collections::BTreeMap;
 
 use serde::Deserialize;
-use vega_analytics::templates::{Direction, RatioLeg, Template};
+use vega_analytics::templates::{DefaultError, Direction, RatioLeg, Template, TemplateKind};
 use vega_app::analysis::{Entry, MarketParams};
 use vega_app::ports::{ChainSource, PortError};
 use vega_domain::{
@@ -58,8 +58,36 @@ pub struct Fixture {
 }
 
 impl Fixture {
-    pub fn preset(&self, id: &str) -> Option<&Preset> {
-        self.presets.iter().find(|p| p.id == id)
+    /// The strategy `id` names: one of this fixture's own, with its stated
+    /// entry, or one of the six templates with its defaults on this chain,
+    /// entered at mid. `None` for a name that is neither, or a template
+    /// that has no default here.
+    pub fn preset(&self, id: &str) -> Option<Preset> {
+        if let Some(stated) = self.presets.iter().find(|p| p.id == id) {
+            return Some(stated.clone());
+        }
+        let kind = TemplateKind::from_id(id)?;
+        Some(Preset {
+            id: kind.id(),
+            label: kind.label(),
+            template: self.default_template(kind).ok()?,
+            entry: Entry::Mid,
+        })
+    }
+
+    /// Why `kind` has no default on this chain; `None` when it has one and
+    /// every contract of it is listed.
+    pub fn template_reason(&self, kind: TemplateKind) -> Option<String> {
+        match self.default_template(kind) {
+            Err(e) => Some(e.to_string()),
+            Ok(template) => template.build(&self.chain).err().map(|e| e.to_string()),
+        }
+    }
+
+    /// `kind` with its defaults on this chain, its σ lines drawn on the
+    /// fixture's stated vol, rate and carry.
+    pub fn default_template(&self, kind: TemplateKind) -> Result<Template, DefaultError> {
+        crate::templates::default_template(&self.chain, kind, |_| Some(self.market))
     }
 }
 
@@ -128,28 +156,6 @@ fn test_fixture() -> Fixture {
             },
             // F2: entered for an 8.00 debit.
             entry: Entry::Cost(money(80_000)),
-        },
-        Preset {
-            id: "strangle",
-            label: "Short strangle",
-            template: Template::Strangle {
-                expiry,
-                put: strike(95),
-                call: strike(105),
-                direction: Direction::Short,
-            },
-            entry: Entry::Mid,
-        },
-        Preset {
-            id: "bull_call",
-            label: "Bull call spread",
-            template: Template::Vertical {
-                expiry,
-                right: Right::Call,
-                long: strike(100),
-                short: strike(105),
-            },
-            entry: Entry::Mid,
         },
     ];
     Fixture {

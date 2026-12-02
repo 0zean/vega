@@ -18,6 +18,7 @@ pub mod payload;
 pub mod rates;
 pub mod secrets;
 pub mod store;
+pub mod templates;
 pub mod trading;
 
 use std::time::Duration;

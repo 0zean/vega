@@ -6,6 +6,7 @@ import {
   type HedgeView,
   LIVE_CONFIRMATION,
   type ModelRequest,
+  type TemplateView,
   type TradeRequest,
 } from "./bindings";
 import { addLeg, analysisSource, type Draft, EMPTY_DRAFT, sameSource } from "./chain/rows";
@@ -31,7 +32,7 @@ export const OFFLINE_ORDERS =
 export const CHAIN_EVERY_MS = 30_000;
 
 /** A chain as last loaded: the moment its quotes describe, and when it came. */
-type ChainStamp = { asOf: string; at: number; spot: number };
+type ChainStamp = { asOf: string; at: number; spot: number; templates: TemplateView[] };
 
 /** What the chart says while a live symbol has no legs yet. */
 export const NO_LEGS = "No legs yet. Open Chain and add legs from it.";
@@ -65,6 +66,8 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [chains, setChains] = useState<Record<string, ChainStamp>>({});
   // The live underlying on screen; null while an offline fixture is.
   const [liveSymbol, setLiveSymbol] = useState<string | null>(null);
+  // The template whose legs are on the live chain, until they are edited.
+  const [liveTemplate, setLiveTemplate] = useState<string | null>(null);
   // Why the symbol last entered could not be loaded, and whether one is
   // being loaded now.
   const [symbolProblem, setSymbolProblem] = useState<string | null>(null);
@@ -81,6 +84,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
 
   const clearDraft = useCallback(() => {
     setDraft(EMPTY_DRAFT);
+    setLiveTemplate(null);
     setDays(0);
   }, []);
   // Another underlying starts again: no legs, no ticket, no explorer, today.
@@ -101,21 +105,17 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         setLiveSymbol(c.underlying);
       }
       setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
+      // Legs changed by hand are no longer the template's.
+      setLiveTemplate(null);
       setDays(0);
     },
     [liveSymbol, startAgain],
   );
-  // Picking a template leaves the live chain for the fixture's strategy.
-  const onPreset = useCallback(
-    (id: string) => {
-      setPreset(id);
-      if (liveSymbol !== null) {
-        startAgain();
-        setLiveSymbol(null);
-      }
-    },
-    [liveSymbol, startAgain],
-  );
+  // Offline: one of the fixture's strategies or a template on its chain.
+  const onPreset = useCallback((id: string) => {
+    setPreset(id);
+    setDays(0);
+  }, []);
 
   // The account is independent of the chart: a failure here never blocks it.
   const loadAccount = useCallback(() => {
@@ -140,7 +140,12 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const noteChain = useCallback((chain: ChainView) => {
     setChains((held) => ({
       ...held,
-      [chain.underlying]: { asOf: chain.asOf, at: Date.now(), spot: chain.spot },
+      [chain.underlying]: {
+        asOf: chain.asOf,
+        at: Date.now(),
+        spot: chain.spot,
+        templates: chain.templates,
+      },
     }));
   }, []);
 
@@ -278,6 +283,20 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     return () => clearInterval(timer);
   }, [liveUnderlying, reloadChain]);
   const chain = liveUnderlying ? (chains[liveUnderlying] ?? null) : null;
+  // On a live chain: a template's legs as the chain last loaded places
+  // them, replacing whatever legs were there. They are analysed as any
+  // live legs are, entered at mid.
+  const liveTemplates = chain?.templates ?? null;
+  const onTemplate = useCallback(
+    (id: string) => {
+      const picked = liveTemplates?.find((t) => t.id === id);
+      if (!picked || picked.reason !== null || liveSymbol === null) return;
+      setDraft({ underlying: liveSymbol, legs: picked.legs });
+      setLiveTemplate(id);
+      setDays(0);
+    },
+    [liveTemplates, liveSymbol],
+  );
   // The moment the live chain's quotes describe: when it moves, the shell
   // holds a new chain and the analysis is asked for again.
   const chainAsOf = chain?.asOf ?? null;
@@ -394,6 +413,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         preset={preset}
         view={view}
         onPreset={onPreset}
+        liveTemplates={liveSymbol !== null ? (liveTemplates ?? []) : null}
+        liveTemplate={liveTemplate}
+        onTemplate={onTemplate}
         draft={draft}
         onClearDraft={clearDraft}
         onReview={

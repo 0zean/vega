@@ -14,7 +14,12 @@ use vega_desktop::payload::{self, PayloadError};
 #[tokio::test]
 async fn m0_15_handlers_return_the_use_case_results() {
     let shell = fixture_shell();
-    for preset in ["iron_condor", "straddle", "strangle", "bull_call"] {
+    for preset in [
+        "iron_condor",
+        "straddle",
+        "template_strangle",
+        "template_vertical",
+    ] {
         let request = request(preset);
         let bytes = commands::analyze(&shell, &request).await.unwrap();
         let (view, curves): (AnalysisView, _) = payload::decode_message(&bytes).unwrap();
@@ -99,7 +104,20 @@ fn m0_15_load_fixture_lists_presets() {
     assert_eq!(view.as_of, "2026-11-18T21:00:00Z");
     assert_eq!(view.as_of_date, "2026-11-18");
     let ids: Vec<&str> = view.presets.iter().map(|p| p.id.as_str()).collect();
-    assert_eq!(ids, ["iron_condor", "straddle", "strangle", "bull_call"]);
+    // The fixture's own two, then the six templates (M9-02).
+    assert_eq!(
+        ids,
+        [
+            "iron_condor",
+            "straddle",
+            "template_straddle",
+            "template_strangle",
+            "template_vertical",
+            "template_iron_condor",
+            "template_calendar",
+            "template_calendar_back_ratio",
+        ]
+    );
 
     assert_eq!(
         commands::load_fixture(&shell, "nope"),

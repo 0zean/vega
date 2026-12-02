@@ -23,7 +23,7 @@ const UVXY: FixtureView = {
   spot: 23.41,
   asOf: "2026-11-27T21:00:00Z",
   asOfDate: "2026-11-27",
-  presets: [{ id: "calendar_back_ratio", label: "Calendar back ratio 2:3" }],
+  presets: [{ id: "calendar_back_ratio", label: "Calendar back ratio 2:3", template: false, reason: null }],
 };
 
 const ACCOUNT: AccountView = { environment: "paper", balances: null, liveTrading: false };

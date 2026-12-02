@@ -21,7 +21,7 @@ const FIXTURE: FixtureView = {
   spot: 100,
   asOf: "2026-11-18T21:00:00Z",
   asOfDate: "2026-11-18",
-  presets: [{ id: "iron_condor", label: "Iron condor" }],
+  presets: [{ id: "iron_condor", label: "Iron condor", template: false, reason: null }],
 };
 
 const ACCOUNT: AccountView = { environment: "paper", balances: null, liveTrading: false };
@@ -108,6 +108,7 @@ function bigChain(expiries: number, strikes: number): ChainView {
         }),
       };
     }),
+    templates: [],
     nonstandard: [],
   };
 }
@@ -295,8 +296,9 @@ describe("chain drawer", () => {
     expect((screen.getByLabelText("Template") as HTMLSelectElement).value).toBe("live");
     expect(stat("entryCost").textContent).toContain("101.50");
 
-    // A template goes back to the fixture and leaves the live legs.
-    fireEvent.change(screen.getByLabelText("Template"), { target: { value: "iron_condor" } });
+    // The Offline picker goes back to the fixture and leaves the live legs
+    // (since M9-01; on a live chain the template picker lists templates).
+    fireEvent.change(within(bar).getByLabelText("Offline"), { target: { value: "test" } });
     await waitFor(() => expect(chipTexts("Legs")).toHaveLength(4));
     expect(analyses.at(-1)?.source).toEqual({ kind: "fixture", fixture: "test", preset: "iron_condor" });
     expect(screen.queryByRole("list", { name: "Live legs" })).toBeNull();

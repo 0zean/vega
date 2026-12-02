@@ -45,7 +45,7 @@ function fixture(id: string): FixtureView {
         spot: 23.41,
         asOf: "2026-11-27T21:00:00Z",
         asOfDate: "2026-11-27",
-        presets: [{ id: "calendar_back_ratio", label: "Calendar back ratio 2:3" }],
+        presets: [{ id: "calendar_back_ratio", label: "Calendar back ratio 2:3", template: false, reason: null }],
       }
     : {
         id,
@@ -54,7 +54,7 @@ function fixture(id: string): FixtureView {
         spot: 100,
         asOf: "2026-11-18T21:00:00Z",
         asOfDate: "2026-11-18",
-        presets: [{ id: "iron_condor", label: "Iron condor" }],
+        presets: [{ id: "iron_condor", label: "Iron condor", template: false, reason: null }],
       };
 }
 

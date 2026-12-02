@@ -309,6 +309,9 @@ pub async fn load_chain<K: Clock, A: LiveChainSource>(
     let rates = shell.rates().baseline();
     let figures = shell.live_baseline(&underlying, &chain.snapshot);
     let mut view = ChainView::of(&chain, &figures, rates);
+    view.templates = crate::templates::views(&chain.snapshot, |expiry| {
+        live_market(shell, &underlying, &chain.snapshot, expiry).ok()
+    });
     view.iv_standing = shell.archive.get().and_then(|archive| {
         let series = archive
             .lock()
@@ -480,14 +483,39 @@ fn resolve_live<K: Clock, A>(
         });
     }
     let model_of_chain = shell.market_model(&underlying, &chain)?;
-    let carry_yield = model_of_chain
+    let market = live_market(shell, &underlying, &chain, expiry)?;
+    Ok(Resolved {
+        request: AnalysisRequest {
+            strategy,
+            entry: Entry::Mid,
+            market,
+            stale_after: STALE_AFTER,
+            evaluate_on: evaluate_on(chain.as_of(), days),
+            model,
+            market_model: Some(model_of_chain),
+            history: None,
+        },
+        live_chain: Some(chain),
+    })
+}
+
+/// The parameters a live chain's L0 distribution and grid are drawn with at
+/// `expiry`: its ATM vol and implied carry on the chain's market model, and
+/// the rate table's rate to it.
+pub fn live_market<K: Clock, A>(
+    shell: &Shell<K, A>,
+    underlying: &Symbol,
+    chain: &Arc<ChainSnapshot>,
+    expiry: vega_domain::Expiry,
+) -> Result<MarketParams, IpcError> {
+    let carry_yield = shell
+        .market_model(underlying, chain)?
         .expiries()
         .iter()
         .find(|e| e.expiry == expiry)
         .and_then(|e| e.carry_yield.value().copied())
         .unwrap_or(0.0);
-
-    let figures = shell.live_baseline(&underlying, &chain);
+    let figures = shell.live_baseline(underlying, chain);
     let atm = figures
         .expiries
         .iter()
@@ -503,22 +531,10 @@ fn resolve_live<K: Clock, A>(
             )));
         }
     };
-    Ok(Resolved {
-        request: AnalysisRequest {
-            strategy,
-            entry: Entry::Mid,
-            market: MarketParams {
-                vol,
-                rate: shell.rates().rate_to(expiry, market_date(chain.as_of())),
-                carry_yield,
-            },
-            stale_after: STALE_AFTER,
-            evaluate_on: evaluate_on(chain.as_of(), days),
-            model,
-            market_model: Some(model_of_chain),
-            history: None,
-        },
-        live_chain: Some(chain),
+    Ok(MarketParams {
+        vol,
+        rate: shell.rates().rate_to(expiry, market_date(chain.as_of())),
+        carry_yield,
     })
 }
 

@@ -107,6 +107,139 @@
       ]
     }
   ],
+  "templates": [
+    {
+      "id": "template_straddle",
+      "label": "Straddle",
+      "legs": [
+        {
+          "symbol": "UVXY261218C00025000",
+          "leg": {
+            "quantity": 1,
+            "expiry": "2026-12-18",
+            "strike": 25.0,
+            "right": "call"
+          }
+        },
+        {
+          "symbol": "UVXY261218P00025000",
+          "leg": {
+            "quantity": 1,
+            "expiry": "2026-12-18",
+            "strike": 25.0,
+            "right": "put"
+          }
+        }
+      ],
+      "reason": null
+    },
+    {
+      "id": "template_strangle",
+      "label": "Strangle",
+      "legs": [
+        {
+          "symbol": "UVXY261218P00020000",
+          "leg": {
+            "quantity": -1,
+            "expiry": "2026-12-18",
+            "strike": 20.0,
+            "right": "put"
+          }
+        },
+        {
+          "symbol": "UVXY261218C00030000",
+          "leg": {
+            "quantity": -1,
+            "expiry": "2026-12-18",
+            "strike": 30.0,
+            "right": "call"
+          }
+        }
+      ],
+      "reason": null
+    },
+    {
+      "id": "template_vertical",
+      "label": "Vertical",
+      "legs": [
+        {
+          "symbol": "UVXY261218C00025000",
+          "leg": {
+            "quantity": 1,
+            "expiry": "2026-12-18",
+            "strike": 25.0,
+            "right": "call"
+          }
+        },
+        {
+          "symbol": "UVXY261218C00030000",
+          "leg": {
+            "quantity": -1,
+            "expiry": "2026-12-18",
+            "strike": 30.0,
+            "right": "call"
+          }
+        }
+      ],
+      "reason": null
+    },
+    {
+      "id": "template_iron_condor",
+      "label": "Iron condor",
+      "legs": [],
+      "reason": "2026-12-18 lists no put below the short put"
+    },
+    {
+      "id": "template_calendar",
+      "label": "Calendar",
+      "legs": [
+        {
+          "symbol": "UVXY261218C00025000",
+          "leg": {
+            "quantity": -1,
+            "expiry": "2026-12-18",
+            "strike": 25.0,
+            "right": "call"
+          }
+        },
+        {
+          "symbol": "UVXY270115C00025000",
+          "leg": {
+            "quantity": 1,
+            "expiry": "2027-01-15",
+            "strike": 25.0,
+            "right": "call"
+          }
+        }
+      ],
+      "reason": null
+    },
+    {
+      "id": "template_calendar_back_ratio",
+      "label": "Calendar back ratio",
+      "legs": [
+        {
+          "symbol": "UVXY261218C00025000",
+          "leg": {
+            "quantity": -2,
+            "expiry": "2026-12-18",
+            "strike": 25.0,
+            "right": "call"
+          }
+        },
+        {
+          "symbol": "UVXY270115C00030000",
+          "leg": {
+            "quantity": 3,
+            "expiry": "2027-01-15",
+            "strike": 30.0,
+            "right": "call"
+          }
+        }
+      ],
+      "reason": null
+    }
+  ],
   "nonstandard": [
     {
       "symbol": "UVXY1261218C00025000",

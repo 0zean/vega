@@ -4,6 +4,7 @@ import type {
   DynamicsRequest,
   FixtureView,
   ModelRequest,
+  TemplateView,
 } from "../bindings";
 import { type FormEvent, useEffect, useState } from "react";
 import type { Draft } from "../chain/rows";
@@ -204,12 +205,31 @@ function DraftLegs({ draft, onClear }: { draft: Draft; onClear: () => void }) {
 /** The template picker's entry while live legs are analysed. */
 const LIVE = "live";
 
-/** Template picker, one chip per leg, and any legs added from the chain. */
+/** A template's entry: its name, and why it cannot be picked if it cannot. */
+function templateOption(id: string, label: string, reason: string | null) {
+  return (
+    <option key={id} value={id} disabled={reason !== null} title={reason ?? undefined}>
+      {reason === null ? label : `${label} (${reason})`}
+    </option>
+  );
+}
+
+/**
+ * Template picker, one chip per leg, and any legs added from the chain.
+ *
+ * Offline it lists the fixture's own strategies, with their stated entries,
+ * and the six templates on the fixture's chain. On a live chain it lists the
+ * six templates on that chain. A template with no default there is listed,
+ * disabled, with the reason.
+ */
 export function StrategyBar({
   fixture,
   preset,
   view,
   onPreset,
+  liveTemplates = null,
+  liveTemplate = null,
+  onTemplate,
   draft,
   onClearDraft,
   onReview,
@@ -219,6 +239,11 @@ export function StrategyBar({
   preset: string;
   view: AnalysisView | null;
   onPreset: (id: string) => void;
+  /** The templates on the live chain on screen; null while a fixture is. */
+  liveTemplates?: TemplateView[] | null;
+  /** The live template whose legs are on screen, until they are edited. */
+  liveTemplate?: string | null;
+  onTemplate?: (id: string) => void;
   draft: Draft;
   onClearDraft: () => void;
   /** Opens the order ticket; absent where orders cannot be sent. */
@@ -228,22 +253,39 @@ export function StrategyBar({
 }) {
   return (
     <div className="strategy-bar">
-      <select
-        aria-label="Template"
-        value={draft.legs.length > 0 ? LIVE : preset}
-        onChange={(e) => onPreset(e.target.value)}
-      >
-        {draft.legs.length > 0 && (
-          <option value={LIVE} disabled>
-            Live legs
-          </option>
-        )}
-        {fixture.presets.map((p) => (
-          <option key={p.id} value={p.id}>
-            {p.label}
-          </option>
-        ))}
-      </select>
+      {liveTemplates !== null ? (
+        <select
+          aria-label="Template"
+          value={liveTemplate ?? LIVE}
+          onChange={(e) => onTemplate?.(e.target.value)}
+        >
+          {liveTemplate === null && (
+            <option value={LIVE} disabled>
+              {draft.legs.length > 0 ? "Live legs" : "Template…"}
+            </option>
+          )}
+          <optgroup label="Templates">
+            {liveTemplates.map((t) => templateOption(t.id, t.label, t.reason))}
+          </optgroup>
+        </select>
+      ) : (
+        <select aria-label="Template" value={preset} onChange={(e) => onPreset(e.target.value)}>
+          <optgroup label={`${fixture.underlying} fixture`}>
+            {fixture.presets
+              .filter((p) => !p.template)
+              .map((p) => (
+                <option key={p.id} value={p.id}>
+                  {p.label}
+                </option>
+              ))}
+          </optgroup>
+          <optgroup label="Templates">
+            {fixture.presets
+              .filter((p) => p.template)
+              .map((p) => templateOption(p.id, p.label, p.reason))}
+          </optgroup>
+        </select>
+      )}
       <ul className="legs" aria-label="Legs">
         {(view?.legs ?? []).map((leg) => {
           const label = legLabel(leg);

@@ -196,6 +196,33 @@ pub struct LegRequest {
 pub struct PresetView {
     pub id: String,
     pub label: String,
+    /// One of the six templates, placed by its defaults on this chain and
+    /// entered at mid; false for the fixture's own strategy with its
+    /// stated entry.
+    pub template: bool,
+    /// Why this template has no default on this chain; null when it has.
+    pub reason: Option<String>,
+}
+
+/// One leg of a template on a live chain, as the chain drawer would add it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateLegView {
+    /// The OCC symbol.
+    pub symbol: String,
+    pub leg: LegView,
+}
+
+/// A template with its defaults on a live chain.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TemplateView {
+    pub id: String,
+    pub label: String,
+    /// Empty when the template has no default on this chain.
+    pub legs: Vec<TemplateLegView>,
+    /// Why not; null when it has.
+    pub reason: Option<String>,
 }
 
 /// An offline market the symbol bar can switch to.
@@ -243,7 +270,19 @@ impl FixtureView {
                 .map(|p| PresetView {
                     id: p.id.to_string(),
                     label: p.label.to_string(),
+                    template: false,
+                    reason: None,
                 })
+                .chain(
+                    vega_analytics::templates::TemplateKind::ALL
+                        .into_iter()
+                        .map(|kind| PresetView {
+                            id: kind.id().to_string(),
+                            label: kind.label().to_string(),
+                            template: true,
+                            reason: fixture.template_reason(kind),
+                        }),
+                )
                 .collect(),
         }
     }
@@ -1155,6 +1194,9 @@ pub struct ChainView {
     pub assumed_rate: f64,
     /// Standard contracts only, expiries ascending.
     pub expiries: Vec<ExpiryView>,
+    /// The six templates with their defaults on this chain, in the
+    /// picker's order.
+    pub templates: Vec<TemplateView>,
     /// Adjusted series, flagged by being here; empty unless asked for.
     pub nonstandard: Vec<NonstandardView>,
 }
@@ -1232,6 +1274,7 @@ impl ChainView {
                     ),
                 })
                 .collect(),
+            templates: Vec::new(),
             nonstandard: chain.nonstandard.iter().map(NonstandardView::of).collect(),
         }
     }

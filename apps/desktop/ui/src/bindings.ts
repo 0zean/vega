@@ -66,7 +66,17 @@ expiry: string, points: number, };
 /**
  * A strategy the UI can offer on a fixture.
  */
-export type PresetView = { id: string, label: string, };
+export type PresetView = { id: string, label: string, 
+/**
+ * One of the six templates, placed by its defaults on this chain and
+ * entered at mid; false for the fixture's own strategy with its
+ * stated entry.
+ */
+template: boolean, 
+/**
+ * Why this template has no default on this chain; null when it has.
+ */
+reason: string | null, };
 
 /**
  * An offline market the symbol bar can switch to.
@@ -463,6 +473,28 @@ symbol: string,
 expiry: string, strike: number, right: RightView, bid: number, ask: number, };
 
 /**
+ * One leg of a template on a live chain, as the chain drawer would add it.
+ */
+export type TemplateLegView = { 
+/**
+ * The OCC symbol.
+ */
+symbol: string, leg: LegView, };
+
+/**
+ * A template with its defaults on a live chain.
+ */
+export type TemplateView = { id: string, label: string, 
+/**
+ * Empty when the template has no default on this chain.
+ */
+legs: Array<TemplateLegView>, 
+/**
+ * Why not; null when it has.
+ */
+reason: string | null, };
+
+/**
  * A live chain as the chain drawer shows it.
  */
 export type ChainView = { underlying: string, spot: number, 
@@ -488,6 +520,11 @@ assumedRate: number,
  * Standard contracts only, expiries ascending.
  */
 expiries: Array<ExpiryView>, 
+/**
+ * The six templates with their defaults on this chain, in the
+ * picker's order.
+ */
+templates: Array<TemplateView>, 
 /**
  * Adjusted series, flagged by being here; empty unless asked for.
  */
