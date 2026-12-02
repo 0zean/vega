@@ -5,7 +5,7 @@ import type {
   FixtureView,
   ModelRequest,
 } from "../bindings";
-import { useEffect, useState } from "react";
+import { type FormEvent, useEffect, useState } from "react";
 import type { Draft } from "../chain/rows";
 import { legLabel } from "./stats";
 
@@ -43,44 +43,107 @@ function ChainAge({ loadedAt }: { loadedAt: number }) {
   );
 }
 
-/** Underlying, price, where the data comes from, and the drawers. */
+/** Why no symbol can be typed when the account has no keys. */
+export const NO_KEYS =
+  "No API keys are saved, so no live chain can be loaded. The offline fixtures still work.";
+
+/** The live chain on screen, as last loaded. */
+export interface LiveSymbol {
+  underlying: string;
+  spot: number;
+  /** RFC 3339, UTC: the latest moment any quote describes. */
+  asOf: string;
+}
+
+/**
+ * Underlying, price, where the data comes from, and the drawers. A symbol
+ * typed here and entered loads its live chain; the synthetic fixtures are
+ * under "Offline".
+ */
 export function SymbolBar({
   fixture,
   live,
   loadedAt = null,
+  noKeys = false,
+  problem = null,
+  loading = false,
   chainOpen,
   onChain,
   onFixture,
+  onSymbol,
 }: {
-  /** When the live chain analysed was last loaded, on this machine's clock. */
+  /** When the live chain shown was last loaded, on this machine's clock. */
   loadedAt?: number | null;
   fixture: FixtureView;
-  /** The analysis shown, when it is of live legs. */
-  live: AnalysisView | null;
+  /** The live chain on screen; null while a fixture is. */
+  live: LiveSymbol | null;
+  /** The account has no keys: no live chain can be asked for. */
+  noKeys?: boolean;
+  /** Why the symbol last entered could not be loaded. */
+  problem?: string | null;
+  /** A symbol has been entered and its chain has not arrived yet. */
+  loading?: boolean;
   chainOpen: boolean;
   onChain: () => void;
   onFixture: (id: string) => void;
+  /** Asks for a symbol's live chain; absent where there is no way to. */
+  onSymbol?: (symbol: string) => void;
 }) {
-  const asOf = live?.assumptions.asOf ?? "";
+  const asOf = live?.asOf ?? "";
+  const [typed, setTyped] = useState("");
+  // Once a symbol is on screen the box is free for the next one.
+  const shown = live?.underlying ?? null;
+  const [seen, setSeen] = useState(shown);
+  if (seen !== shown) {
+    setSeen(shown);
+    setTyped("");
+  }
+  const submit = (e: FormEvent) => {
+    e.preventDefault();
+    const symbol = typed.trim().toUpperCase();
+    if (symbol && onSymbol) onSymbol(symbol);
+  };
   return (
     <header className="symbol-bar">
-      {live || fixture.fixtures.length < 2 ? (
-        <span className="symbol">
-          {live ? live.underlying : fixture.underlying}
-        </span>
-      ) : (
-        <select
-          className="symbol"
-          aria-label="Underlying"
-          value={fixture.id}
-          onChange={(e) => onFixture(e.target.value)}
-        >
+      <span className="symbol">{live ? live.underlying : fixture.underlying}</span>
+      <form className="symbol-entry" onSubmit={submit}>
+        <input
+          aria-label="Symbol"
+          placeholder="Symbol"
+          size={7}
+          spellCheck={false}
+          autoCapitalize="characters"
+          value={typed}
+          disabled={noKeys || !onSymbol}
+          title={noKeys ? NO_KEYS : "Type a symbol and press Enter to load its live chain"}
+          onChange={(e) => setTyped(e.target.value)}
+        />
+      </form>
+      <select
+        className="offline"
+        aria-label="Offline"
+        value={live ? "" : fixture.id}
+        onChange={(e) => e.target.value && onFixture(e.target.value)}
+      >
+        {live && <option value="">Offline…</option>}
+        <optgroup label="Offline">
           {fixture.fixtures.map((f) => (
             <option key={f.id} value={f.id}>
-              {f.underlying}
+              {f.underlying} · synthetic
             </option>
           ))}
-        </select>
+        </optgroup>
+      </select>
+      {noKeys && (
+        <span className="muted symbol-note" data-symbol="noKeys">
+          {NO_KEYS}
+        </span>
+      )}
+      {loading && <span className="muted">Loading…</span>}
+      {problem && (
+        <span role="alert" className="symbol-problem">
+          {problem}
+        </span>
       )}
       <span className="spot">
         {(live ? live.spot : fixture.spot).toFixed(2)}

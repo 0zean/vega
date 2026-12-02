@@ -31,7 +31,10 @@ export const OFFLINE_ORDERS =
 export const CHAIN_EVERY_MS = 30_000;
 
 /** A chain as last loaded: the moment its quotes describe, and when it came. */
-type ChainStamp = { asOf: string; at: number };
+type ChainStamp = { asOf: string; at: number; spot: number };
+
+/** What the chart says while a live symbol has no legs yet. */
+export const NO_LEGS = "No legs yet. Open Chain and add legs from it.";
 
 const HEDGE_COST = 0.002;
 const HEDGE_RISK_AVERSION = 0.001;
@@ -47,41 +50,71 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [fixture, setFixture] = useState<FixtureView | null>(null);
   const [preset, setPreset] = useState<string>("");
   const [days, setDays] = useState(0);
-  const [analysis, setAnalysis] = useState<DecodedAnalysis | null>(null);
+  const [analysisHeld, setAnalysis] = useState<DecodedAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [chainOpen, setChainOpen] = useState(false);
   const [ticketOpen, setTicketOpen] = useState(false);
   // An adjustment's trades pre-fill the ticket instead of opening the strategy.
   const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
-  const [hedge, setHedge] = useState<HedgeView | null>(null);
+  const [hedgeHeld, setHedge] = useState<HedgeView | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
   // The adjustment selected, by its label: a refreshed strip may reorder.
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   // Each live underlying's chain, as last loaded by anything on screen.
   const [chains, setChains] = useState<Record<string, ChainStamp>>({});
+  // The live underlying on screen; null while an offline fixture is.
+  const [liveSymbol, setLiveSymbol] = useState<string | null>(null);
+  // Why the symbol last entered could not be loaded, and whether one is
+  // being loaded now.
+  const [symbolProblem, setSymbolProblem] = useState<string | null>(null);
+  const [symbolLoading, setSymbolLoading] = useState(false);
+  const symbolAsked = useRef(0);
+  // Moves when the symbol bar changes the underlying, so an open drawer
+  // starts again on it.
+  const [drawerKey, setDrawerKey] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [model, setModel] = useState<ModelRequest>(DEFAULT_MODEL);
   // While a what-if is active: the horizon curve it is compared against.
   const [ghost, setGhost] = useState<Ghost | undefined>(undefined);
   const latest = useRef(0);
 
-  // Changing the live legs starts the date control again from today.
-  const onLeg = useCallback((c: LegClick) => {
-    setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
-    setDays(0);
-  }, []);
   const clearDraft = useCallback(() => {
     setDraft(EMPTY_DRAFT);
     setDays(0);
   }, []);
-  // Picking a template leaves the live legs for the fixture's strategy.
+  // Another underlying starts again: no legs, no ticket, no explorer, today.
+  const startAgain = useCallback(() => {
+    clearDraft();
+    setTicketOpen(false);
+    setTicketTrades(undefined);
+    setExplorerOpen(false);
+    setSelectedLabel(null);
+    setGhost(undefined);
+  }, [clearDraft]);
+  // Changing the live legs starts the date control again from today. A leg
+  // from another underlying's chain makes that the one on screen.
+  const onLeg = useCallback(
+    (c: LegClick) => {
+      if (c.underlying !== liveSymbol) {
+        startAgain();
+        setLiveSymbol(c.underlying);
+      }
+      setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
+      setDays(0);
+    },
+    [liveSymbol, startAgain],
+  );
+  // Picking a template leaves the live chain for the fixture's strategy.
   const onPreset = useCallback(
     (id: string) => {
       setPreset(id);
-      if (draft.legs.length > 0) clearDraft();
+      if (liveSymbol !== null) {
+        startAgain();
+        setLiveSymbol(null);
+      }
     },
-    [draft, clearDraft],
+    [liveSymbol, startAgain],
   );
 
   // The account is independent of the chart: a failure here never blocks it.
@@ -105,8 +138,37 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   );
 
   const noteChain = useCallback((chain: ChainView) => {
-    setChains((held) => ({ ...held, [chain.underlying]: { asOf: chain.asOf, at: Date.now() } }));
+    setChains((held) => ({
+      ...held,
+      [chain.underlying]: { asOf: chain.asOf, at: Date.now(), spot: chain.spot },
+    }));
   }, []);
+
+  // A symbol entered in the symbol bar: its live chain, or the reason
+  // there is none, in which case what is on screen stays.
+  const onSymbol = useCallback(
+    (symbol: string) => {
+      const id = ++symbolAsked.current;
+      setSymbolLoading(true);
+      setSymbolProblem(null);
+      ipc.loadChain({ underlying: symbol, includeNonstandard: false }).then(
+        (chain) => {
+          if (id !== symbolAsked.current) return;
+          setSymbolLoading(false);
+          noteChain(chain);
+          startAgain();
+          setLiveSymbol(chain.underlying);
+          setDrawerKey((k) => k + 1);
+        },
+        (e: unknown) => {
+          if (id !== symbolAsked.current) return;
+          setSymbolLoading(false);
+          setSymbolProblem(describe(e));
+        },
+      );
+    },
+    [ipc, noteChain, startAgain],
+  );
 
   const trading = ipc.trading;
   const onEnableLive = useMemo(
@@ -121,19 +183,31 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     [trading, loadAccount],
   );
 
-  // Another underlying starts again: its first preset, today, no what-if.
-  const onFixture = useCallback((id: string) => {
-    setFixtureId(id);
-    setPreset("");
-    setDays(0);
-    setGhost(undefined);
-  }, []);
+  // Another fixture starts again: its first preset, today, no what-if.
+  const onFixture = useCallback(
+    (id: string) => {
+      symbolAsked.current++;
+      setSymbolLoading(false);
+      setSymbolProblem(null);
+      startAgain();
+      setLiveSymbol(null);
+      setDrawerKey((k) => k + 1);
+      // The same fixture again keeps its preset: nothing reloads to pick one.
+      if (id !== fixtureId) {
+        setFixtureId(id);
+        setPreset("");
+      }
+    },
+    [startAgain, fixtureId],
+  );
 
   const onWhatIf = useCallback(() => {
     setGhost((active) =>
-      active || !analysis ? undefined : { grid: analysis.curves.grid, values: analysis.curves.horizon },
+      active || !analysisHeld
+        ? undefined
+        : { grid: analysisHeld.curves.grid, values: analysisHeld.curves.horizon },
     );
-  }, [analysis]);
+  }, [analysisHeld]);
 
   useEffect(() => {
     ipc.loadFixture(fixtureId).then(
@@ -147,8 +221,19 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     );
   }, [ipc, fixtureId]);
 
-  // Live legs, while there are any, replace the fixture's preset.
-  const source = useMemo(() => analysisSource(draft, fixture, preset), [draft, fixture, preset]);
+  // On a live symbol, its legs once there are any; offline, the fixture's
+  // preset.
+  const source = useMemo(
+    () =>
+      liveSymbol !== null && draft.legs.length === 0
+        ? null
+        : analysisSource(draft, fixture, preset),
+    [liveSymbol, draft, fixture, preset],
+  );
+  // With nothing to analyse, nothing analysed earlier is shown: not even
+  // for the one render before the answers held are cleared.
+  const analysis = source ? analysisHeld : null;
+  const hedge = source ? hedgeHeld : null;
 
   const request = useCallback(
     (source: AnalysisSource, days: number, model: ModelRequest) => {
@@ -173,7 +258,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // What a ticket calls to price from fresh quotes, and what the screen
   // calls every 30 seconds: the live chain of the strategy on screen,
   // loaded again.
-  const liveUnderlying = source?.kind === "live" ? source.underlying : null;
+  const liveUnderlying = liveSymbol;
   const reloadChain = useCallback(
     () =>
       liveUnderlying
@@ -198,7 +283,14 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const chainAsOf = chain?.asOf ?? null;
 
   useEffect(() => {
-    if (source) request(source, days, model);
+    if (source) {
+      request(source, days, model);
+    } else {
+      // Nothing to analyse: no chart, and no answer still on its way.
+      latest.current++;
+      setAnalysis(null);
+      setError(null);
+    }
   }, [source, days, model, request, chainAsOf]);
 
   // The hedge strip follows the strategy on screen: asked for on the same
@@ -283,8 +375,16 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       />
       <SymbolBar
         fixture={fixture}
-        live={view?.source.kind === "live" ? view : null}
+        live={
+          liveSymbol !== null && chain
+            ? { underlying: liveSymbol, spot: chain.spot, asOf: chain.asOf }
+            : null
+        }
         loadedAt={chain?.at ?? null}
+        noKeys={account.status === "loaded" && account.account.balances === null}
+        problem={symbolProblem}
+        loading={symbolLoading}
+        onSymbol={onSymbol}
         chainOpen={chainOpen}
         onChain={() => setChainOpen((o) => !o)}
         onFixture={onFixture}
@@ -323,6 +423,11 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
               {error}
             </p>
           )}
+          {liveSymbol !== null && !source && !error && (
+            <p className="muted no-legs" data-chart="noLegs">
+              {NO_LEGS}
+            </p>
+          )}
           <ChartPanel
             analysis={analysis}
             ghost={selection?.ghost ?? ghost}
@@ -340,7 +445,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         <StatsColumn view={view} />
       </div>
       {chainOpen && <ChainDrawer
+          key={drawerKey}
           ipc={ipc}
+          initialSymbol={liveSymbol ?? undefined}
           onLeg={onLeg}
           onLoaded={noteChain}
           onClose={() => setChainOpen(false)}

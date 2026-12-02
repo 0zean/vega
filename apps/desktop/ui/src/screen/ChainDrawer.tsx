@@ -64,14 +64,17 @@ export function ChainDrawer({
   onLeg,
   onClose,
   onLoaded,
+  initialSymbol = "UVXY",
 }: {
   ipc: Pick<Ipc, "loadChain">;
+  /** The underlying the drawer opens on. */
+  initialSymbol?: string;
   /** Told each chain as it arrives, so the screen can follow it. */
   onLoaded?: (chain: ChainView) => void;
   onLeg: (click: LegClick) => void;
   onClose: () => void;
 }) {
-  const [symbol, setSymbol] = useState("UVXY");
+  const [symbol, setSymbol] = useState(initialSymbol);
   const [includeAdjusted, setIncludeAdjusted] = useState(false);
   const [chain, setChain] = useState<ChainView | null>(null);
   const [error, setError] = useState<string | null>(null);
