@@ -363,6 +363,66 @@ pub struct AssumptionsView {
     /// The chain's own surface and carries, expiry by expiry; null when the
     /// analysis used the fixture's flat parameters.
     pub market: Option<Vec<ExpiryMarketView>>,
+    /// The risk-free rate table behind a live analysis; null for a fixture,
+    /// whose rate is its own.
+    pub rates: Option<RatesView>,
+}
+
+/// The rate the table gives at one expiry's tenor.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TenorRateView {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    /// Calendar days from the chain's date to the expiry.
+    pub days: u32,
+    /// Continuously compounded, as a fraction.
+    pub rate: f64,
+}
+
+/// The risk-free rates a live analysis used, and how far to trust them.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RatesView {
+    /// `YYYY-MM-DD`: the day the table says its rates are for.
+    pub as_of: String,
+    /// The rate at each of the strategy's expiries, earliest first.
+    pub tenors: Vec<TenorRateView>,
+    /// `assumed` when the built-in table stands in for yours, and
+    /// `stale_rates` when the table is more than 90 days old.
+    pub flags: Vec<String>,
+    /// Why the built-in table is in use; null when the rates are yours.
+    pub why_assumed: Option<String>,
+}
+
+impl RatesView {
+    /// `table` as `strategy` uses it on a chain read at `chain_as_of`,
+    /// judged for age at `now`.
+    pub fn of(
+        table: &crate::rates::RateTable,
+        strategy: &Strategy,
+        chain_as_of: vega_domain::Timestamp,
+        now: vega_domain::Timestamp,
+    ) -> Self {
+        let today = vega_domain::market_date(chain_as_of);
+        Self {
+            as_of: table.as_of.to_string(),
+            tenors: strategy
+                .expiries()
+                .iter()
+                .map(|&expiry| TenorRateView {
+                    expiry: expiry.to_string(),
+                    days: u32::try_from((expiry.date() - today).num_days()).unwrap_or(0),
+                    rate: table.rate_to(expiry, today),
+                })
+                .collect(),
+            flags: table.flags(now),
+            why_assumed: match &table.source {
+                crate::rates::Source::File => None,
+                crate::rates::Source::BuiltIn { why } => Some(why.clone()),
+            },
+        }
+    }
 }
 
 /// Position sensitivities in screen units.
@@ -562,6 +622,7 @@ impl AnalysisView {
                         })
                         .collect()
                 }),
+                rates: None,
             },
             computed_at: rfc3339(analysis.computed_at),
             entry_cost: analysis.entry_cost.as_f64(),

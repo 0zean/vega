@@ -10,7 +10,8 @@ use vega_analytics::baseline::{AtmIv, Baseline, ExpiryBaseline, Rates, baseline}
 use vega_app::ports::Clock;
 use vega_desktop::archive::{JobOutcome, due, run_due};
 use vega_desktop::codegen::fixture_broker;
-use vega_desktop::commands::{LIVE_RATES, STALE_AFTER, Shell};
+use vega_desktop::commands::{STALE_AFTER, Shell};
+use vega_desktop::rates::RateTable;
 use vega_desktop::store::{Archive, Archived, SCHEMA_VERSION, StoreError};
 use vega_domain::{
     ChainEntry, ChainSnapshot, Environment, NaiveDate, Stat, Symbol, TimeDelta, Timestamp,
@@ -405,10 +406,11 @@ fn m1_08_figures_for_another_chain_are_refused() {
     let db = temp_db();
     let mut archive = Archive::open(&db.path).unwrap();
     let chain = uvxy_chain().snapshot;
-    let mut figures = baseline(&chain, LIVE_RATES, STALE_AFTER);
+    let rates = RateTable::built_in("a test").baseline();
+    let mut figures = baseline(&chain, rates, STALE_AFTER);
     figures.expiries.pop();
     assert!(matches!(
-        archive.archive(&chain, &figures, LIVE_RATES),
+        archive.archive(&chain, &figures, rates),
         Err(StoreError::FiguresMismatch)
     ));
     assert_eq!(counts(&db.path), [0, 0, 0, 0]);

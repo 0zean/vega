@@ -4,6 +4,7 @@ import { formatSigned } from "../format";
 import {
   greeksTable,
   marketLine,
+  ratesLine,
   scoreboardRows,
   scoredFrom,
   statGroups,
@@ -17,6 +18,7 @@ function assumptionsLine(view: AnalysisView): string {
     a.pricer,
     `σ ${(a.vol * 100).toFixed(0)}%`,
     ...marketLine(view),
+    ...ratesLine(view),
     `as of ${view.assumptions.asOf.replace("T", " ").replace("Z", " UTC")}`,
   ].join(" · ");
 }

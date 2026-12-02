@@ -6,9 +6,10 @@
 use vega_analytics::baseline::baseline;
 use vega_app::analysis::{Entry, analyze};
 use vega_desktop::codegen::{LIVE_LEGS, chain_request, live_request, live_shell};
-use vega_desktop::commands::{self, LIVE_RATES, STALE_AFTER};
+use vega_desktop::commands::{self, STALE_AFTER};
 use vega_desktop::dto::{AnalysisSource, AnalysisView, IpcError, LegRequest};
 use vega_desktop::payload;
+use vega_desktop::rates::RateTable;
 use vega_domain::Symbol;
 
 fn uvxy() -> Symbol {
@@ -47,10 +48,12 @@ async fn m1_12_live_legs_are_analysed_at_mid_on_the_chain_last_loaded() {
     ));
     assert_eq!(resolved.request.entry, Entry::Mid);
     let expected = analyze(&resolved.request, &chain, chain.as_of()).unwrap();
-    assert_eq!(
-        view,
-        AnalysisView::of(&expected, &resolved.request.strategy, &request)
-    );
+    // A live view also says which rate table it used (M8-01); the rest is
+    // the analysis as the app layer computes it.
+    let mut wanted = AnalysisView::of(&expected, &resolved.request.strategy, &request);
+    assert!(view.assumptions.rates.is_some());
+    wanted.assumptions.rates = view.assumptions.rates.clone();
+    assert_eq!(view, wanted);
     assert_eq!(curves[0], expected.grid);
     assert_eq!(curves[1], expected.evaluated.pnl);
 
@@ -135,7 +138,8 @@ async fn m1_12_assumptions_carry_the_chain_time_and_its_atm_vol() {
     let (view, _): (AnalysisView, Vec<Vec<f64>>) = payload::decode_message(&bytes).unwrap();
 
     let chain = shell.live().latest(&uvxy()).unwrap();
-    let figures = baseline(&chain, LIVE_RATES, STALE_AFTER);
+    let rates = RateTable::built_in("a test").baseline();
+    let figures = baseline(&chain, rates, STALE_AFTER);
     let dec18 = figures.expiries[0].atm_iv.value().unwrap().vol;
     assert_eq!(view.assumptions.vol, dec18, "Dec 18's ATM IV, exactly");
     assert_eq!(
@@ -144,7 +148,7 @@ async fn m1_12_assumptions_carry_the_chain_time_and_its_atm_vol() {
         "the vol the drawer shows"
     );
     assert_eq!(view.assumptions.as_of, chain_view.as_of);
-    assert_eq!(view.assumptions.rate, LIVE_RATES.rate);
+    assert_eq!(view.assumptions.rate, rates.rate);
     // Since M2-12 the carry is Dec 18's implied carry, not an assumed zero.
     let market = view
         .assumptions

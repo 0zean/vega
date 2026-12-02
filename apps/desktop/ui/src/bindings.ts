@@ -132,6 +132,45 @@ quality: string,
 carryYield: number, carryAssumed: boolean, };
 
 /**
+ * The rate the table gives at one expiry's tenor.
+ */
+export type TenorRateView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, 
+/**
+ * Calendar days from the chain's date to the expiry.
+ */
+days: number, 
+/**
+ * Continuously compounded, as a fraction.
+ */
+rate: number, };
+
+/**
+ * The risk-free rates a live analysis used, and how far to trust them.
+ */
+export type RatesView = { 
+/**
+ * `YYYY-MM-DD`: the day the table says its rates are for.
+ */
+asOf: string, 
+/**
+ * The rate at each of the strategy's expiries, earliest first.
+ */
+tenors: Array<TenorRateView>, 
+/**
+ * `assumed` when the built-in table stands in for yours, and
+ * `stale_rates` when the table is more than 90 days old.
+ */
+flags: Array<string>, 
+/**
+ * Why the built-in table is in use; null when the rates are yours.
+ */
+whyAssumed: string | null, };
+
+/**
  * The model choices behind every number.
  */
 export type AssumptionsView = { distribution: string, volDynamics: string, pricer: string, asOf: string, vol: number, rate: number, carryYield: number, 
@@ -139,7 +178,12 @@ export type AssumptionsView = { distribution: string, volDynamics: string, price
  * The chain's own surface and carries, expiry by expiry; null when the
  * analysis used the fixture's flat parameters.
  */
-market: Array<ExpiryMarketView> | null, };
+market: Array<ExpiryMarketView> | null, 
+/**
+ * The risk-free rate table behind a live analysis; null for a fixture,
+ * whose rate is its own.
+ */
+rates: RatesView | null, };
 
 /**
  * Position sensitivities in screen units.

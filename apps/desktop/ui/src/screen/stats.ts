@@ -217,6 +217,26 @@ export function marketLine(view: AnalysisView): string[] {
   return [`eSSVI surface: ${surface}`, `carry ${carry}`];
 }
 
+/**
+ * The risk-free rate at each expiry, with the date of the table it comes
+ * from and whether to doubt it: `assumed` when the built-in table stands in
+ * for yours, `stale` when the table is more than 90 days old. Empty for a
+ * fixture, whose rate is its own.
+ */
+export function ratesLine(view: AnalysisView): string[] {
+  const rates = view.assumptions.rates;
+  if (!rates || rates.tenors.length === 0) return [];
+  const each = rates.tenors
+    .map((t) => `${shortDate(t.expiry)} ${(t.rate * 100).toFixed(2)}%`)
+    .join(", ");
+  const doubts = [
+    rates.flags.includes("assumed") ? "assumed" : null,
+    rates.flags.includes("stale_rates") ? "stale" : null,
+  ].filter((d) => d !== null);
+  const table = [`table of ${rates.asOf}`, ...doubts].join(", ");
+  return [`rate ${each} (${table})`];
+}
+
 const MONTHS = [
   "Jan",
   "Feb",

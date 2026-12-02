@@ -13,12 +13,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveTime, Weekday};
-use vega_analytics::baseline::{Baseline, baseline};
+use vega_analytics::baseline::{Baseline, Rates, baseline};
 use vega_app::chain::Series;
 use vega_app::ports::{Clock, LiveChainSource};
 use vega_domain::{ChainSnapshot, NaiveDate, Symbol, Timestamp, market_date};
 
-use crate::commands::{LIVE_RATES, STALE_AFTER, Shell};
+use crate::commands::{STALE_AFTER, Shell};
 use crate::store::{Archive, Archived, StoreError};
 
 /// Underlyings archived every day, until a settings screen chooses them.
@@ -110,11 +110,13 @@ pub async fn run_due<K: Clock, A: LiveChainSource>(
                 continue;
             }
         };
-        let figures = baseline(&chain.snapshot, LIVE_RATES, STALE_AFTER);
+        let rates = shell.rates().baseline();
+        let figures = baseline(&chain.snapshot, rates, STALE_AFTER);
         let result = store_run(
             &mut lock(),
             &chain.snapshot,
             &figures,
+            rates,
             &underlying,
             day,
             now,
@@ -145,11 +147,12 @@ fn store_run(
     archive: &mut Archive,
     chain: &ChainSnapshot,
     figures: &Baseline,
+    rates: Rates,
     underlying: &Symbol,
     day: NaiveDate,
     now: Timestamp,
 ) -> Result<Archived, StoreError> {
-    let archived = archive.archive(chain, figures, LIVE_RATES)?;
+    let archived = archive.archive(chain, figures, rates)?;
     archive.record_run(underlying, day, now, archived)?;
     Ok(archived)
 }

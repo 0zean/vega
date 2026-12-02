@@ -4,10 +4,9 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vega_analytics::baseline::{Baseline, Rates, baseline};
+use vega_analytics::baseline::{Baseline, baseline};
 use vega_analytics::iv_history::iv_standing;
 use vega_analytics::market::MarketModel;
-use vega_analytics::multi_expiry::RateCurve;
 
 use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice};
 use vega_app::chain::{ChainListing, LiveChains, Series};
@@ -22,24 +21,18 @@ use vega_domain::{
 
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
-    ChainView, FixtureView, IpcError, IvStandingView, LegRequest, ScoreboardView,
+    ChainView, FixtureView, IpcError, IvStandingView, LegRequest, RatesView, ScoreboardView,
 };
 use crate::fixtures::Fixtures;
 use crate::history;
 use crate::journal::Journal;
 use crate::payload;
+use crate::rates::RateTable;
 use crate::store::Archive;
 use crate::trading::Trading;
 
 /// Quotes older than this at the chain's as-of time are not used.
 pub const STALE_AFTER: TimeDelta = TimeDelta::minutes(15);
-
-/// The rates live forwards assume: a placeholder until M2-01's rate table.
-/// UVXY pays no dividend; its borrow cost waits for M2-04.
-pub const LIVE_RATES: Rates = Rates {
-    rate: 0.04,
-    carry_yield: 0.0,
-};
 
 /// Results return to the UI as each command's reply, so nothing is pushed.
 #[derive(Debug, Default, Clone, Copy)]
@@ -122,6 +115,8 @@ pub struct Shell<K, A = NoAccount> {
     trading: Trading,
     /// The trade journal, once opened, beside the archive.
     journal: OnceLock<Mutex<Journal>>,
+    /// The risk-free rate table: yours once read, the built-in one until.
+    rates: OnceLock<RateTable>,
 }
 
 impl<K: Clock> Shell<K> {
@@ -149,6 +144,20 @@ impl<K, A> Shell<K, A> {
             .map_err(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
     }
 
+    /// Gives the shell its rate table. Only the first one is kept.
+    pub fn attach_rates(&self, table: RateTable) -> Result<(), RateTable> {
+        self.rates.set(table)
+    }
+
+    /// The rate table in use: the one attached, or else the built-in one.
+    /// Asking before a table is attached does not keep one from being
+    /// attached later.
+    pub fn rates(&self) -> &RateTable {
+        static BUILT_IN: std::sync::LazyLock<RateTable> =
+            std::sync::LazyLock::new(|| RateTable::built_in("no rate table has been read"));
+        self.rates.get().unwrap_or(&BUILT_IN)
+    }
+
     /// The journal, if one is attached.
     pub fn journal(&self) -> Option<&Mutex<Journal>> {
         self.journal.get()
@@ -169,6 +178,7 @@ impl<K: Clock, A> Shell<K, A> {
             archive: OnceLock::new(),
             trading: Trading::new(&clock_now),
             journal: OnceLock::new(),
+            rates: OnceLock::new(),
         }
     }
 
@@ -219,7 +229,7 @@ impl<K: Clock, A> Shell<K, A> {
         {
             return Ok(Arc::clone(model));
         }
-        let rates = RateCurve::flat(LIVE_RATES.rate).map_err(|e| invalid(e.to_string()))?;
+        let rates = self.rates().curve.clone();
         let model = MarketModel::build(chain, rates, STALE_AFTER).map_err(|e| IpcError::Data {
             message: format!("{underlying}: {e}"),
         })?;
@@ -277,8 +287,9 @@ pub async fn load_chain<K: Clock, A: LiveChainSource>(
         .live
         .load_at(account, &underlying, series, now)
         .await?;
-    let figures = baseline(&chain.snapshot, LIVE_RATES, STALE_AFTER);
-    let mut view = ChainView::of(&chain, &figures, LIVE_RATES);
+    let rates = shell.rates().baseline();
+    let figures = baseline(&chain.snapshot, rates, STALE_AFTER);
+    let mut view = ChainView::of(&chain, &figures, rates);
     view.iv_standing = shell.archive.get().and_then(|archive| {
         let series = archive
             .lock()
@@ -429,7 +440,7 @@ fn resolve_live<K: Clock, A>(
         .and_then(|e| e.carry_yield.value().copied())
         .unwrap_or(0.0);
 
-    let figures = baseline(&chain, LIVE_RATES, STALE_AFTER);
+    let figures = baseline(&chain, shell.rates().baseline(), STALE_AFTER);
     let atm = figures
         .expiries
         .iter()
@@ -451,7 +462,7 @@ fn resolve_live<K: Clock, A>(
             entry: Entry::Mid,
             market: MarketParams {
                 vol,
-                rate: LIVE_RATES.rate,
+                rate: shell.rates().rate_to(expiry, market_date(chain.as_of())),
                 carry_yield,
             },
             stale_after: STALE_AFTER,
@@ -501,6 +512,14 @@ pub async fn analyze<K: Clock, A>(
         Some(chain) => shell.analyzer.analyze_on(&resolved.request, chain)?,
     };
     let mut view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
+    if let Some(chain) = &resolved.live_chain {
+        view.assumptions.rates = Some(RatesView::of(
+            shell.rates(),
+            &resolved.request.strategy,
+            chain.as_of(),
+            shell.clock().now(),
+        ));
+    }
     if let AnalysisSource::Fixture { fixture, .. } = &request.source
         && let Some(fixture) = shell.fixtures.get(fixture)
     {

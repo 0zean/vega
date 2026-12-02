@@ -1,0 +1,11 @@
+{
+  "as_of": "2026-12-02",
+  "note": "Continuously compounded risk-free rates by tenor in calendar days. This default is a placeholder of 4.00% at every tenor, not a market reading: copy it to rates.json in Vega's config folder and enter the Treasury yields of the day.",
+  "rates": [
+    { "days": 30, "rate": 0.04 },
+    { "days": 90, "rate": 0.04 },
+    { "days": 180, "rate": 0.04 },
+    { "days": 365, "rate": 0.04 },
+    { "days": 730, "rate": 0.04 }
+  ]
+}

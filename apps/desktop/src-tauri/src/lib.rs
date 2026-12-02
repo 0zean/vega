@@ -15,6 +15,7 @@ pub mod hedging;
 pub mod history;
 pub mod journal;
 pub mod payload;
+pub mod rates;
 pub mod secrets;
 pub mod store;
 pub mod trading;
@@ -290,6 +291,17 @@ fn start_archive(app: tauri::AppHandle) {
     });
 }
 
+/// Reads the rate table from the app's config folder. Without one the
+/// built-in table stands, and the analyses say the rate is assumed.
+fn load_rates(app: &tauri::AppHandle) {
+    let table = match app.path().app_config_dir() {
+        Ok(dir) => rates::RateTable::load(&dir),
+        Err(e) => rates::RateTable::built_in(format!("the config folder is unknown: {e}")),
+    };
+    // Only the first table is kept, and this is the first.
+    let _ = app.state::<AppShell>().attach_rates(table);
+}
+
 /// Starts the app, on paper.
 pub fn run() {
     let environment = Environment::default();
@@ -301,6 +313,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(shell)
         .setup(move |app| {
+            load_rates(app.handle());
             start_archive(app.handle().clone());
             if let Some(keys) = keys {
                 start_trade_stream(app.handle().clone(), environment, keys);

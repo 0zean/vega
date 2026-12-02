@@ -10,8 +10,9 @@ use crate::dto::{
     FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
     LegView, MaxLossView, ModelPopView, ModelRequest, NonstandardView, OffsetRequest,
     OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PlanOrderView, PlanView,
-    PresetView, QuoteCellView, ResolvedView, ReviewedView, RightView, ScoreRowView, ScoreboardView,
-    StrikeRowView, SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
+    PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView, ScoreRowView,
+    ScoreboardView, StrikeRowView, SubmittedView, TenorRateView, TicketLegView, TicketRequest,
+    TicketView, TradeRequest,
 };
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
@@ -114,6 +115,8 @@ pub fn render() -> String {
     declare::<LegView>(&cfg, &mut out);
     declare::<ExtremeView>(&cfg, &mut out);
     declare::<ExpiryMarketView>(&cfg, &mut out);
+    declare::<TenorRateView>(&cfg, &mut out);
+    declare::<RatesView>(&cfg, &mut out);
     declare::<AssumptionsView>(&cfg, &mut out);
     declare::<GreeksView>(&cfg, &mut out);
     declare::<ExpiryGreeksView>(&cfg, &mut out);

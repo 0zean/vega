@@ -5,7 +5,7 @@ import { afterEach, beforeAll, describe, expect, test } from "vitest";
 import type { AnalysisView } from "../src/bindings";
 import { decodeAnalysis } from "../src/payload";
 import { StatsColumn } from "../src/screen/StatsColumn";
-import { marketLine } from "../src/screen/stats";
+import { marketLine, ratesLine } from "../src/screen/stats";
 import { readBinary } from "./fixtures";
 
 function liveF4(): AnalysisView {
@@ -59,5 +59,51 @@ describe("market model in the assumptions", () => {
     const f1 = decodeAnalysis(readBinary("f1_analysis.bin")).view;
     expect(f1.assumptions.market).toBeNull();
     expect(marketLine(f1)).toEqual([]);
+  });
+});
+
+describe("rate table in the assumptions", () => {
+  test("M8-01 3: the live tooltip shows the rate at each expiry and the table's date", async () => {
+    const view = liveF4();
+    const rates = view.assumptions.rates;
+    // Generated on a shell with no rates.json: the built-in table, 4% flat.
+    expect(rates?.asOf).toBe("2026-12-02");
+    expect(rates?.tenors.map((t) => [t.expiry, t.days, t.rate])).toEqual([
+      ["2026-12-18", 21, 0.04],
+      ["2027-01-15", 49, 0.04],
+    ]);
+    const { container } = render(<StatsColumn view={view} />);
+    await waitFor(() => expect(container.querySelector('[data-stat="maxLoss"]')).toBeTruthy());
+    expect(tooltipOf(container, "maxLoss")).toContain(
+      "rate Dec18 4.00%, Jan15 4.00% (table of 2026-12-02, assumed)",
+    );
+  });
+
+  test("M8-01 2, 4: your own table is not marked, and an old one is marked stale", () => {
+    const view = liveF4();
+    const rates = view.assumptions.rates!;
+    const with_ = (flags: string[], tenors = rates.tenors): AnalysisView => ({
+      ...view,
+      assumptions: { ...view.assumptions, rates: { ...rates, flags, tenors } },
+    });
+    const sloped = [
+      { ...rates.tenors[0]!, rate: 0.0431 },
+      { ...rates.tenors[1]!, rate: 0.0418 },
+    ];
+    expect(ratesLine(with_([], sloped))).toEqual([
+      "rate Dec18 4.31%, Jan15 4.18% (table of 2026-12-02)",
+    ]);
+    expect(ratesLine(with_(["stale_rates"]))).toEqual([
+      "rate Dec18 4.00%, Jan15 4.00% (table of 2026-12-02, stale)",
+    ]);
+    expect(ratesLine(with_(["assumed", "stale_rates"]))).toEqual([
+      "rate Dec18 4.00%, Jan15 4.00% (table of 2026-12-02, assumed, stale)",
+    ]);
+  });
+
+  test("M8-01: a fixture's own rate adds nothing", () => {
+    const f1 = decodeAnalysis(readBinary("f1_analysis.bin")).view;
+    expect(f1.assumptions.rates).toBeNull();
+    expect(ratesLine(f1)).toEqual([]);
   });
 });
