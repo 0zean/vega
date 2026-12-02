@@ -14,17 +14,22 @@
 //! journal's entry record.
 
 use vega_analytics::adjusted_delta::{Scaling, SpotVol, adjusted_delta};
-use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel};
+use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel, Valued};
 use vega_analytics::band::{BandInputs, TriggerGrid, half_width, triggers};
 use vega_analytics::dynamics::{Observed, StickyStrike, VolFn};
 use vega_analytics::forward::CarryCurve;
 use vega_analytics::multi_expiry::{MultiExpiryProfile, RateCurve, SurfaceMarket};
-use vega_analytics::pricer::BlackScholes;
+use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
+use vega_analytics::stats::expected_move;
+use vega_app::analysis::MarketParams;
 use vega_app::ports::Clock;
 use vega_app::prompts::{Lifecycle, Prompt, ShortLeg, prompts};
-use vega_domain::{Decimal, Instrument, Money, OccSymbol, Strategy, days_to_close, market_date};
+use vega_domain::{
+    ChainSnapshot, Decimal, Expiry, Instrument, Money, OccSymbol, Strategy, days_to_close,
+    market_date,
+};
 
-use crate::commands::{Shell, resolve};
+use crate::commands::{STALE_AFTER, Shell, resolve};
 use crate::dto::{
     AnalysisSource, AnalyzeRequest, CandidateView, HedgeRequest, HedgeView, IpcError, ModelRequest,
     TradeRequest,
@@ -78,7 +83,14 @@ fn decimal(text: Decimal) -> f64 {
     text.try_into().unwrap_or(f64::NAN)
 }
 
-/// The hedge strip and explorer for `request`'s strategy.
+/// Points the at-horizon value is priced at when positions are valued on a
+/// tree; the terminal prices are read between them.
+const VALUE_POINTS: usize = 129;
+
+/// The hedge strip and explorer for `request`'s strategy, valued as its
+/// analysis is: on a live chain the market model's surface, each expiry's
+/// carry and the Leisen–Reimer tree; on an offline fixture its stated vol,
+/// rate and carry in closed form.
 pub fn hedge<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &HedgeRequest,
@@ -99,8 +111,6 @@ pub fn hedge<K: Clock, A>(
         },
     )?;
     let market = resolved.request.market;
-    let today = market_date(chain.as_of());
-    let spot = chain.spot().as_f64();
     let Some(front) = strategy.expiries().first().copied() else {
         return Err(invalid("there are no options to hedge"));
     };
@@ -110,26 +120,121 @@ pub fn hedge<K: Clock, A>(
     if years <= 0.0 {
         return Err(invalid("the front expiry has passed"));
     }
+    let position = Position {
+        strategy: &strategy,
+        chain: &chain,
+        market,
+        front,
+        years,
+    };
+    match &resolved.request.market_model {
+        Some(model) => {
+            let surface = SurfaceMarket {
+                rates: model.rates(),
+                carry: model.carry(),
+                vols: model.as_ref(),
+                dynamics: &StickyStrike,
+            };
+            strip(
+                shell,
+                request,
+                &position,
+                surface,
+                LeisenReimer::default(),
+                false,
+            )
+        }
+        None => {
+            let rates = RateCurve::flat(market.rate).map_err(|e| invalid(e.to_string()))?;
+            let carry = CarryCurve::flat(market.carry_yield);
+            let vol = market.vol;
+            let flat = VolFn {
+                today: market_date(chain.as_of()),
+                spot: chain.spot().as_f64(),
+                vol: move |_: f64, _: f64| vol,
+            };
+            let vols = Observed {
+                vols: &flat,
+                offset_days: days_to_close(chain.as_of()),
+            };
+            let surface = SurfaceMarket {
+                rates: &rates,
+                carry: &carry,
+                vols: &vols,
+                dynamics: &StickyStrike,
+            };
+            strip(shell, request, &position, surface, BlackScholes, true)
+        }
+    }
+}
 
-    let rates = RateCurve::flat(market.rate).map_err(|e| invalid(e.to_string()))?;
-    let carry = CarryCurve::flat(market.carry_yield);
+/// The move to `front` the expiry prompts measure a short strike against:
+/// M0-12's expected move, from the chain's own straddle and strangles. Only
+/// when its quotes are missing is it the lognormal one-sigma, spot · σ · √T,
+/// which on F3 overstates it (5.61 against 3.99).
+pub fn front_expected_move(chain: &ChainSnapshot, front: Expiry, vol: f64, years: f64) -> f64 {
+    expected_move(chain, front, STALE_AFTER)
+        .value()
+        .map(|m| m.amount.as_f64())
+        .unwrap_or(chain.spot().as_f64() * vol * years.sqrt())
+}
+
+/// What is being hedged, and the figures its analysis ran on.
+struct Position<'a> {
+    strategy: &'a Strategy,
+    chain: &'a ChainSnapshot,
+    market: MarketParams,
+    front: Expiry,
+    /// Years to the front expiry.
+    years: f64,
+}
+
+/// `value` at each of `at`, read linearly between [`VALUE_POINTS`] points
+/// spanning them: a tree is priced a hundred-odd times, not once a path.
+fn between(value: impl Fn(f64) -> f64, at: &[f64]) -> Vec<f64> {
+    let (low, high) = at
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), &s| (l.min(s), h.max(s)));
+    if at.is_empty() || high <= low {
+        return at.iter().map(|&s| value(s)).collect();
+    }
+    let step = (high - low) / (VALUE_POINTS - 1) as f64;
+    let points: Vec<f64> = (0..VALUE_POINTS)
+        .map(|i| value(low + step * i as f64))
+        .collect();
+    at.iter()
+        .map(|&s| {
+            let x = (s - low) / step;
+            let i = (x.floor() as usize).min(VALUE_POINTS - 2);
+            let w = x - i as f64;
+            points[i] + w * (points[i + 1] - points[i])
+        })
+        .collect()
+}
+
+/// The strip and explorer on `surface`, every option priced by `pricer`.
+/// With `exact`, candidates are scored at every terminal price in closed
+/// form; otherwise their horizon values are read [`between`] points.
+fn strip<K: Clock, A, P: Pricer + Copy>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+    position: &Position<'_>,
+    surface: SurfaceMarket<'_>,
+    pricer: P,
+    exact: bool,
+) -> Result<HedgeView, IpcError> {
+    let Position {
+        strategy,
+        chain,
+        market,
+        front,
+        years,
+    } = *position;
+    let today = market_date(chain.as_of());
+    let spot = chain.spot().as_f64();
     let vol = market.vol;
-    let flat = VolFn {
-        today,
-        spot,
-        vol: move |_: f64, _: f64| vol,
-    };
-    let vols = Observed {
-        vols: &flat,
-        offset_days: days_to_close(chain.as_of()),
-    };
-    let surface = SurfaceMarket {
-        rates: &rates,
-        carry: &carry,
-        vols: &vols,
-        dynamics: &StickyStrike,
-    };
-    let profile = MultiExpiryProfile::new(&strategy, Money::ZERO, surface, BlackScholes)
+
+    let profile = MultiExpiryProfile::new(strategy, Money::ZERO, surface, pricer)
         .map_err(|e| invalid(e.to_string()))?;
     let now = profile.now();
     let response = SpotVol {
@@ -153,13 +258,24 @@ pub fn hedge<K: Clock, A>(
         &TriggerGrid::around(spot),
     );
 
+    // Whether short shares are a practical hedge: the broker's own record
+    // of the stock when it has been read, and the request's word besides.
+    let hard_to_borrow = request.hard_to_borrow
+        || shell
+            .trading()
+            .asset(strategy.underlying())
+            .is_some_and(|asset| !asset.borrowable());
+    // What the market prices as the move to the front expiry (M0-12); the
+    // lognormal one-sigma only when its quotes are missing.
+    let expected = front_expected_move(chain, front, vol, years);
+
     let state = Lifecycle {
         adjusted_delta: deltas.adjusted,
         band_half_width: band,
         pnl: 0.0,
         profit_target: None,
         spot,
-        expected_move: spot * vol * years.sqrt(),
+        expected_move: expected,
         front_expiry: Some((front, front.days_from(today))),
         shorts: strategy
             .legs()
@@ -174,7 +290,7 @@ pub fn hedge<K: Clock, A>(
                 Instrument::Shares(_) => None,
             })
             .collect(),
-        hard_to_borrow: request.hard_to_borrow,
+        hard_to_borrow,
         vols: Vec::new(),
     };
 
@@ -183,7 +299,7 @@ pub fn hedge<K: Clock, A>(
     let holdings = shell.trading().holdings();
     let held = match &request.source {
         AnalysisSource::Fixture { .. } => Err(TradeError::OfflineSource),
-        AnalysisSource::Live { .. } => holdings.legs().and_then(|legs| check_held(&strategy, legs)),
+        AnalysisSource::Live { .. } => holdings.legs().and_then(|legs| check_held(strategy, legs)),
     };
     let explorer_note = held.as_ref().err().map(|why| match why {
         TradeError::OfflineSource => {
@@ -198,10 +314,10 @@ pub fn hedge<K: Clock, A>(
     let candidates = match held {
         Err(_) => Vec::new(),
         Ok(()) => adjustments::candidates(&Inputs {
-            position: &strategy,
-            chain: &chain,
+            position: strategy,
+            chain,
             delta_shares: deltas.adjusted,
-            borrowable: !request.hard_to_borrow,
+            borrowable: !hard_to_borrow,
             permissions: permissions(&holdings, strategy.underlying()),
             fill: Decimal::new(5, 1),
             share_half_spread: Decimal::new(1, 2),
@@ -213,12 +329,29 @@ pub fn hedge<K: Clock, A>(
         horizon: front.date(),
         vol,
         rate: market.rate,
+        carry_yield: market.carry_yield,
         years,
         seed: EXPLORER_SEED,
         paths: EXPLORER_PATHS,
         level: EXPLORER_LEVEL,
     };
-    let (before, ranked) = adjustments::rank(&strategy, candidates, &model);
+    let (before, ranked) = if exact {
+        adjustments::rank(strategy, candidates, &model)
+    } else {
+        // Valued as the strip is: this pricer, from the moment the chain
+        // was read to the front expiry's close.
+        adjustments::rank_by(strategy, candidates, &model, &|held, terminals| {
+            let profile = MultiExpiryProfile::new(held, Money::ZERO, surface, pricer)
+                .expect("today's market is valid");
+            let at = profile
+                .at(front.date())
+                .expect("the front expiry is a valid horizon");
+            Valued {
+                now: profile.now().value_at(spot),
+                at_horizon: between(|s| at.value_at(s), terminals),
+            }
+        })
+    };
 
     // Each candidate's change to the P&L at the front expiry, on the grid.
     let at_front = profile
@@ -228,7 +361,7 @@ pub fn hedge<K: Clock, A>(
         let after: Vec<f64> = match result {
             None => vec![0.0; request.grid.len()],
             Some(result) => {
-                let profile = MultiExpiryProfile::new(result, Money::ZERO, surface, BlackScholes)
+                let profile = MultiExpiryProfile::new(result, Money::ZERO, surface, pricer)
                     .map_err(|e| invalid(e.to_string()))?;
                 let at = profile
                     .at(front.date())
@@ -282,5 +415,6 @@ pub fn hedge<K: Clock, A>(
         cvar_before: before.cvar,
         candidates,
         explorer_note,
+        hard_to_borrow,
     })
 }

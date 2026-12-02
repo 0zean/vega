@@ -772,7 +772,13 @@ candidates: Array<CandidateView>,
 /**
  * Why there are no candidates; null when there are.
  */
-explorerNote: string | null, };
+explorerNote: string | null, 
+/**
+ * Short shares are not a practical hedge: the broker's record of the
+ * stock says it is hard to borrow or cannot be sold short, or the
+ * request said so. No candidate sells shares short then.
+ */
+hardToBorrow: boolean, };
 
 /**
  * Why a command failed, for the UI to show or ignore.

@@ -93,6 +93,13 @@ async fn hedge(
     request: HedgeRequest,
 ) -> Result<HedgeView, IpcError> {
     trading::refresh_holdings(&shell, trading::HOLDINGS_MAX_AGE).await;
+    // Whether the stock can be borrowed decides whether short shares are
+    // offered as a hedge.
+    if let dto::AnalysisSource::Live { underlying, .. } = &request.source
+        && let Ok(underlying) = vega_domain::Symbol::parse(underlying.trim())
+    {
+        trading::refresh_asset(&shell, &underlying).await;
+    }
     hedging::hedge(&shell, &request)
 }
 

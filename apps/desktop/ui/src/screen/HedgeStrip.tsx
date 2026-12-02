@@ -36,7 +36,7 @@ export function HedgeStrip({
   return (
     <section className="hedge-strip" aria-label="Hedge">
       <div className="hedge-figures">
-        <span data-hedge="delta" title="Black-Scholes delta, in shares">
+        <span data-hedge="delta" title="Delta as the analysis prices it, in shares">
           Δ {formatSigned(view.delta)}
         </span>
         <span data-hedge="adjustedDelta" title="Delta adjusted for IV moving with spot, in shares">
@@ -51,6 +51,14 @@ export function HedgeStrip({
         >
           Triggers {price(view.triggerBelow)} · {price(view.triggerAbove)}
         </span>
+        {view.hardToBorrow && (
+          <span
+            data-hedge="hardToBorrow"
+            title="The broker lists the stock as hard to borrow or not shortable, so no suggestion sells shares short."
+          >
+            Hard to borrow
+          </span>
+        )}
         {view.prompts.map((p) => (
           <span key={p} className="prompt" data-prompt={p}>
             {PROMPT_TEXT[p] ?? p}

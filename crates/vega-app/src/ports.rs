@@ -120,12 +120,44 @@ pub struct PositionLeg {
     pub average_entry: vega_domain::Price,
 }
 
+/// What the broker says about selling a stock short.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct AssetRecord {
+    /// It can be sold short at all.
+    pub shortable: bool,
+    /// Shares to borrow are readily had. When false, a short sale may not
+    /// be filled, and an assigned short call leaves a short that is costly
+    /// to carry.
+    pub easy_to_borrow: bool,
+}
+
+impl AssetRecord {
+    /// Whether short shares are a practical hedge.
+    pub fn borrowable(&self) -> bool {
+        self.shortable && self.easy_to_borrow
+    }
+}
+
 /// The brokerage account's balances and holdings.
 pub trait AccountSource {
     fn balances(&self) -> impl Future<Output = Result<Balances, PortError>> + Send;
 
     /// Every position the account holds now.
     fn positions(&self) -> impl Future<Output = Result<Vec<PositionLeg>, PortError>> + Send;
+
+    /// The broker's record of `symbol` as something to sell short. A
+    /// broker that keeps none says so.
+    fn asset(
+        &self,
+        symbol: &Symbol,
+    ) -> impl Future<Output = Result<AssetRecord, PortError>> + Send {
+        let symbol = symbol.clone();
+        async move {
+            Err(PortError::new(format!(
+                "the broker gives no asset record for {symbol}"
+            )))
+        }
+    }
 }
 
 /// An order as the broker holds it: how fills missed on the trade stream

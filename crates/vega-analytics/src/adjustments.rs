@@ -315,10 +315,13 @@ pub struct RiskModel<'a> {
     /// Today's market; the position is valued now and at the horizon on it.
     pub market: SurfaceMarket<'a>,
     pub horizon: NaiveDate,
-    /// Lognormal terminal prices: vol and drift rate per year, to the
-    /// horizon `years` away.
+    /// Lognormal terminal prices: vol per year, drifting at the rate less
+    /// the carry yield (a dividend or a borrow cost), to the horizon
+    /// `years` away. Their mean is spot · e^((rate − carry)·years), the
+    /// forward.
     pub vol: f64,
     pub rate: f64,
+    pub carry_yield: f64,
     pub years: f64,
     pub seed: u64,
     pub paths: usize,
@@ -349,7 +352,7 @@ impl RiskModel<'_> {
     /// The terminal prices every candidate is scored on.
     pub fn terminals(&self) -> Vec<f64> {
         let spot = self.market.vols.spot();
-        let drift = (self.rate - 0.5 * self.vol * self.vol) * self.years;
+        let drift = (self.rate - self.carry_yield - 0.5 * self.vol * self.vol) * self.years;
         let scale = self.vol * self.years.sqrt();
         (0..self.paths)
             .map(|i| {
@@ -359,15 +362,9 @@ impl RiskModel<'_> {
             .collect()
     }
 
-    /// The risk of holding `position` to the horizon; nothing held is no
-    /// risk.
-    pub fn risk(&self, position: Option<&Strategy>, terminals: &[f64]) -> Risk {
-        let Some(position) = position else {
-            return Risk {
-                cvar: 0.0,
-                variance: 0.0,
-            };
-        };
+    /// `position`'s value now, and at the horizon at each of `terminals`,
+    /// in closed form (Black-Scholes) on this model's market.
+    pub fn values(&self, position: &Strategy, terminals: &[f64]) -> Valued {
         let profile = MultiExpiryProfile::new(position, Money::ZERO, self.market, BlackScholes)
             .expect("today's market is valid");
         let spot = self.market.vols.spot();
@@ -378,7 +375,28 @@ impl RiskModel<'_> {
         let at = profile
             .at(self.horizon)
             .expect("the horizon is on or before the position's first expiry");
-        let pnl: Vec<f64> = terminals.iter().map(|&s| at.value_at(s) - now).collect();
+        Valued {
+            now,
+            at_horizon: terminals.iter().map(|&s| at.value_at(s)).collect(),
+        }
+    }
+
+    /// The risk of holding `position` to the horizon; nothing held is no
+    /// risk.
+    pub fn risk(&self, position: Option<&Strategy>, terminals: &[f64]) -> Risk {
+        self.risk_of(position.map(|p| self.values(p, terminals)))
+    }
+
+    /// The risk of a position valued as `valued`; `None` is nothing held.
+    pub fn risk_of(&self, valued: Option<Valued>) -> Risk {
+        let Some(valued) = valued else {
+            return Risk {
+                cvar: 0.0,
+                variance: 0.0,
+            };
+        };
+        let now = valued.now;
+        let pnl: Vec<f64> = valued.at_horizon.iter().map(|&v| v - now).collect();
         let n = pnl.len() as f64;
         let mean = pnl.iter().sum::<f64>() / n;
         let variance = pnl.iter().map(|x| (x - mean) * (x - mean)).sum::<f64>() / n;
@@ -390,19 +408,42 @@ impl RiskModel<'_> {
     }
 }
 
+/// A position's value now, and at the horizon at each terminal price.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Valued {
+    pub now: f64,
+    pub at_horizon: Vec<f64>,
+}
+
 /// The position's own risk, and the candidates scored and ranked by risk
 /// removed per dollar, largest first; ties keep the generator's order.
+/// Positions are valued in closed form on the model's market.
 pub fn rank(
     position: &Strategy,
     candidates: Vec<Candidate>,
     model: &RiskModel<'_>,
 ) -> (Risk, Vec<Scored>) {
+    rank_by(position, candidates, model, &|p, terminals| {
+        model.values(p, terminals)
+    })
+}
+
+/// [`rank`], with each position valued by `value`: given a position and
+/// the terminal prices, its value now and at the horizon at each. This is
+/// how a caller that prices another way, such as American options on a
+/// tree, scores candidates as it values everything else.
+pub fn rank_by(
+    position: &Strategy,
+    candidates: Vec<Candidate>,
+    model: &RiskModel<'_>,
+    value: &dyn Fn(&Strategy, &[f64]) -> Valued,
+) -> (Risk, Vec<Scored>) {
     let terminals = model.terminals();
-    let before = model.risk(Some(position), &terminals);
+    let before = model.risk_of(Some(value(position, &terminals)));
     let mut scored: Vec<Scored> = candidates
         .into_iter()
         .map(|candidate| {
-            let risk = model.risk(candidate.result.as_ref(), &terminals);
+            let risk = model.risk_of(candidate.result.as_ref().map(|p| value(p, &terminals)));
             let cvar_reduction = risk.cvar - before.cvar;
             let friction: f64 = candidate.friction.try_into().unwrap_or(f64::NAN);
             let per_dollar = if friction > 0.0 {

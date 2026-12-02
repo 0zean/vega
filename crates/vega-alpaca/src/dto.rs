@@ -131,6 +131,14 @@ pub(crate) struct Account {
     pub options_buying_power: Option<Decimal>,
 }
 
+/// `GET /v2/assets/{symbol}`: what this client reads of it.
+#[derive(Debug, Deserialize)]
+pub(crate) struct Asset {
+    pub symbol: Option<String>,
+    pub shortable: Option<bool>,
+    pub easy_to_borrow: Option<bool>,
+}
+
 /// One entry of `GET /v2/positions`.
 #[derive(Debug, Deserialize)]
 pub(crate) struct Position {

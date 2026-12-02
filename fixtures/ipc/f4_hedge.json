@@ -9,5 +9,6 @@
   ],
   "cvarBefore": -144.10091963065466,
   "candidates": [],
-  "explorerNote": "Adjustments are for positions the account holds; this is an offline fixture."
+  "explorerNote": "Adjustments are for positions the account holds; this is an offline fixture.",
+  "hardToBorrow": false
 }

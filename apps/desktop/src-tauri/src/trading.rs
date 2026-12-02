@@ -42,7 +42,9 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 use vega_analytics::buying_power;
 use vega_analytics::payoff::ExpiryPayoff;
-use vega_app::ports::{AccountSource, Clock, HeldInstrument, OrderGateway, PositionLeg};
+use vega_app::ports::{
+    AccountSource, AssetRecord, Clock, HeldInstrument, OrderGateway, PositionLeg,
+};
 
 use crate::journal::{JournalError, JournalOrder, JournalState, REREAD_PREFIX};
 use vega_app::tickets;
@@ -258,6 +260,9 @@ pub struct Trading {
     holdings: Mutex<Holdings>,
     /// Submissions the broker never clearly answered.
     unresolved: Mutex<Vec<Unresolved>>,
+    /// The broker's record of each underlying as something to sell short,
+    /// once read.
+    assets: Mutex<HashMap<Symbol, AssetRecord>>,
     /// Why the journal's record may be incomplete, once something has
     /// gone wrong with it.
     journal_problem: Mutex<Option<String>>,
@@ -278,6 +283,7 @@ impl Trading {
             shown: Mutex::default(),
             holdings: Mutex::default(),
             unresolved: Mutex::default(),
+            assets: Mutex::default(),
             journal_problem: Mutex::default(),
             reread_problem: Mutex::default(),
         }
@@ -298,6 +304,12 @@ impl Trading {
         lock(&self.journal_problem)
             .get_or_insert_with(|| problem.into())
             .clone()
+    }
+
+    /// The broker's record of `symbol` as something to sell short, if it
+    /// has been read this session.
+    pub fn asset(&self, symbol: &Symbol) -> Option<AssetRecord> {
+        lock(&self.assets).get(symbol).copied()
     }
 
     /// The account's positions, as last read.
@@ -366,6 +378,22 @@ pub async fn refresh_holdings<K: Clock, A: AccountSource>(shell: &Shell<K, A>, m
         Err(e) => Holdings::Unreadable(e.message),
     };
     *lock(&shell.trading().holdings) = read;
+}
+
+/// Reads the broker's record of `underlying` as something to sell short,
+/// once a session: it does not change by the minute. A broker that cannot
+/// be asked leaves it unknown, and the hedge strip then goes by what its
+/// request says.
+pub async fn refresh_asset<K: Clock, A: AccountSource>(shell: &Shell<K, A>, underlying: &Symbol) {
+    if shell.trading().asset(underlying).is_some() {
+        return;
+    }
+    let Some(account) = shell.account() else {
+        return;
+    };
+    if let Ok(record) = account.asset(underlying).await {
+        lock(&shell.trading().assets).insert(underlying.clone(), record);
+    }
 }
 
 /// A ticket, and what review needs from it.

@@ -1,0 +1,15 @@
+{
+  "id": "00000000-0000-0000-0000-000000000000",
+  "class": "us_equity",
+  "exchange": "BATS",
+  "symbol": "UVXY",
+  "name": "ProShares Ultra VIX Short-Term Futures ETF",
+  "status": "active",
+  "tradable": true,
+  "marginable": true,
+  "maintenance_margin_requirement": 100,
+  "shortable": true,
+  "easy_to_borrow": false,
+  "fractionable": true,
+  "attributes": ["has_options"]
+}

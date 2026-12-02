@@ -878,6 +878,10 @@ pub struct HedgeView {
     pub candidates: Vec<CandidateView>,
     /// Why there are no candidates; null when there are.
     pub explorer_note: Option<String>,
+    /// Short shares are not a practical hedge: the broker's record of the
+    /// stock says it is hard to borrow or cannot be sold short, or the
+    /// request said so. No candidate sells shares short then.
+    pub hard_to_borrow: bool,
 }
 
 /// The most an order's position can lose, as the ticket states it.

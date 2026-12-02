@@ -14,6 +14,8 @@ and the same tests then run against those.
   standard contracts, an adjusted `UVXY1` series delivering 10 shares plus cash,
   and an unparseable symbol.
 - `account.json`: `GET /v2/account` with every identifier blanked.
+- `asset.json` (plan unit M8-04): `GET /v2/assets/UVXY`, from the documented
+  schema, shortable but not easy to borrow. No probe has recorded a real one.
 - `positions.json` (plan unit M7-01): `GET /v2/positions`, from the documented
   schema. F4 as held (short 2 Dec 25 calls, long 3 Jan 30 calls) and 100 UVXY
   shares, with placeholder asset ids. The M7-07 probe records a real one.

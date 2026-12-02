@@ -187,6 +187,22 @@ describe("hedge strip and explorer", () => {
     expect(strokes(THEME.ghost)).toBe(0);
   });
 
+  test("M8-04 3: a hard-to-borrow underlying is said on the strip", async () => {
+    const easy = await showStrip(F4_HELD_HEDGE);
+    expect(F4_HELD_HEDGE.hardToBorrow).toBe(false);
+    expect(easy.strip.querySelector('[data-hedge="hardToBorrow"]')).toBeNull();
+    cleanup();
+    const hard = await showStrip({
+      ...F4_HELD_HEDGE,
+      hardToBorrow: true,
+      candidates: F4_HELD_HEDGE.candidates.filter((c) => c.kind !== "shares"),
+    });
+    expect(figure(hard.strip, "hardToBorrow")).toBe("Hard to borrow");
+    fireEvent.click(within(hard.strip).getByRole("button", { name: "Suggest" }));
+    const rows = within(hard.strip).getByRole("table", { name: "Adjustments" });
+    expect(within(rows).queryByText(/shares/i)).toBeNull();
+  });
+
   test("M7-01 1: on a fixture Review is disabled and says why", async () => {
     const { fake } = await showStrip(F4_HEDGE);
     const review = screen.getByRole("button", { name: "Review order" }) as HTMLButtonElement;

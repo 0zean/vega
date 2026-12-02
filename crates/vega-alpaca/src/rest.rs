@@ -6,7 +6,9 @@ use std::time::Duration;
 
 use url::Url;
 use vega_app::chain::ChainListing;
-use vega_app::ports::{AccountSource, Balances, LiveChainSource, PortError, PositionLeg};
+use vega_app::ports::{
+    AccountSource, AssetRecord, Balances, LiveChainSource, PortError, PositionLeg,
+};
 use vega_app::secrets::Credentials;
 use vega_domain::{Environment, NaiveDate, Symbol};
 
@@ -268,6 +270,14 @@ impl<T: Transport> RestClient<T> {
         Ok(mapping::account(&body)?)
     }
 
+    /// `GET /v2/assets/{symbol}`: whether the stock can be borrowed and
+    /// sold short.
+    pub async fn asset(&self, symbol: &Symbol) -> Result<AssetRecord, RestError> {
+        let path = format!("/v2/assets/{symbol}");
+        let body = self.get(Api::Trading, &path, &[]).await?;
+        Ok(mapping::asset(&body, symbol)?)
+    }
+
     /// `GET /v2/positions`: every open position, in one reply.
     pub async fn positions(&self) -> Result<Vec<PositionLeg>, RestError> {
         let body = self.get(Api::Trading, "/v2/positions", &[]).await?;
@@ -467,6 +477,12 @@ impl<T: Transport> AccountSource for RestClient<T> {
 
     async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
         RestClient::positions(self)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
+    }
+
+    async fn asset(&self, symbol: &Symbol) -> Result<AssetRecord, PortError> {
+        RestClient::asset(self, symbol)
             .await
             .map_err(|e| PortError::new(e.to_string()))
     }

@@ -15,8 +15,8 @@ use std::path::PathBuf;
 
 use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{
-    AccountSource, Balances, Clock, HeldInstrument, LiveChainSource, OrderGateway, OrderReport,
-    PortError, PositionLeg,
+    AccountSource, AssetRecord, Balances, Clock, HeldInstrument, LiveChainSource, OrderGateway,
+    OrderReport, PortError, PositionLeg,
 };
 use vega_domain::{
     Environment, OccSymbol, Price, ReviewedOrder, SubmittedOrder, Symbol, TimeDelta, Timestamp,
@@ -72,6 +72,9 @@ pub struct FixedBroker {
     pub chain: ChainListing,
     /// Orders accepted so far.
     pub sent: std::sync::Arc<std::sync::atomic::AtomicU64>,
+    /// What it says of selling the chain's underlying short; `None` for a
+    /// broker that keeps no such record.
+    pub asset: Option<AssetRecord>,
 }
 
 impl AccountSource for FixedBroker {
@@ -81,6 +84,12 @@ impl AccountSource for FixedBroker {
 
     async fn positions(&self) -> Result<Vec<PositionLeg>, PortError> {
         Ok(self.positions.clone())
+    }
+
+    async fn asset(&self, symbol: &Symbol) -> Result<AssetRecord, PortError> {
+        self.asset
+            .filter(|_| *symbol == self.chain.underlying)
+            .ok_or_else(|| PortError::new(format!("no asset record for {symbol}")))
     }
 }
 
@@ -148,6 +157,7 @@ pub fn fixture_broker() -> FixedBroker {
         positions: Vec::new(),
         chain: fixture_chain_listing(),
         sent: Default::default(),
+        asset: None,
     }
 }
 
@@ -216,6 +226,7 @@ pub fn f3_broker(positions: Vec<PositionLeg>) -> FixedBroker {
         positions,
         chain: f3_listing(),
         sent: Default::default(),
+        asset: None,
     }
 }
 

@@ -13,7 +13,7 @@ use std::str::FromStr;
 
 use serde::de::DeserializeOwned;
 use vega_app::chain::{ChainListing, ListedEntry};
-use vega_app::ports::{Balances, HeldInstrument, NOT_REPORTED, PositionLeg};
+use vega_app::ports::{AssetRecord, Balances, HeldInstrument, NOT_REPORTED, PositionLeg};
 use vega_app::reconcile::{Activity, ActivityKind};
 use vega_domain::{
     Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
@@ -545,6 +545,24 @@ pub fn activities_page(json: &str) -> Result<ActivityPage, MappingError> {
         items,
         other,
         last_id,
+    })
+}
+
+/// Maps `GET /v2/assets/{symbol}` to whether `symbol` can be borrowed and
+/// sold short. A reply about another symbol, or one missing either flag,
+/// is refused: an absent flag is not a "no".
+pub fn asset(json: &str, symbol: &Symbol) -> Result<AssetRecord, MappingError> {
+    let record: dto::Asset = decode(json)?;
+    let named = required(record.symbol, || "symbol".to_string())?;
+    if named != symbol.as_str() {
+        return Err(MappingError::invalid(
+            "symbol".to_string(),
+            format!("the record is for `{named}`, not {symbol}"),
+        ));
+    }
+    Ok(AssetRecord {
+        shortable: required(record.shortable, || "shortable".to_string())?,
+        easy_to_borrow: required(record.easy_to_borrow, || "easy_to_borrow".to_string())?,
     })
 }
 

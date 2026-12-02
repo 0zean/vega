@@ -189,6 +189,7 @@ fn m7_01_holdings_never_read_refuse_an_adjustment() {
             positions: f4_holdings(),
             chain,
             sent: Default::default(),
+            asset: None,
         }),
     );
     block(commands::load_chain(

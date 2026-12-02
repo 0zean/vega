@@ -250,6 +250,7 @@ fn risk_model<'a>(market: SurfaceMarket<'a>) -> RiskModel<'a> {
         horizon: dec_expiry().date(),
         vol: 1.00,
         rate: 0.04,
+        carry_yield: 0.0,
         years: 21.0 / 365.0,
         seed: anchors().integer("m5_04.seed"),
         paths: anchors().integer("m5_04.paths") as usize,
