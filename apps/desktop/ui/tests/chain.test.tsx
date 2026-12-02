@@ -22,6 +22,7 @@ const FIXTURE: FixtureView = {
   asOf: "2026-11-18T21:00:00Z",
   asOfDate: "2026-11-18",
   presets: [{ id: "iron_condor", label: "Iron condor", template: false, reason: null }],
+  expiries: [],
 };
 
 const ACCOUNT: AccountView = { environment: "paper", balances: null, liveTrading: false };
@@ -102,8 +103,8 @@ function bigChain(expiries: number, strikes: number): ChainView {
           const code = String(strike * 1000).padStart(8, "0");
           return {
             strike,
-            call: { symbol: `UVXY270${e + 1}15C${code}`, bid: 1, ask: 1.1 },
-            put: { symbol: `UVXY270${e + 1}15P${code}`, bid: 1, ask: 1.1 },
+            call: { symbol: `UVXY270${e + 1}15C${code}`, bid: 1, ask: 1.1, stale: false },
+            put: { symbol: `UVXY270${e + 1}15P${code}`, bid: 1, ask: 1.1, stale: false },
           };
         }),
       };
@@ -331,7 +332,10 @@ describe("chain drawer", () => {
     fireEvent.click(screen.getByRole("button", { name: "Buy Dec18 25C at 1.65" }));
     const alert = await within(screen.getByRole("region", { name: "Risk profile" })).findByRole("alert");
     expect(alert.textContent).toBe(reason);
-    expect(chipTexts("Legs")).toEqual([]);
+    // No other strategy is charted, and the refused leg stays as a chip so
+    // it can be edited or removed (M9-03).
+    expect(document.querySelectorAll("[data-stat]")).toHaveLength(0);
+    expect(chipTexts("Legs")).toEqual(["+1 Dec18 25C"]);
     expect(chipTexts("Live legs")).toEqual(["+1 Dec18 25C"]);
   });
 });

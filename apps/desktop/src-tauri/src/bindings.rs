@@ -8,11 +8,11 @@ use crate::dto::{
     CandidateView, ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView,
     ExpectedMoveView, ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice,
     FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
-    LegView, MaxLossView, ModelPopView, ModelRequest, NonstandardView, OffsetRequest,
-    OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PlanOrderView, PlanView,
-    PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView, ScoreRowView,
-    ScoreboardView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView, TenorRateView,
-    TicketLegView, TicketRequest, TicketView, TradeRequest,
+    LegView, ListedExpiryView, MaxLossView, ModelPopView, ModelRequest, NonstandardView,
+    OffsetRequest, OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PlanOrderView,
+    PlanView, PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView,
+    ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView,
+    TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
@@ -110,6 +110,7 @@ pub fn render() -> String {
     declare::<OffsetRequest>(&cfg, &mut out);
     declare::<PresetView>(&cfg, &mut out);
     declare::<FixtureChoice>(&cfg, &mut out);
+    declare::<ListedExpiryView>(&cfg, &mut out);
     declare::<FixtureView>(&cfg, &mut out);
     declare::<RightView>(&cfg, &mut out);
     declare::<LegView>(&cfg, &mut out);

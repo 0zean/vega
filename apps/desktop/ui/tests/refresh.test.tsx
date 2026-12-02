@@ -35,6 +35,7 @@ const FIXTURE: FixtureView = {
   asOf: "2026-11-18T21:00:00Z",
   asOfDate: "2026-11-18",
   presets: [{ id: "iron_condor", label: "Iron condor", template: false, reason: null }],
+  expiries: [],
 };
 
 const LATER = "2026-11-27T21:00:30Z";

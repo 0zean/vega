@@ -374,9 +374,18 @@ pub fn resolve<K: Clock, A>(
 ) -> Result<Resolved, IpcError> {
     let model = request.model.choice().map_err(invalid)?;
     match &request.source {
-        AnalysisSource::Fixture { fixture, preset } => {
-            resolve_fixture(shell, fixture, preset, request.evaluate_days, model)
-        }
+        AnalysisSource::Fixture {
+            fixture,
+            preset,
+            legs,
+        } => resolve_fixture(
+            shell,
+            fixture,
+            preset,
+            legs.as_deref(),
+            request.evaluate_days,
+            model,
+        ),
         AnalysisSource::Live { underlying, legs } => {
             resolve_live(shell, underlying, legs, request.evaluate_days, model)
         }
@@ -391,6 +400,7 @@ fn resolve_fixture<K: Clock, A>(
     shell: &Shell<K, A>,
     fixture: &str,
     preset: &str,
+    legs: Option<&[LegRequest]>,
     days: u32,
     model: ModelChoice,
 ) -> Result<Resolved, IpcError> {
@@ -398,15 +408,34 @@ fn resolve_fixture<K: Clock, A>(
         .fixtures
         .get(fixture)
         .ok_or_else(|| not_found(fixture))?;
-    let preset = fixture.preset(preset).ok_or_else(|| not_found(preset))?;
-    let strategy = preset
-        .template
-        .build(&fixture.chain)
-        .map_err(|e| invalid(e.to_string()))?;
+    let (strategy, entry) = match legs {
+        // The preset as it stands, at the entry it states.
+        None => {
+            let preset = fixture.preset(preset).ok_or_else(|| not_found(preset))?;
+            let strategy = preset
+                .template
+                .build(&fixture.chain)
+                .map_err(|e| invalid(e.to_string()))?;
+            (strategy, preset.entry)
+        }
+        // Edited legs are another position: entered at the chain's mids.
+        Some(legs) => {
+            if legs.is_empty() {
+                return Err(invalid("there are no legs to analyse"));
+            }
+            let underlying = fixture.chain.underlying();
+            let legs = legs
+                .iter()
+                .map(|leg| live_leg(&fixture.chain, underlying, leg))
+                .collect::<Result<Vec<_>, _>>()?;
+            let strategy = Strategy::new(legs).map_err(|e| invalid(e.to_string()))?;
+            (strategy, Entry::Mid)
+        }
+    };
     Ok(Resolved {
         request: AnalysisRequest {
             strategy,
-            entry: preset.entry,
+            entry,
             market: fixture.market,
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(fixture.chain.as_of(), days),

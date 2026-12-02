@@ -24,6 +24,7 @@ const FIXTURE: FixtureView = {
     { id: "iron_condor", label: "Iron condor", template: false, reason: null },
     { id: "straddle", label: "Long straddle", template: false, reason: null },
   ],
+  expiries: [],
 };
 
 /** The figures M1-06 maps from the account fixture. */

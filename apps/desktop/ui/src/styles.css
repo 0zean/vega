@@ -833,3 +833,45 @@ table.scoreboard .scored-from {
 .chart-panel .no-legs {
   padding: 8px 16px;
 }
+
+/* Editable leg chips (M9-03). */
+.chip.editable {
+  cursor: pointer;
+}
+
+.chip.editable.selected,
+.chip.editable:focus {
+  outline: 2px solid var(--ink);
+  outline-offset: 1px;
+}
+
+.chip.flagged {
+  border-style: dashed;
+  border-color: #b45309;
+  border-width: 1px;
+}
+
+.chip.flagged::after {
+  content: " !";
+  color: #b45309;
+  font-weight: 700;
+}
+
+.leg-editor {
+  display: flex;
+  gap: 4px;
+}
+
+.leg-editor button,
+.strategy-bar .add-leg {
+  font: inherit;
+  font-size: 12px;
+  padding: 2px 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.leg-editor button:disabled {
+  opacity: 0.4;
+}

@@ -377,6 +377,7 @@ pub fn request(preset: &str) -> AnalyzeRequest {
 pub fn fixture_request(fixture: &str, preset: &str) -> AnalyzeRequest {
     AnalyzeRequest {
         source: AnalysisSource::Fixture {
+            legs: None,
             fixture: fixture.into(),
             preset: preset.into(),
         },
@@ -511,8 +512,17 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_held_hedge()).expect("a hedge view serialises");
     held_hedge_json.push('\n');
 
+    // The UVXY fixture as the screen loads it: its presets and every
+    // contract its chain lists, for the leg-editing tests (M9-03).
+    let mut uvxy_json = serde_json::to_string(
+        &commands::load_fixture(&fixture_shell(), "uvxy").expect("the UVXY fixture loads"),
+    )
+    .expect("a fixture view serialises");
+    uvxy_json.push('\n');
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
+        ("fixtures/ipc/uvxy_fixture.json", uvxy_json.into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
         ("fixtures/ipc/f1_curves.json", curve_json.into_bytes()),
         ("fixtures/ipc/f1_analysis.bin", f1),

@@ -16,7 +16,7 @@ model: ModelRequest, };
 /**
  * Where the strategy and its chain come from.
  */
-export type AnalysisSource = { "kind": "fixture", fixture: string, preset: string, } | { "kind": "live", underlying: string, legs: Array<LegRequest>, };
+export type AnalysisSource = { "kind": "fixture", fixture: string, preset: string, legs?: Array<LegRequest>, } | { "kind": "live", underlying: string, legs: Array<LegRequest>, };
 
 /**
  * One leg of a live strategy.
@@ -84,6 +84,15 @@ reason: string | null, };
 export type FixtureChoice = { id: string, underlying: string, };
 
 /**
+ * The contracts one expiry lists, strikes ascending.
+ */
+export type ListedExpiryView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+expiry: string, strikes: Array<StrikeRowView>, };
+
+/**
  * An offline market as the symbol bar and date control need it.
  */
 export type FixtureView = { id: string, 
@@ -98,7 +107,12 @@ asOf: string,
 /**
  * The New York date of `asOf`, `YYYY-MM-DD`.
  */
-asOfDate: string, presets: Array<PresetView>, };
+asOfDate: string, presets: Array<PresetView>, 
+/**
+ * Every contract the fixture's chain lists, expiries ascending: what a
+ * leg can be edited onto.
+ */
+expiries: Array<ListedExpiryView>, };
 
 /**
  * Call or put.
@@ -403,7 +417,11 @@ export type QuoteCellView = {
 /**
  * The OCC symbol: what identifies a leg added from this cell.
  */
-symbol: string, bid: number, ask: number, };
+symbol: string, bid: number, ask: number, 
+/**
+ * Older than the chain's staleness limit when the chain was read.
+ */
+stale: boolean, };
 
 /**
  * The call and put at one strike of one expiry.

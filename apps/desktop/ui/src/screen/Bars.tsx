@@ -7,7 +7,19 @@ import type {
   TemplateView,
 } from "../bindings";
 import { type FormEvent, useEffect, useState } from "react";
-import type { Draft } from "../chain/rows";
+import {
+  EDIT_KEY,
+  EDIT_LABEL,
+  FLAG_TEXT,
+  LEG_EDITS,
+  type LegEdit,
+  type Listed,
+  applyEdit,
+  canEdit,
+  editForKey,
+  liquidityFlag,
+} from "../chain/edit";
+import type { Draft, DraftLeg } from "../chain/rows";
 import { legLabel } from "./stats";
 
 /** Past this the chain on screen has missed a refresh and reads "stale". */
@@ -204,6 +216,102 @@ function DraftLegs({ draft, onClear }: { draft: Draft; onClear: () => void }) {
 
 /** The template picker's entry while live legs are analysed. */
 const LIVE = "live";
+/** And its entry offline once a leg of the preset has been edited. */
+const EDITED = "edited";
+
+/** What each edit's button shows. */
+const EDIT_GLYPH: Record<LegEdit, string> = {
+  strikeUp: "K ▲",
+  strikeDown: "K ▼",
+  expiryEarlier: "◀ Exp",
+  expiryLater: "Exp ▶",
+  quantityUp: "+1",
+  quantityDown: "−1",
+  flip: "Flip",
+  remove: "Remove",
+};
+
+/**
+ * The legs as chips that can be edited in place. A chip is selected by
+ * focus or a click; the selected chip takes the keys, and the toolbar
+ * beside the chips does the same edits by button. An edit that would name
+ * a contract the chain does not list is disabled, and a key for it does
+ * nothing.
+ */
+function EditableLegs({
+  legs,
+  listing,
+  onLegs,
+}: {
+  legs: DraftLeg[];
+  listing: Listed[];
+  onLegs: (legs: DraftLeg[]) => void;
+}) {
+  const [picked, setPicked] = useState<number | null>(null);
+  const selected = picked !== null && picked < legs.length ? picked : null;
+  const chosen = selected !== null ? legs[selected] : undefined;
+  const make = (index: number, edit: LegEdit) => {
+    const result = applyEdit(listing, legs, index, edit);
+    if (!result) return;
+    setPicked(result.index);
+    onLegs(result.legs);
+  };
+  return (
+    <>
+      <ul className="legs" aria-label="Legs">
+        {legs.map(({ leg }, i) => {
+          const flag = liquidityFlag(listing, leg);
+          return (
+            // Keyed by place, so a chip keeps the focus while its contract
+            // changes under it.
+            <li
+              key={i}
+              tabIndex={0}
+              aria-selected={selected === i}
+              className={[
+                "chip",
+                leg.quantity < 0 ? "short" : "long",
+                "editable",
+                flag ? "flagged" : "",
+                selected === i ? "selected" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
+              data-flag={flag ?? undefined}
+              title={flag ? FLAG_TEXT[flag] : "Select to edit: ↑ ↓ strike, Shift+↑ ↓ expiry, + − quantity, Delete"}
+              onFocus={() => setPicked(i)}
+              onClick={() => setPicked(i)}
+              onKeyDown={(e) => {
+                const edit = editForKey(e.key, e.shiftKey);
+                if (!edit) return;
+                e.preventDefault();
+                make(i, edit);
+              }}
+            >
+              {legLabel(leg)}
+            </li>
+          );
+        })}
+      </ul>
+      {selected !== null && chosen && (
+        <div className="leg-editor" role="toolbar" aria-label="Edit leg">
+          {LEG_EDITS.map((edit) => (
+            <button
+              key={edit}
+              type="button"
+              aria-label={EDIT_LABEL[edit]}
+              title={EDIT_KEY[edit] ? `${EDIT_LABEL[edit]} (${EDIT_KEY[edit]})` : EDIT_LABEL[edit]}
+              disabled={!canEdit(listing, chosen, edit)}
+              onClick={() => make(selected, edit)}
+            >
+              {EDIT_GLYPH[edit]}
+            </button>
+          ))}
+        </div>
+      )}
+    </>
+  );
+}
 
 /** A template's entry: its name, and why it cannot be picked if it cannot. */
 function templateOption(id: string, label: string, reason: string | null) {
@@ -230,6 +338,11 @@ export function StrategyBar({
   liveTemplates = null,
   liveTemplate = null,
   onTemplate,
+  legs = null,
+  listing = [],
+  onLegs,
+  edited = false,
+  onAddLeg,
   draft,
   onClearDraft,
   onReview,
@@ -244,6 +357,16 @@ export function StrategyBar({
   /** The live template whose legs are on screen, until they are edited. */
   liveTemplate?: string | null;
   onTemplate?: (id: string) => void;
+  /** The legs on screen, named so they can be edited; null where they
+   * cannot be (no chain listing to edit them on). */
+  legs?: DraftLeg[] | null;
+  /** The contracts the chain on screen lists. */
+  listing?: Listed[];
+  onLegs?: (legs: DraftLeg[]) => void;
+  /** Offline: the legs are no longer the preset's. */
+  edited?: boolean;
+  /** Opens the chain drawer to add a leg from. */
+  onAddLeg?: () => void;
   draft: Draft;
   onClearDraft: () => void;
   /** Opens the order ticket; absent where orders cannot be sent. */
@@ -269,7 +392,16 @@ export function StrategyBar({
           </optgroup>
         </select>
       ) : (
-        <select aria-label="Template" value={preset} onChange={(e) => onPreset(e.target.value)}>
+        <select
+          aria-label="Template"
+          value={edited ? EDITED : preset}
+          onChange={(e) => onPreset(e.target.value)}
+        >
+          {edited && (
+            <option value={EDITED} disabled>
+              Edited legs
+            </option>
+          )}
           <optgroup label={`${fixture.underlying} fixture`}>
             {fixture.presets
               .filter((p) => !p.template)
@@ -286,19 +418,28 @@ export function StrategyBar({
           </optgroup>
         </select>
       )}
-      <ul className="legs" aria-label="Legs">
-        {(view?.legs ?? []).map((leg) => {
-          const label = legLabel(leg);
-          return (
-            <li
-              key={label}
-              className={leg.quantity < 0 ? "chip short" : "chip long"}
-            >
-              {label}
-            </li>
-          );
-        })}
-      </ul>
+      {legs !== null && onLegs ? (
+        <EditableLegs legs={legs} listing={listing} onLegs={onLegs} />
+      ) : (
+        <ul className="legs" aria-label="Legs">
+          {(view?.legs ?? []).map((leg) => {
+            const label = legLabel(leg);
+            return (
+              <li
+                key={label}
+                className={leg.quantity < 0 ? "chip short" : "chip long"}
+              >
+                {label}
+              </li>
+            );
+          })}
+        </ul>
+      )}
+      {onAddLeg && (
+        <button type="button" className="add-leg" onClick={onAddLeg}>
+          + Leg
+        </button>
+      )}
       <DraftLegs draft={draft} onClear={onClearDraft} />
       <button
         type="button"

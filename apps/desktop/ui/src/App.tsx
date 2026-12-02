@@ -9,7 +9,15 @@ import {
   type TemplateView,
   type TradeRequest,
 } from "./bindings";
-import { addLeg, analysisSource, type Draft, EMPTY_DRAFT, sameSource } from "./chain/rows";
+import { type Listed, legsFromView } from "./chain/edit";
+import {
+  addLeg,
+  analysisSource,
+  type Draft,
+  type DraftLeg,
+  EMPTY_DRAFT,
+  sameSource,
+} from "./chain/rows";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
 import type { Ghost } from "./chart/model";
@@ -32,7 +40,14 @@ export const OFFLINE_ORDERS =
 export const CHAIN_EVERY_MS = 30_000;
 
 /** A chain as last loaded: the moment its quotes describe, and when it came. */
-type ChainStamp = { asOf: string; at: number; spot: number; templates: TemplateView[] };
+type ChainStamp = {
+  asOf: string;
+  at: number;
+  spot: number;
+  templates: TemplateView[];
+  /** The contracts it lists: what a leg can be edited onto. */
+  expiries: Listed[];
+};
 
 /** What the chart says while a live symbol has no legs yet. */
 export const NO_LEGS = "No legs yet. Open Chain and add legs from it.";
@@ -68,6 +83,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [liveSymbol, setLiveSymbol] = useState<string | null>(null);
   // The template whose legs are on the live chain, until they are edited.
   const [liveTemplate, setLiveTemplate] = useState<string | null>(null);
+  // Offline: a leg of the preset has been edited, so the draft's legs, not
+  // the preset's, are what is on screen, even when none are left.
+  const [edited, setEdited] = useState(false);
   // Why the symbol last entered could not be loaded, and whether one is
   // being loaded now.
   const [symbolProblem, setSymbolProblem] = useState<string | null>(null);
@@ -85,6 +103,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const clearDraft = useCallback(() => {
     setDraft(EMPTY_DRAFT);
     setLiveTemplate(null);
+    setEdited(false);
     setDays(0);
   }, []);
   // Another underlying starts again: no legs, no ticket, no explorer, today.
@@ -111,11 +130,15 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     },
     [liveSymbol, startAgain],
   );
-  // Offline: one of the fixture's strategies or a template on its chain.
-  const onPreset = useCallback((id: string) => {
-    setPreset(id);
-    setDays(0);
-  }, []);
+  // Offline: one of the fixture's strategies or a template on its chain,
+  // as it stands: any edits to the legs on screen are dropped.
+  const onPreset = useCallback(
+    (id: string) => {
+      clearDraft();
+      setPreset(id);
+    },
+    [clearDraft],
+  );
 
   // The account is independent of the chart: a failure here never blocks it.
   const loadAccount = useCallback(() => {
@@ -145,6 +168,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         at: Date.now(),
         spot: chain.spot,
         templates: chain.templates,
+        expiries: chain.expiries,
       },
     }));
   }, []);
@@ -228,13 +252,21 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
 
   // On a live symbol, its legs once there are any; offline, the fixture's
   // preset.
-  const source = useMemo(
-    () =>
-      liveSymbol !== null && draft.legs.length === 0
-        ? null
-        : analysisSource(draft, fixture, preset),
-    [liveSymbol, draft, fixture, preset],
-  );
+  const source = useMemo((): AnalysisSource | null => {
+    if (liveSymbol !== null) {
+      return draft.legs.length === 0 ? null : analysisSource(draft, fixture, preset);
+    }
+    if (!edited) return analysisSource(EMPTY_DRAFT, fixture, preset);
+    // The preset's legs after an edit: those legs on the fixture's chain.
+    return fixture && draft.legs.length > 0
+      ? {
+          kind: "fixture",
+          fixture: fixture.id,
+          preset,
+          legs: draft.legs.map(({ symbol, leg }) => ({ symbol, quantity: leg.quantity })),
+        }
+      : null;
+  }, [liveSymbol, edited, draft, fixture, preset]);
   // With nothing to analyse, nothing analysed earlier is shown: not even
   // for the one render before the answers held are cleared.
   const analysis = source ? analysisHeld : null;
@@ -296,6 +328,29 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       setDays(0);
     },
     [liveTemplates, liveSymbol],
+  );
+  // The contracts a leg on screen can be edited onto, and the legs named
+  // so that they can be: the draft's, or offline the preset's as analysed.
+  const listing = useMemo(
+    () => (liveSymbol !== null ? (chain?.expiries ?? []) : (fixture?.expiries ?? [])),
+    [liveSymbol, chain, fixture],
+  );
+  const presetLegs = useMemo(
+    () =>
+      liveSymbol === null && !edited && analysis && source && sameSource(analysis.view.source, source)
+        ? legsFromView(listing, analysis.view.legs)
+        : null,
+    [liveSymbol, edited, analysis, source, listing],
+  );
+  const editableLegs = liveSymbol !== null || edited ? draft.legs : presetLegs;
+  const onLegs = useCallback(
+    (legs: DraftLeg[]) => {
+      setDraft({ underlying: liveSymbol ?? fixture?.underlying ?? "", legs });
+      setLiveTemplate(null);
+      if (liveSymbol === null) setEdited(true);
+      setDays(0);
+    },
+    [liveSymbol, fixture],
   );
   // The moment the live chain's quotes describe: when it moves, the shell
   // holds a new chain and the analysis is asked for again.
@@ -416,7 +471,12 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         liveTemplates={liveSymbol !== null ? (liveTemplates ?? []) : null}
         liveTemplate={liveTemplate}
         onTemplate={onTemplate}
-        draft={draft}
+        legs={editableLegs}
+        listing={listing}
+        onLegs={onLegs}
+        edited={edited}
+        onAddLeg={() => setChainOpen(true)}
+        draft={liveSymbol !== null ? draft : EMPTY_DRAFT}
         onClearDraft={clearDraft}
         onReview={
           trading && source?.kind === "live"
@@ -445,7 +505,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
               {error}
             </p>
           )}
-          {liveSymbol !== null && !source && !error && (
+          {(liveSymbol !== null || edited) && !source && !error && (
             <p className="muted no-legs" data-chart="noLegs">
               {NO_LEGS}
             </p>

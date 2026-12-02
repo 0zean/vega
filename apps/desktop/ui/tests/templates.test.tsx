@@ -50,6 +50,7 @@ const FIXTURE: FixtureView = {
   asOf: "2026-11-18T21:00:00Z",
   asOfDate: "2026-11-18",
   presets: TEST_PRESETS,
+  expiries: [],
 };
 
 function fakeIpc(chain: ChainView = CHAIN) {

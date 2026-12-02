@@ -22,12 +22,14 @@
           "call": {
             "symbol": "UVXY261218C00020000",
             "bid": 4.4,
-            "ask": 4.6
+            "ask": 4.6,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY261218P00020000",
             "bid": 0.95,
-            "ask": 1.05
+            "ask": 1.05,
+            "stale": false
           }
         },
         {
@@ -35,12 +37,14 @@
           "call": {
             "symbol": "UVXY261218C00025000",
             "bid": 1.55,
-            "ask": 1.65
+            "ask": 1.65,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY261218P00025000",
             "bid": 3.05,
-            "ask": 3.2
+            "ask": 3.2,
+            "stale": false
           }
         },
         {
@@ -48,12 +52,14 @@
           "call": {
             "symbol": "UVXY261218C00030000",
             "bid": 0.55,
-            "ask": 0.62
+            "ask": 0.62,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY261218P00030000",
             "bid": 7.0,
-            "ask": 7.3
+            "ask": 7.3,
+            "stale": false
           }
         }
       ]
@@ -70,12 +76,14 @@
           "call": {
             "symbol": "UVXY270115C00020000",
             "bid": 5.2,
-            "ask": 5.45
+            "ask": 5.45,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY270115P00020000",
             "bid": 1.7,
-            "ask": 1.85
+            "ask": 1.85,
+            "stale": false
           }
         },
         {
@@ -83,12 +91,14 @@
           "call": {
             "symbol": "UVXY270115C00025000",
             "bid": 2.55,
-            "ask": 2.7
+            "ask": 2.7,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY270115P00025000",
             "bid": 4.0,
-            "ask": 4.2
+            "ask": 4.2,
+            "stale": false
           }
         },
         {
@@ -96,12 +106,14 @@
           "call": {
             "symbol": "UVXY270115C00030000",
             "bid": 1.3,
-            "ask": 1.4
+            "ask": 1.4,
+            "stale": false
           },
           "put": {
             "symbol": "UVXY270115P00030000",
             "bid": 7.7,
-            "ask": 8.0
+            "ask": 8.0,
+            "stale": false
           }
         }
       ]

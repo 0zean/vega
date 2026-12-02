@@ -170,8 +170,16 @@ impl ModelRequest {
     rename_all_fields = "camelCase"
 )]
 pub enum AnalysisSource {
-    /// One of an offline fixture's presets, at the preset's own entry.
-    Fixture { fixture: String, preset: String },
+    /// One of an offline fixture's presets, at the preset's own entry; or,
+    /// with `legs`, those legs on the fixture's chain, entered at its mids:
+    /// what the preset becomes once a leg of it is edited.
+    Fixture {
+        fixture: String,
+        preset: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional)]
+        legs: Option<Vec<LegRequest>>,
+    },
     /// Explicit legs on the live chain last loaded for `underlying`,
     /// entered at the chain's mids.
     Live {
@@ -247,6 +255,18 @@ pub struct FixtureView {
     /// The New York date of `asOf`, `YYYY-MM-DD`.
     pub as_of_date: String,
     pub presets: Vec<PresetView>,
+    /// Every contract the fixture's chain lists, expiries ascending: what a
+    /// leg can be edited onto.
+    pub expiries: Vec<ListedExpiryView>,
+}
+
+/// The contracts one expiry lists, strikes ascending.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ListedExpiryView {
+    /// `YYYY-MM-DD`.
+    pub expiry: String,
+    pub strikes: Vec<StrikeRowView>,
 }
 
 impl FixtureView {
@@ -264,6 +284,21 @@ impl FixtureView {
             spot: fixture.chain.spot().as_f64(),
             as_of: rfc3339(fixture.chain.as_of()),
             as_of_date: market_date(fixture.chain.as_of()).to_string(),
+            expiries: fixture
+                .chain
+                .slices()
+                .iter()
+                .map(|slice| ListedExpiryView {
+                    expiry: slice.expiry().to_string(),
+                    strikes: strike_rows(
+                        fixture.chain.underlying(),
+                        slice.expiry(),
+                        slice.calls(),
+                        slice.puts(),
+                        fixture.chain.as_of(),
+                    ),
+                })
+                .collect(),
             presets: fixture
                 .presets
                 .iter()
@@ -1108,6 +1143,8 @@ pub struct QuoteCellView {
     pub symbol: String,
     pub bid: f64,
     pub ask: f64,
+    /// Older than the chain's staleness limit when the chain was read.
+    pub stale: bool,
 }
 
 /// The call and put at one strike of one expiry.
@@ -1201,11 +1238,12 @@ pub struct ChainView {
     pub nonstandard: Vec<NonstandardView>,
 }
 
-fn cell(symbol: OccSymbol, quote: Quote) -> QuoteCellView {
+fn cell(symbol: OccSymbol, quote: Quote, as_of: vega_domain::Timestamp) -> QuoteCellView {
     QuoteCellView {
         symbol: symbol.to_string(),
         bid: quote.bid().as_f64(),
         ask: quote.ask().as_f64(),
+        stale: as_of - quote.at() > crate::commands::STALE_AFTER,
     }
 }
 
@@ -1215,6 +1253,7 @@ fn strike_rows(
     expiry: Expiry,
     calls: &ChainSide,
     puts: &ChainSide,
+    as_of: vega_domain::Timestamp,
 ) -> Vec<StrikeRowView> {
     let mut calls = calls.rows().peekable();
     let mut puts = puts.rows().peekable();
@@ -1232,10 +1271,10 @@ fn strike_rows(
         };
         let call = calls
             .next_if(|r| r.contract.strike == strike)
-            .map(|r| cell(symbol(Right::Call, strike), r.quote));
+            .map(|r| cell(symbol(Right::Call, strike), r.quote, as_of));
         let put = puts
             .next_if(|r| r.contract.strike == strike)
-            .map(|r| cell(symbol(Right::Put, strike), r.quote));
+            .map(|r| cell(symbol(Right::Put, strike), r.quote, as_of));
         rows.push(StrikeRowView {
             strike: strike.as_f64(),
             call,
@@ -1271,6 +1310,7 @@ impl ChainView {
                         slice.expiry(),
                         slice.calls(),
                         slice.puts(),
+                        snapshot.as_of(),
                     ),
                 })
                 .collect(),
