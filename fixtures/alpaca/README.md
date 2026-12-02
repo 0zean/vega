@@ -58,6 +58,18 @@ buying-power estimate and the account's options buying power before and
 after). Order ids are replaced as above. Recorded file names that are not
 an upper-case ticker are never read as market-data recordings by M1-10.
 
+The M7-07 probe (`cargo run -p vega-alpaca --example paper_fill --
+--submit`, run by the account owner in the regular session) buys one call
+and a one-wide call spread in the paper account, tries a short call against
+the long held, and sells everything again. It adds `paper_fill_calls.json`
+(every call to the order, positions, fill-activity and contracts endpoints,
+request and reply, by step), `paper_fill_events.json` (every trading-stream
+message) and `paper_fill_summary.json` (what each order came to, and each
+fill as the stream reported it). Identifiers are replaced by numbered
+stand-ins (`id-1`, `exec-1`, `client-1`, `event-1`), the same stand-in for
+the same value across all three files, so a leg's order can still be matched
+to the update that reports it.
+
 `order_f4.json` (plan unit M4-03) is the `POST /v2/orders` body for F4
 reviewed at a 1.14 debit under review id 1, written from Alpaca's documented
 order fields and the M1-11 probe's body. M4-10 confirms the names against

@@ -14,8 +14,9 @@
 //! stream listens. The tracker applies each fill once, so overlap is
 //! harmless.
 //!
-//! Event names follow Alpaca's documentation; M4-10 confirms them, and the
-//! shape of multi-leg fills, against recorded updates.
+//! Event names follow Alpaca's documentation and M4-10's recorded updates;
+//! the shape of fills, single-leg and multi-leg, is as the M7-07 probe
+//! recorded them (`fixtures/alpaca/recorded/paper_fill_events.json`).
 
 use std::fmt;
 use std::str::FromStr;
@@ -291,9 +292,28 @@ pub fn order_update(data: &Value) -> Option<OrderUpdate> {
     })
 }
 
+/// The fill a `fill` or `partial_fill` update reports.
+///
+/// A single-leg order's fill names its execution. A multi-leg order's does
+/// not: Alpaca sends one update for the whole order, with `qty` in units of
+/// the order and `price` the net per unit, and puts an execution on each
+/// entry of `legs` instead (the M7-07 probe's recordings). Those ids,
+/// joined, identify the fill.
 fn execution(data: &Value) -> Option<Execution> {
+    let id = match data.get("execution_id").and_then(Value::as_str) {
+        Some(id) => id.to_string(),
+        None => {
+            let legs = data.get("legs")?.as_array()?;
+            let ids: Option<Vec<&str>> = legs
+                .iter()
+                .map(|leg| leg.get("execution_id")?.as_str())
+                .collect();
+            let ids = ids.filter(|ids| !ids.is_empty())?;
+            ids.join("+")
+        }
+    };
     Some(Execution {
-        id: data.get("execution_id")?.as_str()?.to_string(),
+        id,
         qty: decimal(data.get("qty")?)?,
         price: decimal(data.get("price")?)?,
         at: Timestamp::from_str(data.get("timestamp")?.as_str()?).ok()?,

@@ -4,6 +4,7 @@
 //! section 9 for what Alpaca provides.
 
 mod dto;
+pub mod fill_probe;
 pub mod gateway;
 pub mod http;
 pub mod limiter;

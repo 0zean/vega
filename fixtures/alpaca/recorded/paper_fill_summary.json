@@ -1,0 +1,109 @@
+{
+  "close": "filled",
+  "cover": "cancelled",
+  "feed": "opra",
+  "fills_on_the_stream": [
+    {
+      "event": "fill",
+      "execution_id": "exec-2",
+      "legs": null,
+      "order": "id-1",
+      "order_class": "simple",
+      "order_filled_avg_price": "1.07",
+      "order_filled_qty": "1",
+      "order_qty": "1",
+      "order_symbol": "UVXY261211C00018500",
+      "position_qty": "1",
+      "price": "1.07",
+      "qty": "1",
+      "timestamp": "2026-12-02T18:55:59.544413611Z"
+    },
+    {
+      "event": "fill",
+      "execution_id": null,
+      "legs": [
+        {
+          "filled_avg_price": "1.07",
+          "filled_qty": "1",
+          "order": "id-3",
+          "qty": "1",
+          "ratio_qty": "1",
+          "symbol": "UVXY261211C00018500"
+        },
+        {
+          "filled_avg_price": "0.8",
+          "filled_qty": "1",
+          "order": "id-4",
+          "qty": "1",
+          "ratio_qty": "1",
+          "symbol": "UVXY261211C00019000"
+        }
+      ],
+      "order": "id-2",
+      "order_class": "mleg",
+      "order_filled_avg_price": "0.27",
+      "order_filled_qty": "1",
+      "order_qty": "1",
+      "order_symbol": "",
+      "position_qty": null,
+      "price": "0.27",
+      "qty": "1",
+      "timestamp": "2026-12-02T18:56:00.730419763Z"
+    },
+    {
+      "event": "fill",
+      "execution_id": null,
+      "legs": [
+        {
+          "filled_avg_price": "0.9",
+          "filled_qty": "2",
+          "order": "id-10",
+          "qty": "2",
+          "ratio_qty": "2",
+          "symbol": "UVXY261211C00018500"
+        },
+        {
+          "filled_avg_price": "0.92",
+          "filled_qty": "1",
+          "order": "id-11",
+          "qty": "1",
+          "ratio_qty": "1",
+          "symbol": "UVXY261211C00019000"
+        }
+      ],
+      "order": "id-9",
+      "order_class": "mleg",
+      "order_filled_avg_price": "-0.88",
+      "order_filled_qty": "1",
+      "order_qty": "1",
+      "order_symbol": "",
+      "position_qty": null,
+      "price": "-0.88",
+      "qty": "1",
+      "timestamp": "2026-12-02T18:56:04.960807427Z"
+    }
+  ],
+  "left_open": false,
+  "quotes": {
+    "far": {
+      "ask": "0.76",
+      "bid": "0.67",
+      "symbol": "UVXY261211C00019500"
+    },
+    "long": {
+      "ask": "1.07",
+      "bid": "0.9",
+      "symbol": "UVXY261211C00018500"
+    },
+    "short": {
+      "ask": "0.92",
+      "bid": "0.8",
+      "symbol": "UVXY261211C00019000"
+    }
+  },
+  "single": "filled",
+  "spread": "filled",
+  "stream_messages": 14,
+  "submitted_at": "2026-12-02T18:56:01.464159800+00:00",
+  "underlying": "UVXY"
+}
