@@ -73,7 +73,7 @@ function fakeTrading() {
       detail: null,
       journalProblem: null,
     }),
-    openOrders: async () => ({ orders: [], journalProblem: null }),
+    openOrders: async () => ({ orders: [], journalProblem: null, fills: 0 }),
     resolveOrder: async (reviewId) => ({
       clientOrderId: `vega-${reviewId}`,
       brokerId: "order-1",
@@ -575,7 +575,7 @@ describe("no fill is lost", () => {
       <OpenOrders
         trading={{
           ...trading,
-          openOrders: async () => ({ orders: open, journalProblem: null }),
+          openOrders: async () => ({ orders: open, journalProblem: null, fills: 0 }),
           cancelOrder: async (brokerId) => {
             cancelled.push(brokerId);
             open = [];
@@ -605,6 +605,7 @@ describe("no fill is lost", () => {
           openOrders: async () => ({
             orders: [{ ...F4_OPEN, brokerId: null, state: "pending" }],
             journalProblem: null,
+            fills: 0,
           }),
         }}
       />,
@@ -625,7 +626,7 @@ describe("no fill is lost", () => {
         state={{ status: "loaded", account: ACCOUNT }}
         orders={
           <OpenOrders
-            trading={{ ...trading, openOrders: async () => ({ orders: [], journalProblem: problem }) }}
+            trading={{ ...trading, openOrders: async () => ({ orders: [], journalProblem: problem, fills: 0 }) }}
           />
         }
       />,
@@ -645,7 +646,7 @@ describe("no fill is lost", () => {
           ...trading,
           openOrders: async () => {
             asked++;
-            return { orders: [], journalProblem: null };
+            return { orders: [], journalProblem: null, fills: 0 };
           },
         }}
       />,

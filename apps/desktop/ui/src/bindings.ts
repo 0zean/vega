@@ -680,7 +680,12 @@ filled: string, };
 /**
  * The orders still open, and whether the journal is keeping up.
  */
-export type OpenOrdersView = { orders: Array<OpenOrderView>, journalProblem: string | null, };
+export type OpenOrdersView = { orders: Array<OpenOrderView>, journalProblem: string | null, 
+/**
+ * How many fills this session knows of, on open orders and finished
+ * ones. When it moves, the account's balances have changed.
+ */
+fills: number, };
 
 /**
  * Asks for the hedge strip and explorer for `source`'s strategy.

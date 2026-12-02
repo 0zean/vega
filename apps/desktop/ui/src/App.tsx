@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AnalysisSource,
+  type ChainView,
   type FixtureView,
   type HedgeView,
   LIVE_CONFIRMATION,
@@ -26,6 +27,12 @@ import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 export const OFFLINE_ORDERS =
   "Orders need a live chain. This is an offline fixture: open Chain and add the legs from it.";
 
+/** How often the chain of the live strategy on screen is loaded again. */
+export const CHAIN_EVERY_MS = 30_000;
+
+/** A chain as last loaded: the moment its quotes describe, and when it came. */
+type ChainStamp = { asOf: string; at: number };
+
 const HEDGE_COST = 0.002;
 const HEDGE_RISK_AVERSION = 0.001;
 const SPOT_VOL_PER_DOLLAR = 0;
@@ -49,7 +56,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
   const [hedge, setHedge] = useState<HedgeView | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
-  const [selected, setSelected] = useState<number | null>(null);
+  // The adjustment selected, by its label: a refreshed strip may reorder.
+  const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
+  // Each live underlying's chain, as last loaded by anything on screen.
+  const [chains, setChains] = useState<Record<string, ChainStamp>>({});
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [model, setModel] = useState<ModelRequest>(DEFAULT_MODEL);
   // While a what-if is active: the horizon curve it is compared against.
@@ -82,6 +92,21 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     );
   }, [ipc]);
   useEffect(loadAccount, [loadAccount]);
+
+  // A fill moves the balances: read them again when the count of fills does.
+  const fillsSeen = useRef<number | null>(null);
+  const onFills = useCallback(
+    (fills: number) => {
+      const before = fillsSeen.current;
+      fillsSeen.current = fills;
+      if (before !== null && fills !== before) loadAccount();
+    },
+    [loadAccount],
+  );
+
+  const noteChain = useCallback((chain: ChainView) => {
+    setChains((held) => ({ ...held, [chain.underlying]: { asOf: chain.asOf, at: Date.now() } }));
+  }, []);
 
   const trading = ipc.trading;
   const onEnableLive = useMemo(
@@ -145,9 +170,36 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     [ipc],
   );
 
+  // What a ticket calls to price from fresh quotes, and what the screen
+  // calls every 30 seconds: the live chain of the strategy on screen,
+  // loaded again.
+  const liveUnderlying = source?.kind === "live" ? source.underlying : null;
+  const reloadChain = useCallback(
+    () =>
+      liveUnderlying
+        ? ipc
+            .loadChain({ underlying: liveUnderlying, includeNonstandard: false })
+            .then(noteChain)
+        : Promise.resolve(),
+    [ipc, liveUnderlying, noteChain],
+  );
+  // Whether or not the drawer is open. A failed reload leaves the chain's
+  // age counting, which is how the screen says so.
+  useEffect(() => {
+    if (!liveUnderlying) return;
+    const timer = setInterval(() => {
+      reloadChain().catch(() => {});
+    }, CHAIN_EVERY_MS);
+    return () => clearInterval(timer);
+  }, [liveUnderlying, reloadChain]);
+  const chain = liveUnderlying ? (chains[liveUnderlying] ?? null) : null;
+  // The moment the live chain's quotes describe: when it moves, the shell
+  // holds a new chain and the analysis is asked for again.
+  const chainAsOf = chain?.asOf ?? null;
+
   useEffect(() => {
     if (source) request(source, days, model);
-  }, [source, days, model, request]);
+  }, [source, days, model, request, chainAsOf]);
 
   // The hedge strip follows the strategy on screen: asked for on the same
   // grid as its analysis, so each candidate's change lines up with the curve.
@@ -180,14 +232,22 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
 
   // A new strategy closes the explorer and any selection.
   useEffect(() => {
-    setSelected(null);
+    setSelectedLabel(null);
     setExplorerOpen(false);
   }, [source]);
 
+  // A selection the refreshed strip no longer offers is none.
+  const found =
+    selectedLabel === null
+      ? -1
+      : (hedge?.candidates.findIndex((c) => c.label === selectedLabel) ?? -1);
+  const selected = found < 0 ? null : found;
+
   const onSelectCandidate = useCallback(
     (index: number | null) => {
-      setSelected(index);
-      const trades = index !== null ? hedge?.candidates[index]?.trades : undefined;
+      const picked = index !== null ? hedge?.candidates[index] : undefined;
+      setSelectedLabel(picked?.label ?? null);
+      const trades = picked?.trades;
       if (trades && trading) {
         // Pre-filled, in the draft state: review is still yours to do.
         setTicketTrades(trades);
@@ -195,17 +255,6 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       }
     },
     [hedge, trading],
-  );
-
-  // What a ticket calls to price from fresh quotes: the live chain of the
-  // strategy on screen, loaded again.
-  const liveUnderlying = source?.kind === "live" ? source.underlying : null;
-  const reloadChain = useCallback(
-    () =>
-      liveUnderlying
-        ? ipc.loadChain({ underlying: liveUnderlying, includeNonstandard: false })
-        : Promise.resolve(),
-    [ipc, liveUnderlying],
   );
 
   if (!fixture) {
@@ -230,11 +279,12 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       <TopBar
         state={account}
         onEnableLive={onEnableLive}
-        orders={trading && <OpenOrders trading={trading} refresh={ticketOpen} />}
+        orders={trading && <OpenOrders trading={trading} refresh={ticketOpen} onFills={onFills} />}
       />
       <SymbolBar
         fixture={fixture}
         live={view?.source.kind === "live" ? view : null}
+        loadedAt={chain?.at ?? null}
         chainOpen={chainOpen}
         onChain={() => setChainOpen((o) => !o)}
         onFixture={onFixture}
@@ -261,7 +311,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         explorerOpen={explorerOpen}
         onSuggest={() => {
           setExplorerOpen((open) => !open);
-          setSelected(null);
+          setSelectedLabel(null);
         }}
         selected={selected}
         onSelect={onSelectCandidate}
@@ -289,7 +339,12 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         </section>
         <StatsColumn view={view} />
       </div>
-      {chainOpen && <ChainDrawer ipc={ipc} onLeg={onLeg} onClose={() => setChainOpen(false)} />}
+      {chainOpen && <ChainDrawer
+          ipc={ipc}
+          onLeg={onLeg}
+          onLoaded={noteChain}
+          onClose={() => setChainOpen(false)}
+        />}
       {trading && source && ticketOpen && (
         <Ticket
           key={JSON.stringify([source, ticketTrades])}

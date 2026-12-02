@@ -166,6 +166,12 @@ impl OrderTracker {
         }
     }
 
+    /// How many executions are held across every order. It only grows
+    /// while orders are tracked, so a change in it means a fill.
+    pub fn executions(&self) -> usize {
+        self.orders.values().map(|o| o.executions.len()).sum()
+    }
+
     pub fn get(&self, broker_id: &str) -> Option<&TrackedOrder> {
         self.orders.get(broker_id)
     }

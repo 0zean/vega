@@ -306,6 +306,12 @@ impl Trading {
             .clone()
     }
 
+    /// How many fills the order tracker holds: this session's, and those
+    /// of earlier orders taken up from the journal.
+    pub fn fills(&self) -> u32 {
+        u32::try_from(lock(&self.tracker).executions()).unwrap_or(u32::MAX)
+    }
+
     /// The broker's record of `symbol` as something to sell short, if it
     /// has been read this session.
     pub fn asset(&self, symbol: &Symbol) -> Option<AssetRecord> {
@@ -1094,6 +1100,7 @@ pub fn open_orders<K, A>(shell: &Shell<K, A>) -> Result<OpenOrdersView, IpcError
             })
             .collect(),
         journal_problem: shell.trading().journal_problem(),
+        fills: shell.trading().fills(),
     })
 }
 

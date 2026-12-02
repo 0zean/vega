@@ -800,3 +800,9 @@ table.scoreboard .scored-from {
   all: unset;
   cursor: pointer;
 }
+
+/* The live chain has missed its reloads (M8-05). */
+.symbol-bar .chain-age.stale {
+  color: var(--short);
+  font-weight: 600;
+}

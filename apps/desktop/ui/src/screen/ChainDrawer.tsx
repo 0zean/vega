@@ -63,8 +63,11 @@ export function ChainDrawer({
   ipc,
   onLeg,
   onClose,
+  onLoaded,
 }: {
   ipc: Pick<Ipc, "loadChain">;
+  /** Told each chain as it arrives, so the screen can follow it. */
+  onLoaded?: (chain: ChainView) => void;
   onLeg: (click: LegClick) => void;
   onClose: () => void;
 }) {
@@ -85,6 +88,7 @@ export function ChainDrawer({
           setChain(view);
           setError(null);
           setLoading(false);
+          onLoaded?.(view);
         },
         (e: unknown) => {
           if (id !== latest.current) return;
@@ -93,7 +97,7 @@ export function ChainDrawer({
         },
       );
     },
-    [ipc],
+    [ipc, onLoaded],
   );
 
   // Load once on opening. Typing a symbol loads nothing until it is submitted.

@@ -32,8 +32,11 @@ function describe(order: OpenOrderView): string {
 export function OpenOrders({
   trading,
   refresh,
+  onFills,
 }: {
   trading: TradingIpc;
+  /** Told the session's fill count each time the orders are read. */
+  onFills?: (fills: number) => void;
   /** Changes when an order may have been sent, so the list is asked for again. */
   refresh?: unknown;
 }) {
@@ -46,10 +49,11 @@ export function OpenOrders({
       (orders) => {
         setView(orders);
         setError(null);
+        onFills?.(orders.fills);
       },
       (e: unknown) => setError(describeError(e)),
     );
-  }, [trading]);
+  }, [trading, onFills]);
 
   // `refresh` is not read: a change in it is the signal to ask again.
   useEffect(() => {

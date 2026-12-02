@@ -5,17 +5,55 @@ import type {
   FixtureView,
   ModelRequest,
 } from "../bindings";
+import { useEffect, useState } from "react";
 import type { Draft } from "../chain/rows";
 import { legLabel } from "./stats";
+
+/** Past this the chain on screen has missed a refresh and reads "stale". */
+export const CHAIN_STALE_MS = 60_000;
+
+/** An age in words: seconds up to two minutes, then whole minutes. */
+export function ageText(ms: number): string {
+  const seconds = Math.max(0, Math.floor(ms / 1000));
+  return seconds < 120 ? `${seconds}s` : `${Math.floor(seconds / 60)} min`;
+}
+
+/**
+ * How long ago the chain on screen was loaded, counted up each second.
+ * It is the age of the load, not of the quotes: when the market is closed
+ * the quotes are older, and the as-of beside it says how old.
+ */
+function ChainAge({ loadedAt }: { loadedAt: number }) {
+  const [now, setNow] = useState(() => Date.now());
+  useEffect(() => {
+    setNow(Date.now());
+    const timer = setInterval(() => setNow(Date.now()), 1000);
+    return () => clearInterval(timer);
+  }, [loadedAt]);
+  const age = now - loadedAt;
+  const stale = age > CHAIN_STALE_MS;
+  return (
+    <span
+      className={stale ? "chain-age stale" : "chain-age muted"}
+      data-chain-age={stale ? "stale" : "fresh"}
+      title="How long ago this chain was loaded. It is loaded again every 30 seconds; past 60 the last reloads have failed."
+    >
+      {stale ? `stale · loaded ${ageText(age)} ago` : `loaded ${ageText(age)} ago`}
+    </span>
+  );
+}
 
 /** Underlying, price, where the data comes from, and the drawers. */
 export function SymbolBar({
   fixture,
   live,
+  loadedAt = null,
   chainOpen,
   onChain,
   onFixture,
 }: {
+  /** When the live chain analysed was last loaded, on this machine's clock. */
+  loadedAt?: number | null;
   fixture: FixtureView;
   /** The analysis shown, when it is of live legs. */
   live: AnalysisView | null;
@@ -55,6 +93,7 @@ export function SymbolBar({
       <span className="source">
         {live ? "Live chain" : "Offline · synthetic fixture"}
       </span>
+      {live && loadedAt !== null && <ChainAge loadedAt={loadedAt} />}
       <button
         type="button"
         className="drawer-toggle"

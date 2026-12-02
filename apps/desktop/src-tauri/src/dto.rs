@@ -1047,6 +1047,9 @@ pub struct OpenOrderView {
 pub struct OpenOrdersView {
     pub orders: Vec<OpenOrderView>,
     pub journal_problem: Option<String>,
+    /// How many fills this session knows of, on open orders and finished
+    /// ones. When it moves, the account's balances have changed.
+    pub fills: u32,
 }
 
 /// Asks for the live chain of one underlying.

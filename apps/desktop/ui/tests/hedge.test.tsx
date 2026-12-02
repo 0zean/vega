@@ -68,7 +68,7 @@ function fakeIpc(hedge: HedgeView) {
     orderStatus: async () => {
       throw new Error("no orders");
     },
-    openOrders: async () => ({ orders: [], journalProblem: null }),
+    openOrders: async () => ({ orders: [], journalProblem: null, fills: 0 }),
     resolveOrder: async () => {
       throw new Error("nothing is unresolved here");
     },
