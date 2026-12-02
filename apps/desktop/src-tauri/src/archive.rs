@@ -13,12 +13,12 @@ use std::sync::Mutex;
 use std::time::Duration;
 
 use chrono::{Datelike, NaiveTime, Weekday};
-use vega_analytics::baseline::{Baseline, Rates, baseline};
+use vega_analytics::baseline::{Baseline, Rates};
 use vega_app::chain::Series;
 use vega_app::ports::{Clock, LiveChainSource};
 use vega_domain::{ChainSnapshot, NaiveDate, Symbol, Timestamp, market_date};
 
-use crate::commands::{STALE_AFTER, Shell};
+use crate::commands::Shell;
 use crate::store::{Archive, Archived, StoreError};
 
 /// Underlyings archived every day, until a settings screen chooses them.
@@ -111,7 +111,7 @@ pub async fn run_due<K: Clock, A: LiveChainSource>(
             }
         };
         let rates = shell.rates().baseline();
-        let figures = baseline(&chain.snapshot, rates, STALE_AFTER);
+        let figures = shell.live_baseline(&underlying, &chain.snapshot);
         let result = store_run(
             &mut lock(),
             &chain.snapshot,

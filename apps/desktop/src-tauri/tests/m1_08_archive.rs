@@ -278,7 +278,7 @@ fn m1_08_4_atm_iv_series_has_one_value_per_archived_day_ascending() {
 
     let day = |d| NaiveDate::from_str(d).unwrap();
     assert_eq!(
-        archive.atm_iv_series(&uvxy()).unwrap(),
+        archive.atm_iv_series(&uvxy(), 1).unwrap(),
         [
             (day("2026-11-27"), Some(1.00)),
             (day("2026-11-30"), Some(0.92)),
@@ -288,7 +288,7 @@ fn m1_08_4_atm_iv_series_has_one_value_per_archived_day_ascending() {
     );
     assert!(
         archive
-            .atm_iv_series(&Symbol::parse("VXX").unwrap())
+            .atm_iv_series(&Symbol::parse("VXX").unwrap(), 1)
             .unwrap()
             .is_empty()
     );

@@ -4,7 +4,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, OnceLock};
 
-use vega_analytics::baseline::{Baseline, baseline};
+use vega_analytics::baseline::{Baseline, baseline, baseline_on};
 use vega_analytics::iv_history::iv_standing;
 use vega_analytics::market::MarketModel;
 
@@ -144,9 +144,16 @@ impl<K, A> Shell<K, A> {
             .map_err(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
     }
 
-    /// Gives the shell its rate table. Only the first one is kept.
+    /// Gives the shell its rate table. Only the first one is kept. Market
+    /// models built before it was known are dropped, so the next use of
+    /// each is on this table.
     pub fn attach_rates(&self, table: RateTable) -> Result<(), RateTable> {
-        self.rates.set(table)
+        self.rates.set(table)?;
+        self.models
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clear();
+        Ok(())
     }
 
     /// The rate table in use: the one attached, or else the built-in one.
@@ -211,6 +218,18 @@ impl<K: Clock, A> Shell<K, A> {
     /// The live chains loaded so far, shared by the drawer and the archive.
     pub fn live(&self) -> &LiveChains {
         &self.live
+    }
+
+    /// The baseline figures of a live `chain`: read from its market model,
+    /// so each expiry's ATM vol is the surface's at the implied forward. A
+    /// chain too thin to make a model falls back to the first method, its
+    /// quotes around a forward on the table's rate with no carry, and the
+    /// figures say which they are.
+    pub fn live_baseline(&self, underlying: &Symbol, chain: &Arc<ChainSnapshot>) -> Baseline {
+        match self.market_model(underlying, chain) {
+            Ok(model) => baseline_on(chain, &model, STALE_AFTER),
+            Err(_) => baseline(chain, self.rates().baseline(), STALE_AFTER),
+        }
     }
 
     /// The market model of `chain`: built the first time it is asked for,
@@ -288,13 +307,14 @@ pub async fn load_chain<K: Clock, A: LiveChainSource>(
         .load_at(account, &underlying, series, now)
         .await?;
     let rates = shell.rates().baseline();
-    let figures = baseline(&chain.snapshot, rates, STALE_AFTER);
+    let figures = shell.live_baseline(&underlying, &chain.snapshot);
     let mut view = ChainView::of(&chain, &figures, rates);
     view.iv_standing = shell.archive.get().and_then(|archive| {
         let series = archive
             .lock()
             .unwrap_or_else(|p| p.into_inner())
-            .atm_iv_series(&underlying)
+            // Only days archived by the method today's figure uses.
+            .atm_iv_series(&underlying, figures.iv_method)
             // History is a nicety: an unreadable archive shows none.
             .ok()?;
         standing_against(&series, market_date(chain.snapshot.as_of()), &figures)
@@ -440,7 +460,7 @@ fn resolve_live<K: Clock, A>(
         .and_then(|e| e.carry_yield.value().copied())
         .unwrap_or(0.0);
 
-    let figures = baseline(&chain, shell.rates().baseline(), STALE_AFTER);
+    let figures = shell.live_baseline(&underlying, &chain);
     let atm = figures
         .expiries
         .iter()

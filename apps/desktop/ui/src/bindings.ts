@@ -422,6 +422,11 @@ days: number,
  */
 atmIv: number | null, 
 /**
+ * True when the expiry is not on the model's surface, so its ATM vol
+ * is read from the two quotes around its forward instead.
+ */
+atmFromQuotes: boolean, 
+/**
  * Per share; null when a needed quote is missing.
  */
 expectedMove: number | null, strikes: Array<StrikeRowView>, };

@@ -1085,6 +1085,9 @@ pub struct ExpiryView {
     /// At-the-money implied vol at the forward; null when the ATM quotes
     /// are missing, one-sided or stale.
     pub atm_iv: Option<f64>,
+    /// True when the expiry is not on the model's surface, so its ATM vol
+    /// is read from the two quotes around its forward instead.
+    pub atm_from_quotes: bool,
     /// Per share; null when a needed quote is missing.
     pub expected_move: Option<f64>,
     pub strikes: Vec<StrikeRowView>,
@@ -1211,6 +1214,8 @@ impl ChainView {
                     expiry: slice.expiry().to_string(),
                     days: i32::try_from(figures.days).unwrap_or(i32::MAX),
                     atm_iv: figures.atm_iv.value().map(|a| a.vol),
+                    atm_from_quotes: figures.source
+                        == vega_analytics::baseline::AtmSource::QuotesOnImpliedCarry,
                     expected_move: figures.expected_move.value().map(|m| m.amount.as_f64()),
                     strikes: strike_rows(
                         snapshot.underlying(),

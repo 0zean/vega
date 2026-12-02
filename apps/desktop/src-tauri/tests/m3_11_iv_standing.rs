@@ -34,6 +34,9 @@ fn f3_at(as_of: Timestamp) -> ChainSnapshot {
 fn with_iv30(chain: &ChainSnapshot, iv30: Stat<f64>) -> Baseline {
     Baseline {
         iv30,
+        // History the live figure can be ranked against: since M8-02 that
+        // is the market model's method, and only rows of it count.
+        iv_method: vega_analytics::baseline::IV_METHOD_MODEL,
         ..baseline(chain, F3_RATES, STALE_AFTER)
     }
 }

@@ -41,10 +41,13 @@ export function standingText(standing: IvStandingView): string {
   return `IVP ${Math.round(standing.percentile * 100)}% · IVR ${Math.round(standing.rank * 100)}`;
 }
 
-/** `2026-12-18 · 21d · IV 103.3% · EM ±3.99 · 41 strikes`. */
+/** `2026-12-18 · 21d · IV 100.5% · EM ±3.99 · 41 strikes`. */
 export function expiryHeading(expiry: ExpiryView): string {
   const move = expiry.expectedMove === null ? "—" : `±${expiry.expectedMove.toFixed(2)}`;
-  return `${expiry.expiry} · ${expiry.days}d · IV ${formatVol(expiry.atmIv)} · EM ${move} · ${expiry.strikes.length} strikes`;
+  // An expiry the model's surface does not hold reads its vol from the two
+  // quotes around its forward instead, and is marked.
+  const from = expiry.atmFromQuotes && expiry.atmIv !== null ? " (quotes)" : "";
+  return `${expiry.expiry} · ${expiry.days}d · IV ${formatVol(expiry.atmIv)}${from} · EM ${move} · ${expiry.strikes.length} strikes`;
 }
 
 function contractLabel(expiry: string, strike: number, right: RightView): string {

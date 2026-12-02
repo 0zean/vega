@@ -1102,6 +1102,8 @@ const VERSION_2_JOURNAL: &str = "
         strategy_id INTEGER REFERENCES journal_strategies (id),
         UNIQUE (execution_id, leg));
     CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
+    -- Later migrations touch the archive's tables too; this stands in for them.
+    CREATE TABLE snapshots (id INTEGER PRIMARY KEY);
     PRAGMA user_version = 2;";
 
 #[test]

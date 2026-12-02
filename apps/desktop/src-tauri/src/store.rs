@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 3;
+pub const SCHEMA_VERSION: i64 = 4;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -198,6 +198,10 @@ const MIGRATIONS: &[&str] = &[
     DROP TABLE m3_orders;
     CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
     CREATE INDEX journal_parked_by_order ON journal_parked (broker_id);",
+    // 4: which method produced a snapshot's implied vols (plan unit M8-02,
+    // `vega_analytics::baseline`). Rows already there were made by the
+    // first: quotes around an assumed forward.
+    "ALTER TABLE snapshots ADD COLUMN iv_method INTEGER NOT NULL DEFAULT 1;",
 ];
 
 /// Why the archive could not do what was asked.
@@ -242,6 +246,9 @@ pub struct ArchivedSnapshot {
     pub chain: ChainSnapshot,
     pub rates: Rates,
     pub iv30: Stat<f64>,
+    /// The method that produced the vols: `vega_analytics::baseline`'s
+    /// `IV_METHOD_QUOTES` or `IV_METHOD_MODEL`.
+    pub iv_method: u8,
     pub expiries: Vec<ArchivedExpiry>,
 }
 
@@ -330,8 +337,9 @@ impl Archive {
         let (iv30, iv30_reason) = split(&figures.iv30);
         let inserted = tx.execute(
             "INSERT INTO snapshots
-                (underlying, as_of_ns, market_date, spot, rate, carry_yield, iv30, iv30_reason)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8)
+                (underlying, as_of_ns, market_date, spot, rate, carry_yield, iv30, iv30_reason,
+                 iv_method)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9)
              ON CONFLICT (underlying, as_of_ns) DO NOTHING",
             params![
                 chain.underlying().to_string(),
@@ -342,6 +350,7 @@ impl Archive {
                 rates.carry_yield,
                 iv30,
                 iv30_reason,
+                figures.iv_method,
             ],
         )?;
         if inserted == 0 {
@@ -413,7 +422,7 @@ impl Archive {
         let head = self
             .conn
             .query_row(
-                "SELECT id, spot, rate, carry_yield, iv30, iv30_reason
+                "SELECT id, spot, rate, carry_yield, iv30, iv30_reason, iv_method
                  FROM snapshots WHERE underlying = ?1 AND as_of_ns = ?2",
                 params![underlying.to_string(), nanos(as_of)?],
                 |row| {
@@ -424,11 +433,12 @@ impl Archive {
                         row.get::<_, f64>(3)?,
                         row.get::<_, Option<f64>>(4)?,
                         row.get::<_, Option<String>>(5)?,
+                        row.get::<_, u8>(6)?,
                     ))
                 },
             )
             .optional()?;
-        let Some((id, spot, rate, carry_yield, iv30, iv30_reason)) = head else {
+        let Some((id, spot, rate, carry_yield, iv30, iv30_reason, iv_method)) = head else {
             return Ok(None);
         };
         let spot =
@@ -502,27 +512,32 @@ impl Archive {
             chain,
             rates: Rates { rate, carry_yield },
             iv30: join(iv30, iv30_reason, "iv30")?,
+            iv_method,
             expiries,
         }))
     }
 
-    /// One 30-day ATM IV per New York day with an archived chain, days
-    /// ascending: from that day's latest chain that has one, or `None` when
-    /// none of the day's chains has one.
+    /// One 30-day ATM IV per New York day with a chain archived by
+    /// `iv_method`, days ascending: from that day's latest such chain that
+    /// has one, or `None` when none of them has one. Chains archived by
+    /// another method are left out altogether: their vols are not
+    /// comparable.
     pub fn atm_iv_series(
         &self,
         underlying: &Symbol,
+        iv_method: u8,
     ) -> Result<Vec<(NaiveDate, Option<f64>)>, StoreError> {
         let mut stmt = self.conn.prepare(
             "SELECT day.market_date,
                     (SELECT s.iv30 FROM snapshots s
                      WHERE s.underlying = ?1 AND s.market_date = day.market_date
-                       AND s.iv30 IS NOT NULL
+                       AND s.iv_method = ?2 AND s.iv30 IS NOT NULL
                      ORDER BY s.as_of_ns DESC LIMIT 1)
-             FROM (SELECT DISTINCT market_date FROM snapshots WHERE underlying = ?1) AS day
+             FROM (SELECT DISTINCT market_date FROM snapshots
+                   WHERE underlying = ?1 AND iv_method = ?2) AS day
              ORDER BY day.market_date",
         )?;
-        let mut rows = stmt.query(params![underlying.to_string()])?;
+        let mut rows = stmt.query(params![underlying.to_string(), iv_method])?;
         let mut series = Vec::new();
         while let Some(row) = rows.next()? {
             let date: String = row.get(0)?;

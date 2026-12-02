@@ -5,7 +5,7 @@ import { App } from "../src/App";
 import { DEFAULT_MODEL } from "../src/screen/Bars";
 import type { AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView } from "../src/bindings";
 import type { Ipc } from "../src/ipc";
-import { ChainTable } from "../src/screen/ChainDrawer";
+import { ChainTable, expiryHeading } from "../src/screen/ChainDrawer";
 import { decodeAnalysis } from "../src/payload";
 import { readBinary, readJson } from "./fixtures";
 
@@ -95,6 +95,7 @@ function bigChain(expiries: number, strikes: number): ChainView {
         expiry,
         days: 30 + e,
         atmIv: 0.8,
+        atmFromQuotes: false,
         expectedMove: 2.5,
         strikes: Array.from({ length: strikes }, (_, s) => {
           const strike = 1 + s * 0.5;
@@ -127,11 +128,11 @@ describe("chain drawer", () => {
   test("M1-07 1: the loaded chain shows expiries ascending and strikes ascending within each", () => {
     render(<ChainTable chain={standardOnly(CHAIN)} onLeg={() => {}} />);
     expect(rowTexts()).toEqual([
-      "2026-12-18 · 21d · IV 103.3% · EM — · 3 strikes",
+      "2026-12-18 · 21d · IV 100.5% · EM — · 3 strikes",
       "4.404.60200.951.05",
       "1.551.65253.053.20",
       "0.550.62307.007.30",
-      "2027-01-15 · 49d · IV 96.7% · EM — · 3 strikes",
+      "2027-01-15 · 49d · IV 95.4% · EM — · 3 strikes",
       "5.205.45201.701.85",
       "2.552.70254.004.20",
       "1.301.40307.708.00",
@@ -173,12 +174,12 @@ describe("chain drawer", () => {
     expect(rowTexts()).toHaveLength(8);
 
     fireEvent.click(screen.getByRole("button", { name: "Refresh" }));
-    await waitFor(() => expect(rowTexts()[0]).toBe("2026-12-18 · 21d · IV 103.3% · EM — · 2 strikes"));
+    await waitFor(() => expect(rowTexts()[0]).toBe("2026-12-18 · 21d · IV 100.5% · EM — · 2 strikes"));
     expect(rowTexts()).toEqual([
-      "2026-12-18 · 21d · IV 103.3% · EM — · 2 strikes",
+      "2026-12-18 · 21d · IV 100.5% · EM — · 2 strikes",
       "4.404.60200.951.05",
       "1.601.70253.053.20",
-      "2027-01-15 · 49d · IV 96.7% · EM — · 3 strikes",
+      "2027-01-15 · 49d · IV 95.4% · EM — · 3 strikes",
       "5.205.45201.701.85",
       "2.552.70254.004.20",
       "1.301.40307.708.00",
@@ -237,7 +238,7 @@ describe("chain drawer", () => {
     const { ipc } = fakeIpc(() => standardOnly(CHAIN));
     await openChain(ipc);
     const status = screen.getByLabelText("Chain status");
-    const iv30 = within(status).getByText("IV30 99.9%");
+    const iv30 = within(status).getByText("IV30 97.8%");
     expect(iv30.getAttribute("title")).toContain("4.00% rate");
 
     const withMove: ChainView = {
@@ -254,8 +255,8 @@ describe("chain drawer", () => {
     const { ipc } = fakeIpc(() => standardOnly(CHAIN));
     await openChain(ipc);
     const status = screen.getByLabelText("Chain status");
-    // The fixture's synthetic year: 100 of 251 days below an IV30 of 99.9%.
-    const standing = within(status).getByText("IVP 40% · IVR 40");
+    // The fixture's synthetic year: 95 of 251 days below an IV30 of 97.8%.
+    const standing = within(status).getByText("IVP 38% · IVR 38");
     expect(standing.getAttribute("title")).toContain("last 251 archived trading days");
 
     cleanup();
@@ -309,8 +310,8 @@ describe("chain drawer", () => {
     await waitFor(() => expect(symbolBar().textContent).toContain("Live chain"));
     fireEvent.mouseEnter(stat("pop"));
     const line = within(stat("pop")).getByRole("tooltip").querySelector(".assumptions")?.textContent ?? "";
-    // The drawer shows Dec 18 at IV 103.3%; the analysis rounds the same vol.
-    expect(line).toContain("σ 103%");
+    // The drawer shows Dec 18 at IV 100.5%; the analysis rounds the same vol.
+    expect(line).toContain("σ 100%");
     expect(line).toContain(`as of ${CHAIN.asOf.replace("T", " ").replace("Z", " UTC")}`);
   });
 
@@ -330,5 +331,20 @@ describe("chain drawer", () => {
     expect(alert.textContent).toBe(reason);
     expect(chipTexts("Legs")).toEqual([]);
     expect(chipTexts("Live legs")).toEqual(["+1 Dec18 25C"]);
+  });
+});
+
+describe("ATM IV from the market model", () => {
+  test("M8-02 3: an expiry read from its quotes, not the surface, is marked", () => {
+    const expiry = CHAIN.expiries[0]!;
+    expect(expiry.atmFromQuotes).toBe(false);
+    expect(expiryHeading(expiry)).toBe("2026-12-18 · 21d · IV 100.5% · EM — · 3 strikes");
+    expect(expiryHeading({ ...expiry, atmFromQuotes: true })).toBe(
+      "2026-12-18 · 21d · IV 100.5% (quotes) · EM — · 3 strikes",
+    );
+    // With no vol there is nothing to mark.
+    expect(expiryHeading({ ...expiry, atmFromQuotes: true, atmIv: null })).toBe(
+      "2026-12-18 · 21d · IV — · EM — · 3 strikes",
+    );
   });
 });

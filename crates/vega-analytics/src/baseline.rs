@@ -2,14 +2,24 @@
 //! 30-day constant-maturity IV, and the expected move, as the chain drawer
 //! and the snapshot archive show them.
 //!
-//! Vols are European (Black-76 on the forward). The forward comes from spot
-//! and a rate and carry yield the caller assumes, until M2-01's rate curve
-//! and M2-04's implied forward replace them.
+//! There are two ways to an expiry's ATM vol, and every figure says which
+//! it came by ([`AtmSource`], [`Baseline::iv_method`]):
+//!
+//! - [`baseline`], the first method: a European (Black-76) vol solved from
+//!   the two quotes around a forward built from spot and a rate and carry
+//!   the caller assumes. On American options with a real carry it misreads
+//!   the forward and the early-exercise value: on a chain made at σ = 1.00
+//!   with a 30% borrow cost it reads 0.925 to 1.102 as spot moves between
+//!   strikes.
+//! - [`baseline_on`], the second: the market model's own surface, read at
+//!   the forward the chain implies, fitted to American vols on the implied
+//!   carry. It reads 1.00 on that chain wherever spot sits.
 
 use serde::Serialize;
 use vega_domain::{ChainSnapshot, Expiry, Right, Stat, Strike, TimeDelta, market_date};
 use vega_quant::implied_vol::implied_vol;
 
+use crate::market::{MarketModel, SurfaceQuality};
 use crate::stats::{ExpectedMove, NO_ATM_QUOTE, NO_SUCH_EXPIRY, expected_move};
 
 /// Reason code: the expiry is today or past, so it has no time value to
@@ -20,6 +30,25 @@ pub const EXPIRED: &str = "expired";
 pub const NO_IMPLIED_VOL: &str = "no_implied_vol";
 /// Reason code: no expiry has an ATM implied vol.
 pub const NO_ATM_IV: &str = "no_atm_iv";
+
+/// [`Baseline::iv_method`] of [`baseline`]: quotes around an assumed
+/// forward, solved as European.
+pub const IV_METHOD_QUOTES: u8 = 1;
+/// [`Baseline::iv_method`] of [`baseline_on`]: the market model's surface.
+pub const IV_METHOD_MODEL: u8 = 2;
+
+/// Where one expiry's ATM vol came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum AtmSource {
+    /// The two quotes around a forward on an assumed rate and carry.
+    Quotes,
+    /// The market model's surface at the implied forward.
+    Surface,
+    /// The expiry is not on the surface, so its two quotes around the
+    /// forward on its own implied carry: flagged wherever it is shown.
+    QuotesOnImpliedCarry,
+}
 
 /// The constant maturity the headline IV is quoted at.
 pub const CONSTANT_MATURITY_DAYS: i64 = 30;
@@ -150,6 +179,8 @@ pub struct ExpiryBaseline {
     /// Calendar days from the chain's date.
     pub days: i64,
     pub atm_iv: Stat<AtmIv>,
+    /// How `atm_iv` was reached.
+    pub source: AtmSource,
     pub expected_move: Stat<ExpectedMove>,
 }
 
@@ -160,6 +191,9 @@ pub struct Baseline {
     pub expiries: Vec<ExpiryBaseline>,
     /// The 30-day constant-maturity IV, from every expiry's ATM IV.
     pub iv30: Stat<f64>,
+    /// [`IV_METHOD_QUOTES`] or [`IV_METHOD_MODEL`]. Figures of different
+    /// methods are not comparable, so a history ranks within one.
+    pub iv_method: u8,
 }
 
 /// Every baseline figure of `chain`.
@@ -170,9 +204,61 @@ pub fn baseline(chain: &ChainSnapshot, rates: Rates, stale_after: TimeDelta) -> 
             expiry,
             days: days_to(chain, expiry),
             atm_iv: atm_iv(chain, expiry, rates, stale_after),
+            source: AtmSource::Quotes,
             expected_move: expected_move(chain, expiry, stale_after),
         })
         .collect();
+    finish(expiries, IV_METHOD_QUOTES)
+}
+
+/// Every baseline figure of `chain`, on its market model: each expiry's
+/// ATM vol is the surface's at that expiry's implied forward. An expiry the
+/// surface does not hold takes [`atm_iv`] on the model's rate and that
+/// expiry's implied carry instead, and says so in its `source`.
+pub fn baseline_on(chain: &ChainSnapshot, model: &MarketModel, stale_after: TimeDelta) -> Baseline {
+    let expiries: Vec<ExpiryBaseline> = chain
+        .expiries()
+        .map(|expiry| {
+            let days = days_to(chain, expiry);
+            let held = model.expiries().iter().find(|e| e.expiry == expiry);
+            let (atm_iv, source) = match held {
+                Some(e) if days > 0 && e.quality != SurfaceQuality::Missing => {
+                    let years = days as f64 / Expiry::DAYS_PER_YEAR;
+                    let vol = model.surface().at(0.0, years).vol;
+                    (
+                        Stat::Value(AtmIv {
+                            forward: e.forward,
+                            vol,
+                        }),
+                        AtmSource::Surface,
+                    )
+                }
+                _ => {
+                    let rates = Rates {
+                        rate: model.rates().rate(days as f64),
+                        carry_yield: held
+                            .and_then(|e| e.carry_yield.value().copied())
+                            .unwrap_or(0.0),
+                    };
+                    (
+                        atm_iv(chain, expiry, rates, stale_after),
+                        AtmSource::QuotesOnImpliedCarry,
+                    )
+                }
+            };
+            ExpiryBaseline {
+                expiry,
+                days,
+                atm_iv,
+                source,
+                expected_move: expected_move(chain, expiry, stale_after),
+            }
+        })
+        .collect();
+    finish(expiries, IV_METHOD_MODEL)
+}
+
+fn finish(expiries: Vec<ExpiryBaseline>, iv_method: u8) -> Baseline {
     let points: Vec<(i64, f64)> = expiries
         .iter()
         .filter_map(|e| Some((e.days, e.atm_iv.value()?.vol)))
@@ -180,5 +266,6 @@ pub fn baseline(chain: &ChainSnapshot, rates: Rates, stale_after: TimeDelta) -> 
     Baseline {
         iv30: constant_maturity_iv(&points, CONSTANT_MATURITY_DAYS),
         expiries,
+        iv_method,
     }
 }

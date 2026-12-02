@@ -139,8 +139,13 @@ async fn m1_12_assumptions_carry_the_chain_time_and_its_atm_vol() {
 
     let chain = shell.live().latest(&uvxy()).unwrap();
     let rates = RateTable::built_in("a test").baseline();
-    let figures = baseline(&chain, rates, STALE_AFTER);
+    // Since M8-02 the vol is the market model's surface at the implied
+    // forward, the same figure the drawer shows; the first method's vol,
+    // from the quotes around an assumed forward, is no longer it.
+    let figures = shell.live_baseline(&uvxy(), &chain);
     let dec18 = figures.expiries[0].atm_iv.value().unwrap().vol;
+    let first_method = baseline(&chain, rates, STALE_AFTER);
+    assert_ne!(dec18, first_method.expiries[0].atm_iv.value().unwrap().vol);
     assert_eq!(view.assumptions.vol, dec18, "Dec 18's ATM IV, exactly");
     assert_eq!(
         Some(dec18),
