@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 use rust_decimal::prelude::ToPrimitive;
 use serde::{Deserialize, Serialize};
 
-use crate::DomainError;
+use crate::{DomainError, Timestamp};
 
 /// Call or put.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
@@ -26,8 +26,14 @@ pub enum ExerciseStyle {
     European,
 }
 
-/// The date an option expires. Expiry is taken to be 16:00 America/New_York
-/// on this date; whole days are the unit until a later unit needs finer time.
+/// The date an option expires: 16:00 America/New_York on this date.
+///
+/// Time to expiry is measured from an instant to that moment, in whole
+/// minutes on the New York wall clock over the 525,600 of a 365-day year
+/// ([`Expiry::years_from`]). On the wall clock a daylight-saving change adds
+/// or removes nothing, so from 16:00 New York `n` days before expiry it is
+/// exactly `n / 365`: a chain stamped at the close measures as it did when
+/// whole days were the unit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Expiry(NaiveDate);
@@ -59,6 +65,43 @@ impl Expiry {
     pub fn year_fraction(&self, as_of: NaiveDate) -> f64 {
         self.days_from(as_of) as f64 / Self::DAYS_PER_YEAR
     }
+
+    /// Whole minutes from `at` to 16:00 New York on the expiry date, on New
+    /// York's wall clock. Negative once expired.
+    pub fn minutes_from(&self, at: Timestamp) -> i64 {
+        let local = at
+            .with_timezone(&chrono_tz::America::New_York)
+            .naive_local();
+        let close = self
+            .0
+            .and_hms_opt(CLOSE_HOUR, 0, 0)
+            .expect("16:00 is a time of day");
+        (close - local).num_minutes()
+    }
+
+    /// Time to expiry in years from the instant `at`: [`Self::minutes_from`]
+    /// over the minutes of a 365-day year.
+    pub fn years_from(&self, at: Timestamp) -> f64 {
+        self.minutes_from(at) as f64 / MINUTES_PER_YEAR
+    }
+
+    /// Whether the expiry's 16:00 has come by `at`.
+    pub fn has_passed(&self, at: Timestamp) -> bool {
+        self.minutes_from(at) <= 0
+    }
+}
+
+/// The hour of the New York close, when options expire.
+const CLOSE_HOUR: u32 = 16;
+const MINUTES_PER_DAY: f64 = 1_440.0;
+const MINUTES_PER_YEAR: f64 = 525_600.0;
+
+/// How far `at` is from 16:00 New York on its own New York date, in days:
+/// positive before the close (a quarter at 10:00), zero at it, negative
+/// after. Whole minutes, on the wall clock. Time to any expiry from `at` is
+/// the calendar days to it plus this.
+pub fn days_to_close(at: Timestamp) -> f64 {
+    Expiry(crate::market_date(at)).minutes_from(at) as f64 / MINUTES_PER_DAY
 }
 
 impl fmt::Display for Expiry {

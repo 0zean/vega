@@ -133,9 +133,23 @@ impl<'a, P: Pricer> MultiExpiryProfile<'a, P> {
         Ok(Horizon {
             profile: self,
             horizon,
+            now: false,
             shift: 0.0,
             tenor_shock: 0.0,
         })
+    }
+
+    /// The profile at the moment today's vols were observed: every option
+    /// has the time from that instant left, so one expiring today is still
+    /// alive until its close. [`Self::at`] on today's date is its close.
+    pub fn now(&self) -> Horizon<'_, P> {
+        Horizon {
+            profile: self,
+            horizon: self.as_of(),
+            now: true,
+            shift: 0.0,
+            tenor_shock: 0.0,
+        }
     }
 }
 
@@ -144,6 +158,8 @@ impl<'a, P: Pricer> MultiExpiryProfile<'a, P> {
 pub struct Horizon<'p, P> {
     profile: &'p MultiExpiryProfile<'p, P>,
     horizon: NaiveDate,
+    /// The horizon is the moment of observation, not the close of its date.
+    now: bool,
     shift: f64,
     /// A vol shock at the 30-day tenor, scaled to each surviving leg.
     tenor_shock: f64,
@@ -160,6 +176,16 @@ impl<P> Copy for Horizon<'_, P> {}
 impl<P: Pricer> Horizon<'_, P> {
     pub fn horizon(&self) -> NaiveDate {
         self.horizon
+    }
+
+    /// Days from the horizon to `expiry`'s close.
+    fn days_left(&self, expiry: Expiry) -> f64 {
+        let days = expiry.days_from(self.horizon) as f64;
+        if self.now {
+            days + self.profile.market.vols.offset_days()
+        } else {
+            days
+        }
     }
 
     /// The parallel shift on surviving vols, in vol (0.15 is 15 points).
@@ -200,7 +226,7 @@ impl<P: Pricer> Horizon<'_, P> {
     /// assumption matters.
     pub fn has_surviving_legs(&self) -> bool {
         self.profile.holdings.iter().any(|h| match h {
-            Holding::Option { expiry, .. } => expiry.days_from(self.horizon) > 0,
+            Holding::Option { expiry, .. } => self.days_left(*expiry) > 0.0,
             Holding::Shares { .. } => false,
         })
     }
@@ -314,8 +340,8 @@ impl<P: Pricer> Horizon<'_, P> {
                 expiry,
                 size,
             } => {
-                let days = expiry.days_from(self.horizon);
-                if days <= 0 {
+                let days = self.days_left(expiry);
+                if days <= 0.0 {
                     return State::Expired {
                         right,
                         strike,
@@ -331,20 +357,20 @@ impl<P: Pricer> Horizon<'_, P> {
                 };
                 let vol = market.dynamics.vol(&query, market.vols).vol
                     + self.shift
-                    + self.tenor_shock * (TENOR_WEIGHT_DAYS / days as f64).sqrt();
+                    + self.tenor_shock * (TENOR_WEIGHT_DAYS / days.max(1.0)).sqrt();
                 State::Live {
                     terms: OptionTerms {
                         right,
                         style,
                         strike,
-                        years: days as f64 / Expiry::DAYS_PER_YEAR,
+                        years: days / Expiry::DAYS_PER_YEAR,
                     },
                     point: MarketPoint {
                         spot,
-                        rate: market.rates.rate(days as f64),
+                        rate: market.rates.rate(days),
                         carry_yield: market
                             .carry
-                            .at(expiry.days_from(market.vols.today()) as f64),
+                            .at(crate::dynamics::days_from_now(expiry, market.vols)),
                         vol: vol.max(MIN_VOL),
                     },
                     size,

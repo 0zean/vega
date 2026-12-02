@@ -421,17 +421,16 @@ fn invalid(message: impl Into<String>) -> IpcError {
     }
 }
 
-/// Explicit legs on the live chain last loaded for `underlying`, entered at
-/// mid and priced on the chain's market model (M2-12). The distribution and
-/// grid take the vol M1-09 measures at the first expiry, on that expiry's
-/// implied carry.
-fn resolve_live<K: Clock, A>(
+/// Explicit legs as a strategy on the live chain last loaded for
+/// `underlying`: every leg checked, nothing analysed. What an order ticket
+/// needs, which prices from the quotes and so must work when the legs
+/// cannot be analysed, such as when the first expiry has no ATM vol or has
+/// passed.
+pub fn live_position<K, A>(
     shell: &Shell<K, A>,
     underlying: &str,
     legs: &[LegRequest],
-    days: u32,
-    model: ModelChoice,
-) -> Result<Resolved, IpcError> {
+) -> Result<(Symbol, Strategy, Arc<ChainSnapshot>), IpcError> {
     let underlying =
         Symbol::parse(underlying.trim()).map_err(|e| invalid(format!("{underlying}: {e}")))?;
     let chain = shell
@@ -448,10 +447,38 @@ fn resolve_live<K: Clock, A>(
         .map(|leg| live_leg(&chain, &underlying, leg))
         .collect::<Result<Vec<_>, _>>()?;
     let strategy = Strategy::new(legs).map_err(|e| invalid(e.to_string()))?;
+    Ok((underlying, strategy, chain))
+}
+
+/// What an analysis is refused with once the first expiry's close has
+/// passed, on the chain's time or the clock's.
+pub const FRONT_EXPIRED: &str = "front_expired";
+
+/// Explicit legs on the live chain last loaded for `underlying`, entered at
+/// mid and priced on the chain's market model (M2-12). The distribution and
+/// grid take the first expiry's ATM vol from that model (M8-02), on that
+/// expiry's implied carry.
+fn resolve_live<K: Clock, A>(
+    shell: &Shell<K, A>,
+    underlying: &str,
+    legs: &[LegRequest],
+    days: u32,
+    model: ModelChoice,
+) -> Result<Resolved, IpcError> {
+    let (underlying, strategy, chain) = live_position(shell, underlying, legs)?;
     let expiry = *strategy
         .expiries()
         .first()
         .ok_or_else(|| invalid("there are no option legs to analyse"))?;
+    if expiry.has_passed(chain.as_of()) || expiry.has_passed(shell.clock().now()) {
+        return Err(IpcError::Refused {
+            code: FRONT_EXPIRED.to_string(),
+            message: format!(
+                "The first expiry, {expiry}, has passed its 16:00 New York close, so there is \
+                 nothing left to analyse it over. Remove its legs to analyse the rest."
+            ),
+        });
+    }
     let model_of_chain = shell.market_model(&underlying, &chain)?;
     let carry_yield = model_of_chain
         .expiries()

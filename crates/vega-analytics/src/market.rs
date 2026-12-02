@@ -86,6 +86,8 @@ pub struct MarketModel {
     carry: CarryCurve,
     surface: VolSurface,
     expiries: Vec<ExpiryMarket>,
+    /// How long before the close of `today` the chain was read, in days.
+    offset_days: f64,
 }
 
 impl MarketModel {
@@ -100,13 +102,14 @@ impl MarketModel {
             .iter()
             .map(|f| expiry_quotes(chain, f, stale_after, Solver::American))
             .collect();
-        Self::from_parts(
+        Ok(Self::from_parts(
             market_date(chain.as_of()),
             chain.spot().as_f64(),
             rates,
             forwards,
             quotes,
-        )
+        )?
+        .observed_at(chain.as_of()))
     }
 
     /// The model of a chain whose prices are European values on a stated
@@ -126,7 +129,7 @@ impl MarketModel {
             .expiries()
             .map(|expiry| {
                 let days = expiry.days_from(today);
-                let years = days as f64 / Expiry::DAYS_PER_YEAR;
+                let years = expiry.years_from(chain.as_of());
                 ExpiryForward {
                     expiry,
                     days,
@@ -143,7 +146,15 @@ impl MarketModel {
             .map(|f| expiry_quotes(chain, f, stale_after, Solver::European))
             .collect();
         let rates = RateCurve::flat(rate).map_err(|_| MarketError::NoVols)?;
-        Self::from_parts(today, spot, rates, forwards, quotes)
+        Ok(Self::from_parts(today, spot, rates, forwards, quotes)?.observed_at(chain.as_of()))
+    }
+
+    /// The same model, its vols observed at the instant `at` of `today`
+    /// rather than at the close: tenors asked of it are then measured from
+    /// that instant.
+    pub fn observed_at(mut self, at: vega_domain::Timestamp) -> Self {
+        self.offset_days = vega_domain::days_to_close(at);
+        self
     }
 
     /// A model from forwards and each expiry's vol quotes (`None` where an
@@ -198,6 +209,7 @@ impl MarketModel {
             rates,
             surface,
             expiries,
+            offset_days: 0.0,
         })
     }
 
@@ -249,6 +261,10 @@ impl ImpliedVols for MarketModel {
             .at((strike / self.forward(days)).ln(), years)
             .vol
     }
+
+    fn offset_days(&self) -> f64 {
+        self.offset_days
+    }
 }
 
 /// One expiry's out-of-the-money quotes as American implied vols on its
@@ -267,7 +283,7 @@ fn expiry_quotes(
     solver: Solver,
 ) -> Option<ExpiryQuotes> {
     let slice = chain.slice(forward.expiry)?;
-    let years = forward.days as f64 / Expiry::DAYS_PER_YEAR;
+    let years = forward.expiry.years_from(chain.as_of());
     if years <= 0.0 {
         return None;
     }

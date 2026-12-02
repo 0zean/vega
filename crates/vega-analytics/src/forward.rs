@@ -13,7 +13,7 @@
 //! below what spot and the rate alone would give.
 
 use serde::Serialize;
-use vega_domain::{ChainSnapshot, Expiry, QuoteQuality, Right, Stat, TimeDelta, market_date};
+use vega_domain::{ChainSnapshot, Expiry, QuoteQuality, Right, Stat, TimeDelta};
 use vega_quant::american;
 use vega_quant::black::Market;
 use vega_quant::implied_vol::ImpliedVolError;
@@ -82,7 +82,7 @@ pub fn implied_forward(
 ) -> ExpiryForward {
     let days = days_to(chain, expiry);
     let rate = curve.rate(days as f64);
-    let years = expiry.year_fraction(market_date(chain.as_of()));
+    let years = expiry.years_from(chain.as_of());
     let spot = chain.spot().as_f64();
     let assumed = |reason: &str| ExpiryForward {
         expiry,

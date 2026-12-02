@@ -16,13 +16,13 @@
 use vega_analytics::adjusted_delta::{Scaling, SpotVol, adjusted_delta};
 use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel};
 use vega_analytics::band::{BandInputs, TriggerGrid, half_width, triggers};
-use vega_analytics::dynamics::{StickyStrike, VolFn};
+use vega_analytics::dynamics::{Observed, StickyStrike, VolFn};
 use vega_analytics::forward::CarryCurve;
 use vega_analytics::multi_expiry::{MultiExpiryProfile, RateCurve, SurfaceMarket};
 use vega_analytics::pricer::BlackScholes;
 use vega_app::ports::Clock;
 use vega_app::prompts::{Lifecycle, Prompt, ShortLeg, prompts};
-use vega_domain::{Decimal, Expiry, Instrument, Money, OccSymbol, Strategy, market_date};
+use vega_domain::{Decimal, Instrument, Money, OccSymbol, Strategy, days_to_close, market_date};
 
 use crate::commands::{Shell, resolve};
 use crate::dto::{
@@ -104,19 +104,24 @@ pub fn hedge<K: Clock, A>(
     let Some(front) = strategy.expiries().first().copied() else {
         return Err(invalid("there are no options to hedge"));
     };
-    let days = front.days_from(today);
-    if days <= 0 {
+    // To the minute: on the front expiry's own day there are still the
+    // hours to its close to hedge over.
+    let years = front.years_from(chain.as_of());
+    if years <= 0.0 {
         return Err(invalid("the front expiry has passed"));
     }
-    let years = days as f64 / Expiry::DAYS_PER_YEAR;
 
     let rates = RateCurve::flat(market.rate).map_err(|e| invalid(e.to_string()))?;
     let carry = CarryCurve::flat(market.carry_yield);
     let vol = market.vol;
-    let vols = VolFn {
+    let flat = VolFn {
         today,
         spot,
         vol: move |_: f64, _: f64| vol,
+    };
+    let vols = Observed {
+        vols: &flat,
+        offset_days: days_to_close(chain.as_of()),
     };
     let surface = SurfaceMarket {
         rates: &rates,
@@ -126,7 +131,7 @@ pub fn hedge<K: Clock, A>(
     };
     let profile = MultiExpiryProfile::new(&strategy, Money::ZERO, surface, BlackScholes)
         .map_err(|e| invalid(e.to_string()))?;
-    let now = profile.at(today).map_err(|e| invalid(e.to_string()))?;
+    let now = profile.now();
     let response = SpotVol {
         per_dollar: request.spot_vol_per_dollar,
         scaling: Scaling::TenorScaled,
@@ -155,7 +160,7 @@ pub fn hedge<K: Clock, A>(
         profit_target: None,
         spot,
         expected_move: spot * vol * years.sqrt(),
-        front_expiry: Some((front, days)),
+        front_expiry: Some((front, front.days_from(today))),
         shorts: strategy
             .legs()
             .iter()

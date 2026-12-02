@@ -92,11 +92,10 @@ pub fn atm_iv(
     let Some(slice) = chain.slice(expiry) else {
         return Stat::unavailable(NO_SUCH_EXPIRY);
     };
-    let days = days_to(chain, expiry);
-    if days <= 0 {
+    let years = expiry.years_from(chain.as_of());
+    if years <= 0.0 {
         return Stat::unavailable(EXPIRED);
     }
-    let years = days as f64 / Expiry::DAYS_PER_YEAR;
     let forward = chain.spot().as_f64() * ((rates.rate - rates.carry_yield) * years).exp();
     let discount = (-rates.rate * years).exp();
 
@@ -222,8 +221,11 @@ pub fn baseline_on(chain: &ChainSnapshot, model: &MarketModel, stale_after: Time
             let days = days_to(chain, expiry);
             let held = model.expiries().iter().find(|e| e.expiry == expiry);
             let (atm_iv, source) = match held {
-                Some(e) if days > 0 && e.quality != SurfaceQuality::Missing => {
-                    let years = days as f64 / Expiry::DAYS_PER_YEAR;
+                Some(e)
+                    if expiry.years_from(chain.as_of()) > 0.0
+                        && e.quality != SurfaceQuality::Missing =>
+                {
+                    let years = expiry.years_from(chain.as_of());
                     let vol = model.surface().at(0.0, years).vol;
                     (
                         Stat::Value(AtmIv {

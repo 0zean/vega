@@ -631,6 +631,12 @@ pub(crate) fn strategy_and_chain<K: Clock, A>(
     shell: &Shell<K, A>,
     source: &AnalysisSource,
 ) -> Result<(Strategy, std::sync::Arc<ChainSnapshot>), IpcError> {
+    // A live position is its legs on the chain, with nothing analysed: an
+    // order prices from quotes, whatever the state of the vols.
+    if let AnalysisSource::Live { underlying, legs } = source {
+        let (_, strategy, chain) = crate::commands::live_position(shell, underlying, legs)?;
+        return Ok((strategy, chain));
+    }
     let resolved = resolve(
         shell,
         &AnalyzeRequest {

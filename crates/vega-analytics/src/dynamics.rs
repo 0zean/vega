@@ -34,6 +34,44 @@ pub trait ImpliedVols {
     fn spot(&self) -> f64;
     /// The vol of `strike` at `days` calendar days to expiry.
     fn vol(&self, strike: f64, days: f64) -> f64;
+    /// How long before the close of [`Self::today`] the vols were
+    /// observed, in days (`vega_domain::days_to_close`): a quarter at
+    /// 10:00 New York, zero at the close. Time to an expiry from the
+    /// moment of observation is the calendar days to it plus this. Vols
+    /// stamped at the close, as every offline fixture is, have none.
+    fn offset_days(&self) -> f64 {
+        0.0
+    }
+}
+
+/// Days from the moment `vols` were observed to `expiry`'s close.
+pub fn days_from_now(expiry: Expiry, vols: &dyn ImpliedVols) -> f64 {
+    expiry.days_from(vols.today()) as f64 + vols.offset_days()
+}
+
+/// `vols` observed `offset_days` before their date's close.
+#[derive(Clone, Copy)]
+pub struct Observed<'a> {
+    pub vols: &'a dyn ImpliedVols,
+    pub offset_days: f64,
+}
+
+impl ImpliedVols for Observed<'_> {
+    fn today(&self) -> NaiveDate {
+        self.vols.today()
+    }
+
+    fn spot(&self) -> f64 {
+        self.vols.spot()
+    }
+
+    fn vol(&self, strike: f64, days: f64) -> f64 {
+        self.vols.vol(strike, days)
+    }
+
+    fn offset_days(&self) -> f64 {
+        self.offset_days
+    }
 }
 
 /// Today's vols from a closure `vol(strike, days)`.
@@ -95,14 +133,20 @@ pub struct VolQuery {
 }
 
 impl VolQuery {
-    /// Days to expiry from today.
+    /// Days to expiry from the moment the vols were observed.
     fn days_today(&self, vols: &dyn ImpliedVols) -> f64 {
-        self.expiry.days_from(vols.today()) as f64
+        days_from_now(self.expiry, vols)
     }
 
-    /// Days to expiry from the valuation date.
-    fn days_left(&self) -> f64 {
-        self.expiry.days_from(self.at) as f64
+    /// Days to expiry from the valuation date: from the moment the vols
+    /// were observed when that is today, and otherwise from its close.
+    fn days_left(&self, vols: &dyn ImpliedVols) -> f64 {
+        let days = self.expiry.days_from(self.at) as f64;
+        if self.at == vols.today() {
+            days + vols.offset_days()
+        } else {
+            days
+        }
     }
 }
 
@@ -177,7 +221,7 @@ impl SpotVolBeta {
 
 impl VolDynamics for SpotVolBeta {
     fn vol(&self, q: &VolQuery, vols: &dyn ImpliedVols) -> LegVol {
-        let shift = self.beta(q.days_left()) * (q.spot / vols.spot()).ln();
+        let shift = self.beta(q.days_left(vols)) * (q.spot / vols.spot()).ln();
         LegVol::new(moneyness_vol(q, vols) + shift)
     }
 }
@@ -189,7 +233,7 @@ pub struct TermRoll;
 
 impl VolDynamics for TermRoll {
     fn vol(&self, q: &VolQuery, vols: &dyn ImpliedVols) -> LegVol {
-        LegVol::new(vols.vol(q.strike, q.days_left().max(0.0)))
+        LegVol::new(vols.vol(q.strike, q.days_left(vols).max(0.0)))
     }
 }
 

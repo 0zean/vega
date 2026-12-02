@@ -40,4 +40,4 @@ pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, in_regular_session,
 pub use stat::{Reason, Stat};
 pub use strategy::{Contract, Deliverable, Instrument, Leg, Strategy, StrategyError};
 pub use symbol::Symbol;
-pub use terms::{ExerciseStyle, Expiry, Right, Strike};
+pub use terms::{ExerciseStyle, Expiry, Right, Strike, days_to_close};

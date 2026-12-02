@@ -126,6 +126,9 @@ impl Distribution {
 pub const NO_SURFACE: &str = "no_surface";
 /// Reason code: no price history, so L2 is unavailable.
 pub const NO_HISTORY: &str = "no_history";
+/// How a refusal begins when the first expiry's close has passed: there
+/// is no time left to analyse over.
+pub const FRONT_EXPIRED: &str = "front_expired";
 
 /// L2's simulation: paths, and the seed that makes it reproducible.
 pub const L2_PATHS: usize = 10_000;
@@ -306,7 +309,14 @@ pub fn analyze(
 
     let today = market_date(chain.as_of());
     let horizon = first.date();
-    let years = first.year_fraction(today);
+    // To the minute, from the instant the chain was read to the first
+    // expiry's close. A chain stamped at the close gives whole days.
+    let years = first.years_from(chain.as_of());
+    if years <= 0.0 {
+        return Err(invalid(format!(
+            "{FRONT_EXPIRED}: the first expiry, {first}, has passed"
+        )));
+    }
     let spot = chain.spot().as_f64();
     let MarketParams {
         vol,
@@ -607,7 +617,13 @@ fn on_surface<P: Pricer>(
     };
     let profile = MultiExpiryProfile::new(strategy, cost, market, pricer).map_err(invalid)?;
     let evaluated_on = request.evaluate_on.unwrap_or(today);
-    let now = profile.at(evaluated_on).map_err(invalid)?;
+    // Evaluated today is evaluated now, with the hours to the close still
+    // to run; on a later date, at that date's close.
+    let now = if evaluated_on == today {
+        profile.now()
+    } else {
+        profile.at(evaluated_on).map_err(invalid)?
+    };
     let later = profile.at(horizon).map_err(invalid)?;
     let curve = |h: &Horizon<'_, P>| h.curve(grid).pnl().to_vec();
     let width = request.model.band;
