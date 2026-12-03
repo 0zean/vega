@@ -8,6 +8,10 @@ export const PROMPT_TEXT: Record<string, string> = {
   expiryRisk: "Short leg near the money into expiry",
   assignmentShortStock: "Assignment would leave you short hard-to-borrow stock",
   volOutsideBand: "Surviving-leg IV left its entry band",
+  // The afternoon a leg expires (M10-04), each from its time in New York.
+  expiryExerciseClosed: "3:00 pm ET: do-not-exercise instructions are closed for today's expiry",
+  expiryOpeningStopped: "3:15 pm ET: no new opening orders in today's expiry",
+  expiryLiquidation: "3:30 pm ET: the broker may now close expiring positions it judges at risk",
 };
 
 function price(value: number | null): string {

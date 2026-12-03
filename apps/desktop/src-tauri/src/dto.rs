@@ -1060,7 +1060,9 @@ pub struct HedgeView {
     pub trigger_below: Option<f64>,
     pub trigger_above: Option<f64>,
     /// `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
-    /// or `volOutsideBand`.
+    /// or `volOutsideBand`; and on the afternoon a leg expires, from
+    /// 15:00, 15:15 and 15:30 New York, `expiryExerciseClosed`,
+    /// `expiryOpeningStopped` and `expiryLiquidation`.
     pub prompts: Vec<String>,
     /// CVaR of the position as it stands, to the first expiry.
     pub cvar_before: f64,

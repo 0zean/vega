@@ -22,7 +22,7 @@
 
 use std::collections::BTreeSet;
 
-use vega_domain::{Expiry, Right};
+use vega_domain::{Expiry, Right, Timestamp, market_date, new_york_time};
 
 /// The front expiry counts as near from this many days out.
 pub const EXPIRY_WARNING_DAYS: i64 = 5;
@@ -133,4 +133,57 @@ impl Prompter {
     pub fn active(&self) -> &BTreeSet<Prompt> {
         &self.active
     }
+}
+
+/// What the broker does on the afternoon a contract expires, in the order
+/// it happens (docs/DESIGN.md section 9).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub enum ExpiryDayWarning {
+    /// 15:00 New York: instructions not to exercise are no longer taken,
+    /// so a long leg in the money at the close is exercised.
+    ExerciseInstructionsClosed,
+    /// 15:15: orders opening a position in the expiring contracts are no
+    /// longer taken; they can only be closed.
+    OpeningStopped,
+    /// 15:30: the broker begins closing expiring positions it judges at
+    /// risk, at the market.
+    LiquidationStarted,
+}
+
+impl ExpiryDayWarning {
+    /// Every warning, in the order raised.
+    pub const ALL: [Self; 3] = [
+        Self::ExerciseInstructionsClosed,
+        Self::OpeningStopped,
+        Self::LiquidationStarted,
+    ];
+
+    /// The time of day in New York, hour and minute, it is raised at.
+    pub fn raised_at(self) -> (u32, u32) {
+        match self {
+            Self::ExerciseInstructionsClosed => (15, 0),
+            Self::OpeningStopped => (15, 15),
+            Self::LiquidationStarted => (15, 30),
+        }
+    }
+}
+
+/// The warnings that stand at `now` for a position with legs expiring on
+/// `expiries`: each from its time of day, on a day one of them expires,
+/// for the rest of that day. On any other day, none.
+pub fn expiry_day_warnings(
+    now: Timestamp,
+    expiries: impl IntoIterator<Item = Expiry>,
+) -> Vec<ExpiryDayWarning> {
+    let today = market_date(now);
+    if !expiries.into_iter().any(|expiry| expiry.date() == today) {
+        return Vec::new();
+    }
+    ExpiryDayWarning::ALL
+        .into_iter()
+        .filter(|warning| {
+            let (hour, minute) = warning.raised_at();
+            new_york_time(today, hour, minute).is_some_and(|at| now >= at)
+        })
+        .collect()
 }

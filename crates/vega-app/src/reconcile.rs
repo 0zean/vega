@@ -38,7 +38,42 @@ use std::collections::BTreeSet;
 
 use vega_domain::{
     Contract, Decimal, Deliverable, Instrument, Money, NaiveDate, OccSymbol, Right, Symbol,
+    TimeDelta, Timestamp, is_weekday, market_date, new_york_time,
 };
+
+/// When activities are read every weekday: the open, 09:30 New York. In
+/// paper an event appears the day after it happened, so this is where a
+/// paper account's are found.
+pub const OPEN_POLL: (u32, u32) = (9, 30);
+
+/// When they are read again on a day a held contract expires: 21:15 New
+/// York, assignments being posted at about nine.
+pub const EXPIRY_POLL: (u32, u32) = (21, 15);
+
+/// Whether a time activities are read at lies after `last`, the last time
+/// they were, and no later than `now`: a weekday's open, or 21:15 on one
+/// of `expiries`, the days a held contract expires. Each such time is
+/// answered once, late when nobody was there to ask at it.
+///
+/// Holidays are not known here: on one, the open's poll finds nothing new.
+pub fn poll_due(last: Timestamp, now: Timestamp, expiries: &[NaiveDate]) -> bool {
+    if now <= last {
+        return false;
+    }
+    // A week always holds an open.
+    if now - last > TimeDelta::days(7) {
+        return true;
+    }
+    let within = |at: Option<Timestamp>| at.is_some_and(|at| last < at && at <= now);
+    market_date(last)
+        .iter_days()
+        .take_while(|day| *day <= market_date(now))
+        .any(|day| {
+            (is_weekday(day) && within(new_york_time(day, OPEN_POLL.0, OPEN_POLL.1)))
+                || (expiries.contains(&day)
+                    && within(new_york_time(day, EXPIRY_POLL.0, EXPIRY_POLL.1)))
+        })
+}
 
 /// Which strategy a holding belongs to: the journal's id, or `None` when
 /// ungrouped.

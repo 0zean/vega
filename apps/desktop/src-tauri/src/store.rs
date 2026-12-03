@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 6;
+pub const SCHEMA_VERSION: i64 = 7;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -240,6 +240,45 @@ const MIGRATIONS: &[&str] = &[
         SELECT COUNT(*) FROM journal_order_legs g
             JOIN journal_executions e USING (client_order_id)
         WHERE e.execution_id = journal_lots.execution_id) = 1;",
+    // 7: account activities (plan unit M10-04). An assignment, exercise or
+    // expiry is no order's fill, so a lot now comes from an execution or
+    // from an activity, one or the other; the column that said it always
+    // had an execution cannot be relaxed in place, so the table is rebuilt.
+    // `journal_activities` is every activity applied, by Alpaca's id, which
+    // is what keeps one from being applied twice. `journal_activity_polls`
+    // is one row: when the activities were last read.
+    "CREATE TABLE journal_activities (
+        activity_id TEXT PRIMARY KEY,
+        kind TEXT NOT NULL CHECK (kind IN ('assignment', 'exercise', 'expiry', 'share_trade')),
+        day TEXT NOT NULL,
+        symbol TEXT NOT NULL,
+        quantity TEXT NOT NULL,
+        applied_at_ns INTEGER NOT NULL
+    ) WITHOUT ROWID;
+    CREATE TEMP TABLE m7_lots AS
+        SELECT id, execution_id, leg, instrument, quantity, strategy_id, price FROM journal_lots;
+    DROP TABLE journal_lots;
+    CREATE TABLE journal_lots (
+        id INTEGER PRIMARY KEY,
+        execution_id TEXT REFERENCES journal_executions (execution_id),
+        activity_id TEXT REFERENCES journal_activities (activity_id),
+        leg INTEGER NOT NULL,
+        instrument TEXT NOT NULL,
+        quantity INTEGER NOT NULL CHECK (quantity <> 0),
+        strategy_id INTEGER REFERENCES journal_strategies (id),
+        price TEXT,
+        CHECK ((execution_id IS NULL) <> (activity_id IS NULL)),
+        UNIQUE (execution_id, leg),
+        UNIQUE (activity_id, leg)
+    );
+    INSERT INTO journal_lots (id, execution_id, leg, instrument, quantity, strategy_id, price)
+        SELECT id, execution_id, leg, instrument, quantity, strategy_id, price FROM m7_lots;
+    DROP TABLE m7_lots;
+    CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
+    CREATE TABLE journal_activity_polls (
+        id INTEGER PRIMARY KEY CHECK (id = 1),
+        at_ns INTEGER NOT NULL
+    );",
 ];
 
 /// Why the archive could not do what was asked.

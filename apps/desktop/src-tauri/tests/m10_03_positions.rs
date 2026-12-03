@@ -811,9 +811,27 @@ fn m10_03_a_version_5_journal_gains_prices_for_its_single_leg_fills_only() {
         );
         apply_update(&shell, &filled);
     }
+    // Schema 7 (M10-04) rebuilt the lots table and added the activity
+    // tables, so going back to 5 takes those away as well as the prices.
     let conn = Connection::open(&db.path).unwrap();
     conn.execute_batch(
-        "ALTER TABLE journal_lots DROP COLUMN price;
+        "CREATE TEMP TABLE kept AS SELECT id, execution_id, leg, instrument, quantity,
+            strategy_id FROM journal_lots;
+         DROP TABLE journal_lots;
+         DROP TABLE journal_activities;
+         DROP TABLE journal_activity_polls;
+         CREATE TABLE journal_lots (
+            id INTEGER PRIMARY KEY,
+            execution_id TEXT NOT NULL REFERENCES journal_executions (execution_id),
+            leg INTEGER NOT NULL,
+            instrument TEXT NOT NULL,
+            quantity INTEGER NOT NULL CHECK (quantity <> 0),
+            strategy_id INTEGER REFERENCES journal_strategies (id),
+            UNIQUE (execution_id, leg)
+         );
+         INSERT INTO journal_lots SELECT * FROM kept;
+         DROP TABLE kept;
+         CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
          ALTER TABLE journal_parked DROP COLUMN leg_prices;
          PRAGMA user_version = 5;",
     )

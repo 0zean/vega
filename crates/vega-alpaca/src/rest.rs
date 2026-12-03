@@ -9,6 +9,7 @@ use vega_app::chain::ChainListing;
 use vega_app::ports::{
     AccountSource, AssetRecord, Balances, History, LiveChainSource, PortError, PositionLeg,
 };
+use vega_app::reconcile::Activity;
 use vega_app::secrets::Credentials;
 use vega_domain::{Bar, Environment, NaiveDate, Split, Symbol};
 
@@ -30,6 +31,8 @@ const CONTRACT_PAGE_LIMIT: u32 = 10_000;
 const BAR_PAGE_LIMIT: u32 = 10_000;
 /// Most corporate actions Alpaca returns per page.
 const CORPORATE_ACTION_PAGE_LIMIT: u32 = 1_000;
+/// Most account activities Alpaca returns per page.
+pub const ACTIVITY_PAGE_LIMIT: usize = 100;
 
 /// Which option quote feed to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -351,6 +354,51 @@ impl<T: Transport> RestClient<T> {
         Ok(mapping::positions(&body)?)
     }
 
+    /// `GET /v2/account/activities`, every page: the option events dated
+    /// `since` or later, oldest first.
+    ///
+    /// Every kind of activity is asked for, and the fills and the rest are
+    /// passed over here: the endpoint's type filter refuses a code it does
+    /// not know, and Alpaca's own pages spell exercise two ways. `after`
+    /// is the day before `since`, and what comes back is cut to `since`
+    /// here, so it does not matter whether Alpaca counts the day named.
+    /// The next page is asked for by the id of the last entry of this one,
+    /// and a page that is not full is the last.
+    pub async fn activities(&self, since: NaiveDate) -> Result<Vec<Activity>, RestError> {
+        let after = since.pred_opt().unwrap_or(since);
+        let mut items = Vec::new();
+        let mut seen: Vec<String> = Vec::new();
+        let mut token: Option<String> = None;
+        loop {
+            let mut query = vec![
+                ("after", after.to_string()),
+                ("direction", "asc".to_string()),
+                ("page_size", ACTIVITY_PAGE_LIMIT.to_string()),
+            ];
+            if let Some(token) = &token {
+                query.push(("page_token", token.clone()));
+            }
+            let body = self
+                .get(Api::Trading, "/v2/account/activities", &query)
+                .await?;
+            let page = mapping::activities_page(&body)?;
+            let full = page.items.len() + page.other >= ACTIVITY_PAGE_LIMIT;
+            items.extend(page.items.into_iter().filter(|a| a.date >= since));
+            match page.last_id.filter(|_| full) {
+                None => break,
+                Some(next) if seen.contains(&next) => {
+                    return Err(RestError::PageLoop { token: next });
+                }
+                Some(next) => {
+                    seen.push(next.clone());
+                    token = Some(next);
+                }
+            }
+        }
+        items.sort_by(|a, b| (a.date, &a.id).cmp(&(b.date, &b.id)));
+        Ok(items)
+    }
+
     async fn paged<U>(
         &self,
         api: Api,
@@ -550,6 +598,12 @@ impl<T: Transport> AccountSource for RestClient<T> {
 
     async fn asset(&self, symbol: &Symbol) -> Result<AssetRecord, PortError> {
         RestClient::asset(self, symbol)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
+    }
+
+    async fn activities(&self, since: NaiveDate) -> Result<Vec<Activity>, PortError> {
+        RestClient::activities(self, since)
             .await
             .map_err(|e| PortError::new(e.to_string()))
     }

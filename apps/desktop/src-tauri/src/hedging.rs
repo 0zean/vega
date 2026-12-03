@@ -23,7 +23,9 @@ use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
 use vega_analytics::stats::expected_move;
 use vega_app::analysis::MarketParams;
 use vega_app::ports::Clock;
-use vega_app::prompts::{Lifecycle, Prompt, ShortLeg, prompts};
+use vega_app::prompts::{
+    ExpiryDayWarning, Lifecycle, Prompt, ShortLeg, expiry_day_warnings, prompts,
+};
 use vega_domain::{
     ChainSnapshot, Decimal, Expiry, Instrument, Money, OccSymbol, Strategy, days_to_close,
     market_date,
@@ -67,6 +69,14 @@ fn prompt_name(prompt: Prompt) -> &'static str {
         Prompt::ExpiryRisk => "expiryRisk",
         Prompt::AssignmentShortStock => "assignmentShortStock",
         Prompt::VolOutsideBand => "volOutsideBand",
+    }
+}
+
+fn warning_name(warning: ExpiryDayWarning) -> &'static str {
+    match warning {
+        ExpiryDayWarning::ExerciseInstructionsClosed => "expiryExerciseClosed",
+        ExpiryDayWarning::OpeningStopped => "expiryOpeningStopped",
+        ExpiryDayWarning::LiquidationStarted => "expiryLiquidation",
     }
 }
 
@@ -408,9 +418,17 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         half_width: band,
         trigger_below: found.below,
         trigger_above: found.above,
+        // The afternoon's warnings go by the clock, not by when the chain
+        // was read: a chain a few minutes old must not hold one back.
         prompts: prompts(&state)
             .into_iter()
-            .map(|p| prompt_name(p).to_string())
+            .map(prompt_name)
+            .chain(
+                expiry_day_warnings(shell.clock().now(), strategy.expiries())
+                    .into_iter()
+                    .map(warning_name),
+            )
+            .map(str::to_string)
             .collect(),
         cvar_before: before.cvar,
         candidates,

@@ -122,6 +122,23 @@ pub fn market_date(at: Timestamp) -> chrono::NaiveDate {
     at.with_timezone(&chrono_tz::America::New_York).date_naive()
 }
 
+/// Whether `date` is Monday to Friday. Holidays are not known here.
+pub fn is_weekday(date: chrono::NaiveDate) -> bool {
+    use chrono::{Datelike, Weekday};
+    !matches!(date.weekday(), Weekday::Sat | Weekday::Sun)
+}
+
+/// The instant New York's clocks read `hour`:`minute` on `date`; `None`
+/// for a time that is not on a clock, or that the clocks skip or repeat
+/// that night (between 01:00 and 03:00 on the two days they change).
+pub fn new_york_time(date: chrono::NaiveDate, hour: u32, minute: u32) -> Option<Timestamp> {
+    use chrono::TimeZone;
+    chrono_tz::America::New_York
+        .from_local_datetime(&date.and_hms_opt(hour, minute, 0)?)
+        .single()
+        .map(|at| at.with_timezone(&chrono::Utc))
+}
+
 /// A new quote for one contract, as a stream delivers it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct QuoteUpdate {

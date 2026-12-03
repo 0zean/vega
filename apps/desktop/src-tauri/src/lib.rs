@@ -5,6 +5,7 @@
 //! logic lives in [`commands`] as plain functions; the Tauri wrappers here
 //! only adapt types.
 
+pub mod activities;
 pub mod archive;
 pub mod bars;
 pub mod bindings;
@@ -308,8 +309,25 @@ fn start_archive(app: tauri::AppHandle) {
             }
             // Orders from earlier sessions: the journal's view at once,
             // then the broker's.
-            let app = app.clone();
-            tauri::async_runtime::spawn(async move { reread(&app).await });
+            let rereading = app.clone();
+            tauri::async_runtime::spawn(async move { reread(&rereading).await });
+            // Assignments, exercises and expiries, at the times they are
+            // read at.
+            let polling = app.clone();
+            tauri::async_runtime::spawn(async move {
+                loop {
+                    match activities::poll_if_due(&polling.state::<AppShell>()).await {
+                        Ok(activities::Poll::Read(read)) => eprintln!(
+                            "vega: account activities read: {} applied, {} matched nothing held",
+                            read.applied.len(),
+                            read.unmatched.len()
+                        ),
+                        Ok(_) => {}
+                        Err(e) => eprintln!("vega: account activities could not be read: {e}"),
+                    }
+                    tokio::time::sleep(activities::TICK).await;
+                }
+            });
         }
         Err(e) => {
             app.state::<AppShell>()

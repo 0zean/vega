@@ -38,7 +38,10 @@ pub use order_state::{
     Execution, LegPrice, OrderState, OrderTracker, OrderUpdate, TrackedOrder, TradeEvent,
 };
 pub use quantity::Quantity;
-pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, in_regular_session, market_date};
+pub use quote::{
+    Quote, QuoteQuality, QuoteUpdate, Timestamp, in_regular_session, is_weekday, market_date,
+    new_york_time,
+};
 pub use stat::{Reason, Stat};
 pub use strategy::{Contract, Deliverable, Instrument, Leg, Strategy, StrategyError};
 pub use symbol::Symbol;

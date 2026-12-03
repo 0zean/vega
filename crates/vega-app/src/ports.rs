@@ -14,6 +14,7 @@ use vega_domain::{
 
 use crate::analysis::Analysis;
 use crate::chain::ChainListing;
+use crate::reconcile::Activity;
 
 /// A failure reported by an adapter, in its own words.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -200,6 +201,16 @@ pub trait AccountSource {
                 "the broker gives no asset record for {symbol}"
             )))
         }
+    }
+
+    /// The option events (assignment, exercise, expiry, and the share
+    /// trades they make) the account's activities record, dated `since` or
+    /// later, oldest first. A broker that reports none says so.
+    fn activities(
+        &self,
+        _since: NaiveDate,
+    ) -> impl Future<Output = Result<Vec<Activity>, PortError>> + Send {
+        async { Err(PortError::new("the broker reports no account activities")) }
     }
 }
 

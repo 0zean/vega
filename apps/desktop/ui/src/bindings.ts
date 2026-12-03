@@ -917,7 +917,9 @@ halfWidth: number,
 triggerBelow: number | null, triggerAbove: number | null, 
 /**
  * `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
- * or `volOutsideBand`.
+ * or `volOutsideBand`; and on the afternoon a leg expires, from
+ * 15:00, 15:15 and 15:30 New York, `expiryExerciseClosed`,
+ * `expiryOpeningStopped` and `expiryLiquidation`.
  */
 prompts: Array<string>, 
 /**

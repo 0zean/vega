@@ -23,6 +23,13 @@
 //! Closing and rolling orders name the strategy their fills belong to
 //! (M4-08).
 //!
+//! **Assignment, exercise and expiry (M10-04)** are no order's fill: the
+//! broker reports them as account activities. Each one applied is kept by
+//! its id, so it is applied once, and becomes lots of its own: the option
+//! leaving at a price of nothing, and any shares delivered arriving at the
+//! strike, in the strategy that held the option. The ledger then treats
+//! them as it does any other lot (`crate::activities`).
+//!
 //! **No fill is lost (M7-02).** An order is recorded before it is sent,
 //! under the client order id it goes out under, and takes the broker's id
 //! when the reply arrives. So a fill that beats the reply finds its order;
@@ -44,6 +51,7 @@ use std::str::FromStr;
 
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use vega_app::ports::OrderReport;
+use vega_app::reconcile::{Activity, ActivityKind};
 use vega_domain::{
     Decimal, Execution, Instrument, Intent, Leg, LegPrice, OccSymbol, OrderLeg, OrderState,
     OrderUpdate, Quantity, ReviewedOrder, Side, Strategy, SubmittedOrder, Symbol, Timestamp,
@@ -215,7 +223,8 @@ pub enum Origin {
     Manual,
 }
 
-/// One order leg's share of one execution.
+/// One order leg's share of one execution, or one instrument's share of
+/// an account activity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Lot {
     pub id: LotId,
@@ -225,8 +234,25 @@ pub struct Lot {
     /// What it traded at, per share; `None` when the broker reported only
     /// the order's net price.
     pub price: Option<Decimal>,
+    /// The order's and the execution's ids; empty for an activity's lot.
     pub broker_id: String,
     pub execution_id: String,
+    /// The activity that made it, when it is not an order's fill.
+    pub activity: Option<String>,
+    /// When it filled, or when its activity was applied.
+    pub at_ns: i64,
+}
+
+/// One change an account activity makes to what is held.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ActivityLot {
+    /// The strategy it is in; `None` for a holding that is ungrouped.
+    pub strategy: Option<StrategyId>,
+    pub instrument: Instrument,
+    /// Contracts (or shares) added, negative when taken away.
+    pub quantity: i64,
+    /// Per share: nothing for an option that left, the strike for shares.
+    pub price: Decimal,
 }
 
 /// A strategy and the lots it holds.
@@ -700,8 +726,10 @@ impl Journal {
         for &lot in lots {
             let (instrument, strategy, at_ns): (String, Option<StrategyId>, i64) = tx
                 .query_row(
-                    "SELECT l.instrument, l.strategy_id, e.at_ns
-                     FROM journal_lots l JOIN journal_executions e USING (execution_id)
+                    "SELECT l.instrument, l.strategy_id, COALESCE(e.at_ns, a.applied_at_ns)
+                     FROM journal_lots l
+                        LEFT JOIN journal_executions e ON e.execution_id = l.execution_id
+                        LEFT JOIN journal_activities a ON a.activity_id = l.activity_id
                      WHERE l.id = ?1",
                     [lot],
                     |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
@@ -784,13 +812,26 @@ impl Journal {
 
     fn lots_where(&self, strategy: Option<StrategyId>) -> Result<Vec<Lot>, JournalError> {
         let mut stmt = self.conn.prepare(
-            "SELECT l.id, l.instrument, l.quantity, COALESCE(o.broker_id, ''), l.execution_id,
-                l.price
-             FROM journal_lots l JOIN journal_executions e USING (execution_id)
-                JOIN journal_orders o USING (client_order_id)
+            "SELECT l.id, l.instrument, l.quantity, COALESCE(o.broker_id, ''),
+                COALESCE(l.execution_id, ''), l.price, l.activity_id,
+                COALESCE(e.at_ns, a.applied_at_ns)
+             FROM journal_lots l
+                LEFT JOIN journal_executions e ON e.execution_id = l.execution_id
+                LEFT JOIN journal_orders o ON o.client_order_id = e.client_order_id
+                LEFT JOIN journal_activities a ON a.activity_id = l.activity_id
              WHERE l.strategy_id IS ?1 ORDER BY l.id",
         )?;
-        let rows: Vec<(LotId, String, i64, String, String, Option<String>)> = stmt
+        type Row = (
+            LotId,
+            String,
+            i64,
+            String,
+            String,
+            Option<String>,
+            Option<String>,
+            i64,
+        );
+        let rows: Vec<Row> = stmt
             .query_map([strategy], |r| {
                 Ok((
                     r.get(0)?,
@@ -799,12 +840,14 @@ impl Journal {
                     r.get(3)?,
                     r.get(4)?,
                     r.get(5)?,
+                    r.get(6)?,
+                    r.get(7)?,
                 ))
             })?
             .collect::<Result<_, _>>()?;
         rows.into_iter()
             .map(
-                |(id, instrument, quantity, broker_id, execution_id, price)| {
+                |(id, instrument, quantity, broker_id, execution_id, price, activity, at_ns)| {
                     Ok(Lot {
                         id,
                         instrument: instrument_of(&instrument)?,
@@ -814,10 +857,96 @@ impl Journal {
                             .transpose()?,
                         broker_id,
                         execution_id,
+                        activity,
+                        at_ns,
                     })
                 },
             )
             .collect()
+    }
+
+    /// The id of every account activity applied so far.
+    pub fn applied_activities(&self) -> Result<Vec<String>, JournalError> {
+        Ok(self
+            .conn
+            .prepare("SELECT activity_id FROM journal_activities ORDER BY activity_id")?
+            .query_map([], |r| r.get(0))?
+            .collect::<Result<_, _>>()?)
+    }
+
+    /// Records `activity` as applied at `at_ns`, with the lots it makes.
+    /// Returns whether it was new: one already applied changes nothing.
+    pub fn apply_activity(
+        &mut self,
+        activity: &Activity,
+        lots: &[ActivityLot],
+        at_ns: i64,
+    ) -> Result<bool, JournalError> {
+        let tx = self.conn.transaction()?;
+        let kind = match activity.kind {
+            ActivityKind::Assignment => "assignment",
+            ActivityKind::Exercise => "exercise",
+            ActivityKind::Expiry => "expiry",
+            ActivityKind::ShareTrade => "share_trade",
+        };
+        let inserted = tx.execute(
+            "INSERT OR IGNORE INTO journal_activities
+                (activity_id, kind, day, symbol, quantity, applied_at_ns)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            params![
+                activity.id,
+                kind,
+                activity.date.to_string(),
+                activity.symbol,
+                activity.qty.to_string(),
+                at_ns
+            ],
+        )?;
+        if inserted == 0 {
+            return Ok(false);
+        }
+        for (leg, lot) in lots.iter().enumerate() {
+            if let Some(strategy) = lot.strategy {
+                exists(&tx, strategy)?;
+            }
+            tx.execute(
+                "INSERT INTO journal_lots
+                    (activity_id, leg, instrument, quantity, strategy_id, price)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    activity.id,
+                    leg as i64,
+                    instrument_text(&lot.instrument),
+                    lot.quantity,
+                    lot.strategy,
+                    lot.price.normalize().to_string(),
+                ],
+            )?;
+        }
+        tx.commit()?;
+        Ok(true)
+    }
+
+    /// When the account's activities were last read, if they ever were.
+    pub fn activities_polled(&self) -> Result<Option<i64>, JournalError> {
+        Ok(self
+            .conn
+            .query_row(
+                "SELECT at_ns FROM journal_activity_polls WHERE id = 1",
+                [],
+                |r| r.get(0),
+            )
+            .optional()?)
+    }
+
+    /// Notes that the account's activities were read at `at_ns`.
+    pub fn note_activities_polled(&mut self, at_ns: i64) -> Result<(), JournalError> {
+        self.conn.execute(
+            "INSERT INTO journal_activity_polls (id, at_ns) VALUES (1, ?1)
+             ON CONFLICT (id) DO UPDATE SET at_ns = excluded.at_ns",
+            [at_ns],
+        )?;
+        Ok(())
     }
 }
 
