@@ -26,7 +26,7 @@ use crate::bindings;
 use crate::commands::{self, Shell};
 use crate::dto::{
     AccountView, AnalysisSource, AnalyzeRequest, ChainRequest, ChainView, HedgeRequest, HedgeView,
-    LegRequest, ModelRequest, TicketRequest, TicketView,
+    LegRequest, ModelRequest, StatisticsRequest, StatisticsView, TicketRequest, TicketView,
 };
 use crate::payload;
 use crate::trading;
@@ -386,6 +386,18 @@ pub fn fixture_request(fixture: &str, preset: &str) -> AnalyzeRequest {
     }
 }
 
+/// The path statistics of a preset on the `test` fixture, with `target`.
+pub fn statistics_of(preset: &str, target: Option<f64>) -> StatisticsView {
+    commands::statistics(
+        &fixture_shell(),
+        &StatisticsRequest {
+            analysis: request(preset),
+            target,
+        },
+    )
+    .unwrap_or_else(|e| panic!("the {preset} preset's paths simulate: {e}"))
+}
+
 /// F4's analysis message: the calendar back ratio on the UVXY fixture.
 pub fn f4_analysis() -> Vec<u8> {
     f4_analysis_under(crate::dto::DistributionKey::L0)
@@ -520,8 +532,28 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
     .expect("a fixture view serialises");
     uvxy_json.push('\n');
 
+    // F1's and F2's path statistics as the stats column receives them
+    // (M10-01): F2's with a $200 target, since it has no P50.
+    let statistics_json = |view: StatisticsView| {
+        let mut json = serde_json::to_string_pretty(&view).expect("a statistics view serialises");
+        json.push('\n');
+        json.into_bytes()
+    };
+
     vec![
         (bindings::PATH, bindings::render().into_bytes()),
+        (
+            "fixtures/ipc/f1_statistics.json",
+            statistics_json(statistics_of("iron_condor", None)),
+        ),
+        (
+            "fixtures/ipc/f2_statistics.json",
+            statistics_json(statistics_of("straddle", None)),
+        ),
+        (
+            "fixtures/ipc/f2_target_statistics.json",
+            statistics_json(statistics_of("straddle", Some(200.0))),
+        ),
         ("fixtures/ipc/uvxy_fixture.json", uvxy_json.into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),
         ("fixtures/ipc/f1_curves.json", curve_json.into_bytes()),

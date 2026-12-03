@@ -1,0 +1,49 @@
+{
+  "distribution": "l0",
+  "paths": 20000,
+  "days": 30,
+  "effectiveSample": 20000.000000006476,
+  "weighted": {
+    "kind": "value",
+    "pop": {
+      "value": 0.7498999999999256,
+      "error": 0.0030622703179178537
+    },
+    "expectedValue": {
+      "value": 50.639923262703654,
+      "error": 1.171568372738724
+    },
+    "cvar": {
+      "value": -349.9999999999919,
+      "error": 3.569392450579775e-13
+    },
+    "touches": [
+      {
+        "strike": 95.0,
+        "right": "put",
+        "probability": {
+          "value": 0.37560237413601044,
+          "error": 0.0033147992418982716
+        }
+      },
+      {
+        "strike": 105.0,
+        "right": "call",
+        "probability": {
+          "value": 0.38623928738005114,
+          "error": 0.003333537263709238
+        }
+      }
+    ],
+    "target": null
+  },
+  "p50": {
+    "kind": "value",
+    "probability": {
+      "value": 0.8927,
+      "error": 0.002188455048658756
+    },
+    "medianDays": 10
+  },
+  "clamped": 0
+}

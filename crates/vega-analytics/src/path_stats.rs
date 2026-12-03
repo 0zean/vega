@@ -14,12 +14,21 @@
 //! contributes its probability of having touched, one minus the product of
 //! its steps' chances of not touching, so the estimate is of continuous
 //! monitoring with no discretisation bias.
+//!
+//! **Vols along a path.** A lookup takes each live option's vol from a
+//! [`LegVols`]: one number for every leg, or through [`DynamicVols`] the
+//! vol a `VolDynamics` gives that contract at that spot and date, as the
+//! risk profile values it. [`GridPosition::on_market`] builds each leg's
+//! grid wide enough in vol for the dynamics it is to be read with.
 
-use vega_domain::{Expiry, Instrument, Money, NaiveDate, Strategy};
-use vega_quant::paths::{Paths, Summary};
+use vega_domain::{Expiry, Instrument, Money, NaiveDate, Strategy, TimeDelta};
+use vega_quant::paths::{Gbm, PathSpec, Summary, simulate};
+pub use vega_quant::paths::{PathError, Paths};
 use vega_quant::rates::RateCurve;
 
+use crate::dynamics::{ImpliedVols, MIN_VOL, StickyStrike, VolDynamics, VolQuery, days_from_now};
 use crate::forward::CarryCurve;
+use crate::multi_expiry::SurfaceMarket;
 use crate::price_grid::{GridSpec, LegGrid, PriceGridError};
 use crate::pricer::Pricer;
 
@@ -148,6 +157,15 @@ pub fn touch_probability(
     barrier: f64,
     vol: f64,
 ) -> Result<Estimate, PathStatsError> {
+    Ok(Estimate::mean(
+        touch_by_path(paths, barrier, vol)?.into_iter(),
+    ))
+}
+
+/// Each path's probability of having touched `barrier`, in path order:
+/// what [`touch_probability`] averages, kept apart so the paths can be
+/// weighted.
+pub fn touch_by_path(paths: &Paths, barrier: f64, vol: f64) -> Result<Vec<f64>, PathStatsError> {
     if !(barrier.is_finite() && barrier > 0.0 && vol.is_finite() && vol > 0.0) {
         return Err(PathStatsError::BadBarrier);
     }
@@ -167,7 +185,73 @@ pub fn touch_probability(
         }
         1.0 - untouched
     });
-    Ok(Estimate::mean(per_path.collect::<Vec<_>>().into_iter()))
+    Ok(per_path.collect())
+}
+
+/// L0's own paths: geometric Brownian motion from `spot` over `years`, in
+/// `days` equal steps, one per calendar day to the horizon. Their terminal
+/// prices are lognormal about the forward `spot`·e^(`drift`·`years`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DailyGbm {
+    pub spot: f64,
+    /// Per year: the rate less the carry yield.
+    pub drift: f64,
+    pub vol: f64,
+    pub days: u32,
+    pub years: f64,
+}
+
+impl DailyGbm {
+    /// `paths` paths from `seed`, the same on any number of threads.
+    pub fn simulate(&self, paths: usize, seed: u64, threads: usize) -> Result<Paths, PathError> {
+        let spec = PathSpec {
+            paths,
+            steps: self.days as usize,
+            years: self.years,
+            seed,
+            antithetic: false,
+        };
+        let gbm = Gbm {
+            spot: self.spot,
+            drift: self.drift,
+            vol: self.vol,
+        };
+        simulate(&gbm, &spec, threads)
+    }
+}
+
+/// The vol each live option carries at a lookup.
+pub trait LegVols {
+    /// The vol of the option at `strike` expiring at `expiry`, with the
+    /// underlying at `spot` on `date`.
+    fn vol(&self, strike: f64, expiry: Expiry, spot: f64, date: NaiveDate) -> f64;
+}
+
+/// One vol for every leg, spot and date.
+impl LegVols for f64 {
+    fn vol(&self, _: f64, _: Expiry, _: f64, _: NaiveDate) -> f64 {
+        *self
+    }
+}
+
+/// Each leg at the vol `dynamics` gives it from today's `vols`: what the
+/// multi-expiry profile values a surviving leg at.
+#[derive(Clone, Copy)]
+pub struct DynamicVols<'a> {
+    pub vols: &'a dyn ImpliedVols,
+    pub dynamics: &'a dyn VolDynamics,
+}
+
+impl LegVols for DynamicVols<'_> {
+    fn vol(&self, strike: f64, expiry: Expiry, spot: f64, date: NaiveDate) -> f64 {
+        let query = VolQuery {
+            strike,
+            expiry,
+            spot,
+            at: date,
+        };
+        self.dynamics.vol(&query, self.vols).vol.max(MIN_VOL)
+    }
 }
 
 /// One leg as [`GridPosition`] values it.
@@ -177,12 +261,23 @@ enum GridLeg {
         size: f64,
     },
     Option {
+        strike: f64,
         expiry: Expiry,
         /// Signed quantity times multiplier.
         size: f64,
         grid: LegGrid,
     },
 }
+
+/// Spots a leg's vol is sampled at, across the reach of the paths, to
+/// size its grid's vol axis.
+const VOL_PROBES: usize = 9;
+/// Vol nodes are this many times closer than the standard spec's: a vol
+/// that moves along a path is read between nodes, where the standard
+/// spacing is out by more than a cent on a position.
+const VOL_REFINEMENT: f64 = 2.0;
+/// The most vol nodes a leg's grid is given, however far its vol moves.
+const MAX_VOL_POINTS: usize = 81;
 
 /// A strategy valued from per-leg price grids, at any spot, date and vol
 /// up to its first expiry.
@@ -244,6 +339,7 @@ impl GridPosition {
                             pricer,
                         )?;
                         GridLeg::Option {
+                            strike: c.strike.as_f64(),
                             expiry: c.expiry,
                             size,
                             grid,
@@ -260,10 +356,127 @@ impl GridPosition {
         })
     }
 
+    /// Builds each option leg's grid on `market`, to be read with its
+    /// dynamics through [`DynamicVols`] on paths of vol `path_vol` from
+    /// today to the first expiry.
+    ///
+    /// The spot axis spans what such paths reach: ±4.5 standard deviations
+    /// of log price over the days to the first expiry. Each leg's vol axis
+    /// spans the vols the dynamics give that leg across those spots, today
+    /// and at the first expiry, and its sticky-strike vol, widened by the
+    /// standard factor either side, with nodes at half the standard spec's
+    /// spacing. Rates and each leg's carry are the profile's.
+    pub fn on_market(
+        strategy: &Strategy,
+        cost: Money,
+        market: &SurfaceMarket<'_>,
+        path_vol: f64,
+        pricer: &impl Pricer,
+    ) -> Result<Self, PathStatsError> {
+        let (as_of, spot) = (market.vols.today(), market.vols.spot());
+        let cost = cost.as_f64();
+        let sound = |x: f64| x.is_finite() && x > 0.0;
+        if !(cost.is_finite() && sound(spot) && sound(path_vol)) {
+            return Err(PathStatsError::BadMarket);
+        }
+        let first_expiry = strategy.expiries().first().copied();
+        let horizon = first_expiry.map_or(as_of, |e| e.date());
+        let reach_days = u32::try_from((horizon - as_of).num_days())
+            .map_err(|_| PathStatsError::BadHorizon)?
+            .max(1);
+        let reach = GridSpec::around(spot, path_vol, reach_days);
+        let probes: Vec<f64> = (0..VOL_PROBES)
+            .map(|i| {
+                let t = i as f64 / (VOL_PROBES - 1) as f64;
+                reach.spot_low * (reach.spot_high / reach.spot_low).powf(t)
+            })
+            .collect();
+        let vol_step =
+            2.0 * GridSpec::VOL_FACTOR.ln() / (GridSpec::VOL_POINTS - 1) as f64 / VOL_REFINEMENT;
+        let legs = strategy
+            .legs()
+            .iter()
+            .map(|leg| {
+                let size =
+                    f64::from(leg.quantity.get()) * f64::from(leg.instrument.multiplier().get());
+                Ok(match &leg.instrument {
+                    Instrument::Shares(_) => GridLeg::Shares { size },
+                    Instrument::Option(c) => {
+                        let strike = c.strike.as_f64();
+                        let days = u32::try_from(c.expiry.days_from(as_of))
+                            .map_err(|_| PathStatsError::BadHorizon)?;
+                        let at = |dynamics: &dyn VolDynamics, spot: f64, date: NaiveDate| {
+                            DynamicVols {
+                                vols: market.vols,
+                                dynamics,
+                            }
+                            .vol(strike, c.expiry, spot, date)
+                        };
+                        let sticky = at(&StickyStrike, spot, as_of);
+                        let (mut low, mut high) = (sticky, sticky);
+                        for date in [as_of, horizon] {
+                            for &probe in &probes {
+                                let vol = at(market.dynamics, probe, date);
+                                low = low.min(vol);
+                                high = high.max(vol);
+                            }
+                        }
+                        let (vol_low, vol_high) =
+                            (low / GridSpec::VOL_FACTOR, high * GridSpec::VOL_FACTOR);
+                        let steps = ((vol_high / vol_low).ln() / vol_step).ceil() as usize;
+                        let spec = GridSpec {
+                            vol_low,
+                            vol_high,
+                            vol_points: (steps + 1).min(MAX_VOL_POINTS),
+                            ..reach
+                        };
+                        let grid = LegGrid::build(
+                            c.right,
+                            c.style,
+                            strike,
+                            days,
+                            market.rates,
+                            market.carry.at(days_from_now(c.expiry, market.vols)),
+                            &spec,
+                            pricer,
+                        )?;
+                        GridLeg::Option {
+                            strike,
+                            expiry: c.expiry,
+                            size,
+                            grid,
+                        }
+                    }
+                })
+            })
+            .collect::<Result<_, PathStatsError>>()?;
+        Ok(Self {
+            as_of,
+            cost,
+            first_expiry,
+            legs,
+        })
+    }
+
+    /// The date `day` calendar days after the as-of date.
+    pub fn date_after(&self, day: u32) -> NaiveDate {
+        self.as_of + TimeDelta::days(i64::from(day))
+    }
+
     /// Profit and loss on `date` with the underlying at `spot` and every
     /// live option at `vol`. `date` runs from the as-of date to the first
     /// expiry, on which an expiring option is worth its payoff.
     pub fn pnl_at(&self, spot: f64, date: NaiveDate, vol: f64) -> Result<GridPnl, PathStatsError> {
+        self.pnl_with(spot, date, &vol)
+    }
+
+    /// [`Self::pnl_at`] with each live option at the vol `vols` gives it.
+    pub fn pnl_with(
+        &self,
+        spot: f64,
+        date: NaiveDate,
+        vols: &impl LegVols,
+    ) -> Result<GridPnl, PathStatsError> {
         if date < self.as_of || self.first_expiry.is_some_and(|e| date > e.date()) {
             return Err(PathStatsError::BadHorizon);
         }
@@ -272,9 +485,20 @@ impl GridPosition {
         for leg in &self.legs {
             match leg {
                 GridLeg::Shares { size } => value += size * spot,
-                GridLeg::Option { expiry, size, grid } => {
+                GridLeg::Option {
+                    strike,
+                    expiry,
+                    size,
+                    grid,
+                } => {
                     let left = u32::try_from(expiry.days_from(date))
                         .expect("no leg expires before the first expiry");
+                    // An option expiring on `date` is its payoff: no vol.
+                    let vol = if left == 0 {
+                        MIN_VOL
+                    } else {
+                        vols.vol(*strike, *expiry, spot, date)
+                    };
                     let looked_up = grid.value(spot, left, vol);
                     clamped |= looked_up.clamped();
                     value += size * looked_up.value;
@@ -295,10 +519,20 @@ impl GridPosition {
         date: NaiveDate,
         vol: f64,
     ) -> Result<(Outcomes, usize), PathStatsError> {
+        self.outcomes_with(terminal, date, &vol)
+    }
+
+    /// [`Self::outcomes`] with each live option at the vol `vols` gives it.
+    pub fn outcomes_with(
+        &self,
+        terminal: impl Iterator<Item = f64>,
+        date: NaiveDate,
+        vols: &impl LegVols,
+    ) -> Result<(Outcomes, usize), PathStatsError> {
         let mut clamped = 0;
         let mut pnl = Vec::new();
         for spot in terminal {
-            let at = self.pnl_at(spot, date, vol)?;
+            let at = self.pnl_with(spot, date, vols)?;
             clamped += usize::from(at.clamped);
             pnl.push(at.pnl);
         }

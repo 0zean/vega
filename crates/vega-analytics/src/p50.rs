@@ -21,7 +21,7 @@
 use vega_domain::{NaiveDate, Stat, TimeDelta};
 use vega_quant::paths::{Gbm, PathSpec, Paths, simulate};
 
-use crate::path_stats::{Estimate, GridPosition, PathStatsError};
+use crate::path_stats::{Estimate, GridPnl, GridPosition, LegVols, PathStatsError};
 use crate::payoff::Extreme;
 
 /// Reason code: the max profit is unbounded, so a share of it is no target.
@@ -118,6 +118,42 @@ pub struct TargetOdds {
     pub clamped: usize,
 }
 
+/// How each simulated path ended, in path order.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Exits {
+    /// The close, in days from the as-of date, at which a path reached the
+    /// target before any other exit; `None` where it did not.
+    pub target_day: Vec<Option<u32>>,
+    /// Paths stopped out.
+    pub stopped: usize,
+    /// Lookups outside a leg's grid, summed over paths and closes.
+    pub clamped: usize,
+}
+
+impl Exits {
+    /// Whether each path reached the target, in path order.
+    pub fn reached(&self) -> Vec<bool> {
+        self.target_day.iter().map(Option::is_some).collect()
+    }
+
+    /// The odds with every path counted equally.
+    pub fn odds(&self) -> TargetOdds {
+        let mut hit_days: Vec<u32> = self.target_day.iter().flatten().copied().collect();
+        let hits = hit_days.len();
+        hit_days.sort_unstable();
+        let median_days = (!hit_days.is_empty()).then(|| hit_days[hit_days.len().div_ceil(2) - 1]);
+        let paths = self.target_day.len();
+        TargetOdds {
+            probability: Estimate::share((0..paths).map(|i| i < hits)),
+            hits,
+            paths,
+            median_days,
+            stopped: self.stopped,
+            clamped: self.clamped,
+        }
+    }
+}
+
 /// P(target before stop or time exit) on `paths`, whose step d is the
 /// close d calendar days after `as_of`; the last step is `horizon`'s.
 pub fn managed(
@@ -129,6 +165,49 @@ pub fn managed(
     rules: &ExitRules,
     max_profit: &Extreme,
 ) -> Result<Stat<TargetOdds>, P50Error> {
+    let exits = walk(
+        paths,
+        as_of,
+        horizon,
+        rules,
+        max_profit,
+        |i, day, spot, date| position.pnl_at(spot, date, vols.vol(i, day)),
+    )?;
+    Ok(exits.map(|e| e.odds()))
+}
+
+/// [`managed`] with each leg at the vol `vols` gives it at each close's
+/// spot and date, such as a `VolDynamics`'s, and every path's own exit
+/// returned so the paths can be weighted.
+pub fn exits(
+    position: &GridPosition,
+    paths: &Paths,
+    as_of: NaiveDate,
+    horizon: NaiveDate,
+    vols: &impl LegVols,
+    rules: &ExitRules,
+    max_profit: &Extreme,
+) -> Result<Stat<Exits>, P50Error> {
+    walk(
+        paths,
+        as_of,
+        horizon,
+        rules,
+        max_profit,
+        |_, _, spot, date| position.pnl_with(spot, date, vols),
+    )
+}
+
+/// Walks each path a close at a time to its first exit. `pnl(path, day,
+/// spot, date)` is the position's profit and loss at that close.
+fn walk(
+    paths: &Paths,
+    as_of: NaiveDate,
+    horizon: NaiveDate,
+    rules: &ExitRules,
+    max_profit: &Extreme,
+    pnl: impl Fn(usize, u32, f64, NaiveDate) -> Result<GridPnl, PathStatsError>,
+) -> Result<Stat<Exits>, P50Error> {
     let days = (horizon - as_of).num_days();
     if days < 1 || paths.spec().steps as i64 != days {
         return Err(P50Error::PathsDoNotMatchHorizon);
@@ -142,16 +221,18 @@ pub fn managed(
         Stat::Unavailable(reason) => return Ok(Stat::Unavailable(reason)),
     };
     let last = rules.time_exit.map_or(days as u32, |t| t.min(days as u32));
-    let (mut hit_days, mut stopped, mut clamped) = (Vec::new(), 0, 0);
-    for i in 0..paths.len() {
+    let dates: Vec<NaiveDate> = (0..=last)
+        .map(|day| as_of + TimeDelta::days(i64::from(day)))
+        .collect();
+    let (mut target_day, mut stopped, mut clamped) = (vec![None; paths.len()], 0, 0);
+    for (i, reached) in target_day.iter_mut().enumerate() {
         let path = paths.path(i);
         for day in 1..=last {
-            let date = as_of + TimeDelta::days(i64::from(day));
-            let at = position.pnl_at(path[day as usize], date, vols.vol(i, day))?;
+            let at = pnl(i, day, path[day as usize], dates[day as usize])?;
             clamped += usize::from(at.clamped);
             let net = at.pnl - rules.exit_cost;
             if net >= target {
-                hit_days.push(day);
+                *reached = Some(day);
                 break;
             }
             if rules.stop_loss.is_some_and(|s| net <= -s) {
@@ -160,14 +241,8 @@ pub fn managed(
             }
         }
     }
-    let hits = hit_days.len();
-    hit_days.sort_unstable();
-    let median_days = (!hit_days.is_empty()).then(|| hit_days[hit_days.len().div_ceil(2) - 1]);
-    Ok(Stat::Value(TargetOdds {
-        probability: Estimate::share((0..paths.len()).map(|i| i < hits)),
-        hits,
-        paths: paths.len(),
-        median_days,
+    Ok(Stat::Value(Exits {
+        target_day,
         stopped,
         clamped,
     }))

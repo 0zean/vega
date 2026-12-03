@@ -875,3 +875,34 @@ table.scoreboard .scored-from {
 .leg-editor button:disabled {
   opacity: 0.4;
 }
+
+/* Path statistics (M10-01). */
+.stats section[aria-busy="true"] dd {
+  opacity: 0.6;
+}
+
+.stat[data-reason] dd {
+  color: var(--muted);
+}
+
+.stat dd.target-entry {
+  flex-basis: 100%;
+  text-align: right;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--muted);
+}
+
+.stat dd.target-entry input {
+  font: inherit;
+  width: 7ch;
+  margin-left: 4px;
+  padding: 1px 4px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  text-align: right;
+}
+
+.stat dd.target-entry input[aria-invalid="true"] {
+  border-color: #b45309;
+}

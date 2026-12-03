@@ -26,8 +26,8 @@ use std::time::Duration;
 use commands::{Shell, SystemClock};
 use dto::{
     AccountView, AnalyzeRequest, ChainRequest, ChainView, FixtureView, HedgeRequest, HedgeView,
-    IpcError, OpenOrdersView, OrderStatusView, ReviewedView, SubmittedView, TicketRequest,
-    TicketView,
+    IpcError, OpenOrdersView, OrderStatusView, ReviewedView, StatisticsRequest, StatisticsView,
+    SubmittedView, TicketRequest, TicketView,
 };
 use tauri::Manager;
 use tauri::ipc::Response;
@@ -102,6 +102,17 @@ async fn hedge(
         trading::refresh_asset(&shell, &underlying).await;
     }
     hedging::hedge(&shell, &request)
+}
+
+/// Path statistics take tens of milliseconds offline and longer on a live
+/// chain, whose legs are priced on a tree: an async command, so they run
+/// on the runtime's threads and the window stays responsive.
+#[tauri::command]
+async fn statistics(
+    shell: tauri::State<'_, AppShell>,
+    request: StatisticsRequest,
+) -> Result<StatisticsView, IpcError> {
+    commands::statistics(&shell, &request)
 }
 
 #[tauri::command]
@@ -341,7 +352,8 @@ pub fn run() {
             open_orders,
             resolve_order,
             enable_live_trading,
-            hedge
+            hedge,
+            statistics
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

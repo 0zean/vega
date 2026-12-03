@@ -642,6 +642,43 @@ def path_statistics():
     return {"f2_at_expiry": f2, "f4_at_front_expiry": f4}
 
 
+# --- M10-01: F1's path statistics under L0 ------------------------------
+
+
+def touch_closed_form(spot, barrier, drift, vol, years):
+    """P(a GBM price trades through `barrier` within `years`), by the
+    reflection principle on the log price, whose drift is the price's less
+    half the variance. A barrier above spot is touched from below."""
+    nu = drift - 0.5 * vol * vol
+    b = math.log(barrier / spot)
+    sd = vol * math.sqrt(years)
+    side = 1.0 if b >= 0.0 else -1.0
+    return norm_cdf(side * (-b + nu * years) / sd) + math.exp(2.0 * nu * b / (vol * vol)) * norm_cdf(
+        side * (-b - nu * years) / sd
+    )
+
+
+def f1_path_statistics():
+    """M10-01 checks 1 and 5: F1 at its 1.50 credit under L0. The worst 5%
+    of outcomes all end beyond a long strike, so CVaR is the max loss."""
+
+    def pnl(s):
+        puts = max(90.0 - s, 0.0) - max(95.0 - s, 0.0)
+        calls = max(s - 110.0, 0.0) - max(s - 105.0, 0.0)
+        return (1.50 + puts + calls) * MULTIPLIER
+
+    stats = probability_quadrature(TEST_SPOT, TEST_VOL, TEST_YEARS, pnl)
+    return {
+        "f1": {
+            **stats,
+            "touch_95": touch_closed_form(TEST_SPOT, 95.0, 0.0, TEST_VOL, TEST_YEARS),
+            "touch_105": touch_closed_form(TEST_SPOT, 105.0, 0.0, TEST_VOL, TEST_YEARS),
+            # M3-08's anchor, 0.091948, from the same formula.
+            "touch_110": touch_closed_form(TEST_SPOT, 110.0, 0.0, TEST_VOL, TEST_YEARS),
+        }
+    }
+
+
 # --- M3-09: P50 in comparable mode --------------------------------------
 
 
@@ -1049,6 +1086,7 @@ def anchors():
         "m5_01": scenario_grid_f4(),
         "m5_04": adjustments_f4(),
         "m6_04": journal_calibration(),
+        "m10_01": f1_path_statistics(),
     }
 
 

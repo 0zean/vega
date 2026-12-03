@@ -10,6 +10,7 @@ pub mod prompts;
 pub mod reconcile;
 pub mod secrets;
 pub mod service;
+pub mod statistics;
 pub mod tickets;
 
 /// Why a use case did not produce a result.

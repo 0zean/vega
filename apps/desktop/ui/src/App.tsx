@@ -6,6 +6,7 @@ import {
   type HedgeView,
   LIVE_CONFIRMATION,
   type ModelRequest,
+  type StatisticsView,
   type TemplateView,
   type TradeRequest,
 } from "./bindings";
@@ -26,6 +27,7 @@ import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
 import { HedgeStrip } from "./screen/HedgeStrip";
 import { StatsColumn } from "./screen/StatsColumn";
+import type { PathFigures } from "./screen/stats";
 import { OpenOrders } from "./screen/OpenOrders";
 import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
@@ -67,6 +69,21 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [preset, setPreset] = useState<string>("");
   const [days, setDays] = useState(0);
   const [analysisHeld, setAnalysis] = useState<DecodedAnalysis | null>(null);
+  // What the analysis on screen was asked with: its path statistics are
+  // asked for with the same, once it is drawn.
+  const [drawn, setDrawn] = useState<{ source: AnalysisSource; model: ModelRequest } | null>(
+    null,
+  );
+  // The last path statistics answered: `base` is the strategy, model and
+  // target they are for, `key` that and the chain's moment.
+  const [statsHeld, setStats] = useState<{
+    base: string;
+    key: string;
+    view: StatisticsView | null;
+    error: string | null;
+  } | null>(null);
+  // The profit target P(target) is asked for, in dollars.
+  const [target, setTarget] = useState<number | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [chainOpen, setChainOpen] = useState(false);
@@ -105,6 +122,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     setLiveTemplate(null);
     setEdited(false);
     setDays(0);
+    setTarget(null);
   }, []);
   // Another underlying starts again: no legs, no ticket, no explorer, today.
   const startAgain = useCallback(() => {
@@ -279,6 +297,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         (result) => {
           if (id !== latest.current) return;
           setAnalysis(result);
+          setDrawn({ source, model });
           setError(null);
         },
         (e: unknown) => {
@@ -366,6 +385,53 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       setError(null);
     }
   }, [source, days, model, request, chainAsOf]);
+
+  // Path statistics follow the analysis on screen: asked for once it is
+  // drawn, with what it was asked with, and again when the chain behind it
+  // or the target moves. The evaluation date does not enter them.
+  const statsAsk = useMemo(() => {
+    if (!ipc.statistics || !analysis || !source || !drawn) return null;
+    if (!sameSource(drawn.source, source)) return null;
+    const base = JSON.stringify([drawn.source, drawn.model, target]);
+    return { base, key: JSON.stringify([base, analysis.view.assumptions.asOf]) };
+  }, [ipc, analysis, source, drawn, target]);
+  const statsKey = statsAsk?.key ?? null;
+  const statsBase = statsAsk?.base ?? null;
+  useEffect(() => {
+    const ask = ipc.statistics;
+    if (!ask || statsKey === null || statsBase === null) return;
+    const [asked, askedModel, askedTarget] = JSON.parse(statsBase) as [
+      AnalysisSource,
+      ModelRequest,
+      number | null,
+    ];
+    let current = true;
+    ask({
+      analysis: { source: asked, evaluateDays: 0, model: askedModel },
+      target: askedTarget,
+    }).then(
+      (answer) => {
+        if (current) setStats({ base: statsBase, key: statsKey, view: answer, error: null });
+      },
+      (e: unknown) => {
+        if (current) setStats({ base: statsBase, key: statsKey, view: null, error: describe(e) });
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ipc, statsKey, statsBase]);
+  // An answer for the same strategy, model and target on an earlier chain
+  // stays on screen while the newer one is worked out.
+  const paths = useMemo((): PathFigures | null => {
+    if (!ipc.statistics || !analysis) return null;
+    const held = statsAsk && statsHeld && statsHeld.base === statsAsk.base ? statsHeld : null;
+    return {
+      view: held?.view ?? null,
+      pending: !held || held.key !== statsAsk?.key,
+      error: held?.error ?? null,
+    };
+  }, [ipc, analysis, statsAsk, statsHeld]);
 
   // The hedge strip follows the strategy on screen: asked for on the same
   // grid as its analysis, so each candidate's change lines up with the curve.
@@ -524,7 +590,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           />
           <ModelControls model={model} view={view} onModel={setModel} />
         </section>
-        <StatsColumn view={view} />
+        <StatsColumn view={view} paths={paths} target={target} onTarget={setTarget} />
       </div>
       {chainOpen && <ChainDrawer
           key={drawerKey}

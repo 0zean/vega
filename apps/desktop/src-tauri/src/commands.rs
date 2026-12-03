@@ -22,6 +22,7 @@ use vega_domain::{
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
     ChainView, FixtureView, IpcError, IvStandingView, LegRequest, RatesView, ScoreboardView,
+    StatisticsRequest, StatisticsView,
 };
 use crate::fixtures::Fixtures;
 use crate::history;
@@ -634,4 +635,31 @@ pub async fn analyze<K: Clock, A>(
     // What the screen shows is what a review of this strategy records.
     shell.trading().record_shown(request, &bytes);
     Ok(bytes)
+}
+
+/// The path statistics of the request's strategy: the same strategy, chain
+/// and model `analyze` resolves it to, simulated (M10-01). Asked for apart
+/// from the analysis, so the curves never wait on the paths.
+pub fn statistics<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &StatisticsRequest,
+) -> Result<StatisticsView, IpcError> {
+    let resolved = resolve(shell, &request.analysis)?;
+    let asked = vega_app::statistics::StatisticsRequest::standard(resolved.request, request.target);
+    let statistics = match (&resolved.live_chain, &request.analysis.source) {
+        (Some(chain), _) => vega_app::statistics::path_statistics(&asked, chain),
+        (None, AnalysisSource::Fixture { fixture, .. }) => {
+            let fixture = shell
+                .fixtures
+                .get(fixture)
+                .ok_or_else(|| not_found(fixture))?;
+            vega_app::statistics::path_statistics(&asked, &fixture.chain)
+        }
+        (None, AnalysisSource::Live { underlying, .. }) => {
+            return Err(IpcError::Data {
+                message: format!("no live chain is loaded for {underlying}; open the chain first"),
+            });
+        }
+    }?;
+    Ok(StatisticsView::of(&statistics))
 }

@@ -841,6 +841,88 @@ explorerNote: string | null,
 hardToBorrow: boolean, };
 
 /**
+ * Asks for the path statistics of the strategy `analysis` names, on the
+ * same model. They take longer than the curves, so the screen asks for
+ * them once the curves are drawn.
+ */
+export type StatisticsRequest = { analysis: AnalyzeRequest, 
+/**
+ * A profit target in dollars, for P(target). Null for none.
+ */
+target: number | null, };
+
+/**
+ * A simulated figure and its Monte Carlo standard error.
+ */
+export type EstimateView = { value: number, error: number, };
+
+/**
+ * The chance the underlying trades through a short strike before the
+ * horizon.
+ */
+export type TouchView = { strike: number, right: RightView, probability: EstimateView, };
+
+/**
+ * The chance profit and loss reaches `dollars` at some daily close before
+ * the horizon.
+ */
+export type TargetView = { dollars: number, probability: EstimateView, };
+
+/**
+ * The figures under the chosen distribution and vol dynamics, or why
+ * there are none: `low_effective_sample` when the distribution puts the
+ * weight on under a tenth of the paths.
+ */
+export type WeightedView = { "kind": "value", 
+/**
+ * POP from the paths: a check on the analysis's closed form, not
+ * the figure on screen.
+ */
+pop: EstimateView, expectedValue: EstimateView, 
+/**
+ * CVaR 95% as profit and loss: negative for a loss.
+ */
+cvar: EstimateView, 
+/**
+ * One per short strike, ascending.
+ */
+touches: Array<TouchView>, 
+/**
+ * For the request's target, when it had one.
+ */
+target: TargetView | null, } | { "kind": "unavailable", reason: string, };
+
+/**
+ * P50 in comparable mode, or why there is none: `unbounded_profit` when
+ * half the max profit is no amount, and the screen offers a target.
+ */
+export type P50View = { "kind": "value", probability: EstimateView, 
+/**
+ * The median days to half the max profit among paths that got
+ * there. Null when none did.
+ */
+medianDays: number | null, } | { "kind": "unavailable", reason: string, };
+
+/**
+ * Path statistics for one analysis.
+ */
+export type StatisticsView = { distribution: DistributionKey, paths: number, 
+/**
+ * Daily steps: calendar days to the horizon.
+ */
+days: number, 
+/**
+ * How many equally weighted paths the weighted ones are worth: `paths`
+ * under L0.
+ */
+effectiveSample: number, weighted: WeightedView, p50: P50View, 
+/**
+ * Lookups that fell outside a leg's price grid and were read at its
+ * edge, over every path and close.
+ */
+clamped: number, };
+
+/**
  * Why a command failed, for the UI to show or ignore.
  */
 export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, } | { "kind": "refused", code: string, message: string, };
@@ -863,6 +945,11 @@ export const STAT_DEFINITIONS = {
   gamma: "Gamma: the change in delta, in shares, per $1 rise in the underlying.",
   theta: "Theta: dollars gained per calendar day that passes, all else equal.",
   vega: "Vega: dollars gained per one-point rise in implied volatility.",
+  p50: "P50: the chance that profit reaches half the max profit at some daily close before the horizon. Comparable mode, as other platforms are generally described: lognormal paths at the analysis vol, each leg kept at today's implied vol, no other exit, whatever distribution is selected. Beneath it, the median days to get there. Where the max profit is unlimited there is no half of it: set a target instead.",
+  target: "P(target): the chance that profit reaches the target you set at some daily close before the horizon, under the selected distribution, with each leg at the vol the selected dynamics give it.",
+  expectedValue: "Expected value: mean profit and loss at the horizon over simulated paths weighted to the selected distribution, before costs. ± is the simulation's standard error.",
+  cvar: "CVaR 95%: mean profit and loss in the worst 5% of outcomes at the horizon, under the selected distribution.",
+  touch: "Probability of touch: for each short strike, the chance the underlying trades through it at any time before the horizon, under the selected distribution. Daily steps are corrected for crossings between closes.",
   greeksByExpiry: "Greeks by expiry: each expiry's share of the position's sensitivities, and the net. Tenor-weighted vega scales each expiry's vega by √(30 / days to expiry), since front and back vols do not move one-for-one.",
 } as const;
 
@@ -892,4 +979,5 @@ export const COMMANDS = {
   resolveOrder: "resolve_order",
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
+  statistics: "statistics",
 } as const;

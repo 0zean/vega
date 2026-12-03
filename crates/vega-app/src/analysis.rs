@@ -11,7 +11,7 @@ use vega_analytics::distribution::TerminalDistribution;
 use vega_analytics::dynamics::{self, ImpliedVols, VolFn};
 use vega_analytics::forward::CarryCurve;
 use vega_analytics::grid::SpotGrid;
-use vega_analytics::historical::{FilteredHistory, HistoricalModel, TRADING_DAYS};
+use vega_analytics::historical::{FilteredHistory, Historical, HistoricalModel, TRADING_DAYS};
 use vega_analytics::implied::MarketImplied;
 use vega_analytics::market::{ExpiryMarket, MarketModel};
 use vega_analytics::multi_expiry::{
@@ -159,7 +159,7 @@ pub enum VolDynamics {
 }
 
 impl VolDynamics {
-    fn model(&self) -> Box<dyn dynamics::VolDynamics> {
+    pub(crate) fn model(&self) -> Box<dyn dynamics::VolDynamics> {
         match self {
             Self::StickyStrike => Box::new(dynamics::StickyStrike),
             Self::StickyMoneyness => Box::new(dynamics::StickyMoneyness),
@@ -277,8 +277,118 @@ pub struct Analysis {
     pub expected_move: Stat<ExpectedMove>,
 }
 
-fn invalid(error: impl std::fmt::Display) -> AppError {
+pub(crate) fn invalid(error: impl std::fmt::Display) -> AppError {
     AppError::Invalid(error.to_string())
+}
+
+/// What an analysis and its path statistics both start from: the entry
+/// cost, and where and when the position is analysed to.
+pub(crate) struct Frame {
+    pub cost: Money,
+    pub first: Expiry,
+    /// The chain's date.
+    pub today: NaiveDate,
+    /// The first expiry's date.
+    pub horizon: NaiveDate,
+    /// From the instant the chain was read to the first expiry's close, to
+    /// the minute. A chain stamped at the close gives whole days.
+    pub years: f64,
+    pub spot: f64,
+    /// At the horizon, on the request's rate and carry.
+    pub forward: f64,
+}
+
+impl Frame {
+    pub(crate) fn of(request: &AnalysisRequest, chain: &ChainSnapshot) -> Result<Self, AppError> {
+        let strategy = &request.strategy;
+        if chain.underlying() != strategy.underlying() {
+            return Err(AppError::Invalid(format!(
+                "the chain is for {}, the strategy for {}",
+                chain.underlying(),
+                strategy.underlying()
+            )));
+        }
+        let Some(&first) = strategy.expiries().first() else {
+            return Err(invalid("the strategy holds no options"));
+        };
+        let cost = match request.entry {
+            Entry::Cost(cost) => cost,
+            Entry::LegPrices => strategy
+                .entry_cost()
+                .ok_or_else(|| invalid("a leg has no entry price"))?,
+            Entry::Mid => cost_at_mid(strategy, chain, request.stale_after)?,
+        };
+        let years = first.years_from(chain.as_of());
+        if years <= 0.0 {
+            return Err(invalid(format!(
+                "{FRONT_EXPIRED}: the first expiry, {first}, has passed"
+            )));
+        }
+        let spot = chain.spot().as_f64();
+        let MarketParams {
+            rate, carry_yield, ..
+        } = request.market;
+        Ok(Self {
+            cost,
+            first,
+            today: market_date(chain.as_of()),
+            horizon: first.date(),
+            years,
+            spot,
+            forward: spot * ((rate - carry_yield) * years).exp(),
+        })
+    }
+}
+
+/// The model L1 reads when the request brings none of its own: for a chain
+/// of European values on stated parameters (the offline fixtures), a
+/// surface fitted to them.
+pub(crate) fn european_model(
+    request: &AnalysisRequest,
+    chain: &ChainSnapshot,
+) -> Option<MarketModel> {
+    let MarketParams {
+        rate, carry_yield, ..
+    } = request.market;
+    match &request.market_model {
+        Some(_) => None,
+        None => MarketModel::european(chain, rate, carry_yield, request.stale_after).ok(),
+    }
+}
+
+/// L1 at the horizon, on the chain's own surface or else `european`'s.
+pub(crate) fn implied<'a>(
+    request: &'a AnalysisRequest,
+    european: Option<&'a MarketModel>,
+    frame: &Frame,
+) -> Option<MarketImplied<'a>> {
+    request
+        .market_model
+        .as_deref()
+        .or(european)
+        .map(MarketModel::surface)
+        .and_then(|s| MarketImplied::new(s, frame.forward, frame.years).ok())
+}
+
+/// L2 at the horizon, when the request carries the underlying's history.
+pub(crate) fn historical(request: &AnalysisRequest, frame: &Frame) -> Option<Historical> {
+    let MarketParams {
+        rate, carry_yield, ..
+    } = request.market;
+    request.history.as_ref().and_then(|history| {
+        let days = trading_days(frame.first.days_from(frame.today));
+        HistoricalModel::from_history(history, frame.spot, rate - carry_yield, days)
+            .and_then(|m| m.distribution(L2_SEED, L2_PATHS))
+            .ok()
+    })
+}
+
+/// The refusal for a chosen distribution that cannot be built here.
+pub(crate) fn no_model(chosen: Distribution) -> AppError {
+    invalid(match chosen {
+        Distribution::L2 => "L2 needs the underlying's price history, and there is none",
+        _ => "L1 needs a vol surface, and none could be fitted to this chain",
+    })
 }
 
 /// Analyses `request` against `chain`, stamping the result `computed_at`.
@@ -288,36 +398,17 @@ pub fn analyze(
     computed_at: Timestamp,
 ) -> Result<Analysis, AppError> {
     let strategy = &request.strategy;
-    if chain.underlying() != strategy.underlying() {
-        return Err(AppError::Invalid(format!(
-            "the chain is for {}, the strategy for {}",
-            chain.underlying(),
-            strategy.underlying()
-        )));
-    }
+    let frame = Frame::of(request, chain)?;
+    let Frame {
+        cost,
+        first,
+        today,
+        horizon,
+        years,
+        spot,
+        forward,
+    } = frame;
     let expiries = strategy.expiries();
-    let Some(&first) = expiries.first() else {
-        return Err(invalid("the strategy holds no options"));
-    };
-    let cost = match request.entry {
-        Entry::Cost(cost) => cost,
-        Entry::LegPrices => strategy
-            .entry_cost()
-            .ok_or_else(|| invalid("a leg has no entry price"))?,
-        Entry::Mid => cost_at_mid(strategy, chain, request.stale_after)?,
-    };
-
-    let today = market_date(chain.as_of());
-    let horizon = first.date();
-    // To the minute, from the instant the chain was read to the first
-    // expiry's close. A chain stamped at the close gives whole days.
-    let years = first.years_from(chain.as_of());
-    if years <= 0.0 {
-        return Err(invalid(format!(
-            "{FRONT_EXPIRED}: the first expiry, {first}, has passed"
-        )));
-    }
-    let spot = chain.spot().as_f64();
     let MarketParams {
         vol,
         rate,
@@ -325,26 +416,10 @@ pub fn analyze(
     } = request.market;
     let grid = SpotGrid::for_strategy(strategy, spot, vol, years).map_err(invalid)?;
     let evaluated_on = request.evaluate_on.unwrap_or(today);
-    let forward = spot * ((rate - carry_yield) * years).exp();
     let l0 = Lognormal::new(forward, vol, years).map_err(invalid)?;
-    // L1 reads the chain's own surface, or for a chain of European values
-    // on stated parameters (the offline fixtures), one fitted to them.
-    let european = match &request.market_model {
-        Some(_) => None,
-        None => MarketModel::european(chain, rate, carry_yield, request.stale_after).ok(),
-    };
-    let surface = request
-        .market_model
-        .as_deref()
-        .or(european.as_ref())
-        .map(MarketModel::surface);
-    let l1 = surface.and_then(|s| MarketImplied::new(s, forward, years).ok());
-    let l2 = request.history.as_ref().and_then(|history| {
-        let days = trading_days(first.days_from(today));
-        HistoricalModel::from_history(history, spot, rate - carry_yield, days)
-            .and_then(|m| m.distribution(L2_SEED, L2_PATHS))
-            .ok()
-    });
+    let european = european_model(request, chain);
+    let l1 = implied(request, european.as_ref(), &frame);
+    let l2 = historical(request, &frame);
     let models: Vec<(Distribution, Option<&dyn TerminalDistribution>)> = vec![
         (Distribution::L0, Some(&l0)),
         (
@@ -362,10 +437,7 @@ pub fn analyze(
         .filter(|(_, m)| m.is_some())
         .position(|(d, _)| *d == chosen)
     else {
-        return Err(invalid(match chosen {
-            Distribution::L2 => "L2 needs the underlying's price history, and there is none",
-            _ => "L1 needs a vol surface, and none could be fitted to this chain",
-        }));
+        return Err(no_model(chosen));
     };
     let available: Vec<&dyn TerminalDistribution> = models.iter().filter_map(|(_, m)| *m).collect();
     let distribution = available[chosen_index];

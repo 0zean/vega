@@ -338,19 +338,21 @@ fn ui_unit(id: &str) -> Result<TestCounts, String> {
     Ok(counts)
 }
 
-/// Turns a plan unit ID such as `M0-08` into the test-name prefix `m0_08_`.
+/// Turns a plan unit ID such as `M0-08` or `M10-01` into the test-name
+/// prefix `m0_08_` or `m10_01_`: a milestone of one or two digits with no
+/// leading zero, then a two-digit unit.
 fn unit_filter(id: &str) -> Result<String, String> {
-    let bytes = id.as_bytes();
-    let well_formed = bytes.len() == 5
-        && bytes[0] == b'M'
-        && bytes[1].is_ascii_digit()
-        && bytes[2] == b'-'
-        && bytes[3].is_ascii_digit()
-        && bytes[4].is_ascii_digit();
-    if !well_formed {
-        return Err(format!("`{id}` is not a unit ID; expected the form M0-08"));
-    }
-    Ok(format!("m{}_{}_", &id[1..2], &id[3..5]))
+    let digits = |text: &str| !text.is_empty() && text.bytes().all(|b| b.is_ascii_digit());
+    id.strip_prefix('M')
+        .and_then(|rest| rest.split_once('-'))
+        .filter(|(milestone, unit)| {
+            digits(milestone)
+                && digits(unit)
+                && unit.len() == 2
+                && (milestone.len() == 1 || (milestone.len() == 2 && !milestone.starts_with('0')))
+        })
+        .map(|(milestone, unit)| format!("m{milestone}_{unit}_"))
+        .ok_or_else(|| format!("`{id}` is not a unit ID; expected the form M0-08"))
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -414,11 +416,16 @@ mod tests {
     fn m0_01_unit_id_becomes_test_name_prefix() {
         assert_eq!(unit_filter("M0-01").unwrap(), "m0_01_");
         assert_eq!(unit_filter("M9-99").unwrap(), "m9_99_");
+        // Milestones from M10 on have two digits.
+        assert_eq!(unit_filter("M10-01").unwrap(), "m10_01_");
+        assert_eq!(unit_filter("M11-09").unwrap(), "m11_09_");
     }
 
     #[test]
     fn m0_01_malformed_unit_ids_are_rejected() {
-        for bad in ["", "M0-8", "m0-08", "M0_08", "M10-01", "verify"] {
+        for bad in [
+            "", "M0-8", "m0-08", "M0_08", "M010-01", "M100-01", "M-01", "M1-001", "M1-0a", "verify",
+        ] {
             assert!(unit_filter(bad).is_err(), "{bad:?} should be rejected");
         }
     }

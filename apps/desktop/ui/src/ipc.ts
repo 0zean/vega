@@ -16,6 +16,8 @@ import {
   type OrderStatusView,
   type ResolvedView,
   type ReviewedView,
+  type StatisticsRequest,
+  type StatisticsView,
   type SubmittedView,
   type TicketRequest,
   type TicketView,
@@ -31,6 +33,9 @@ export interface Ipc {
   trading?: TradingIpc;
   /** The hedge strip and explorer; absent where hedging is not offered. */
   hedge?(request: HedgeRequest): Promise<HedgeView>;
+  /** Path statistics, asked for once the curves are drawn; absent where
+   * they are not offered. */
+  statistics?(request: StatisticsRequest): Promise<StatisticsView>;
 }
 
 /** The order commands. Submit takes only the id a review returned. */
@@ -80,6 +85,7 @@ export const tauriIpc: Ipc = {
   loadAccount: () => invoke<AccountView>(COMMANDS.loadAccount),
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
   hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
+  statistics: (request) => invoke<StatisticsView>(COMMANDS.statistics, { request }),
   trading: {
     ticket: (request) => invoke<TicketView>(COMMANDS.ticket, { request }),
     reviewOrder: (request) => invoke<ReviewedView>(COMMANDS.reviewOrder, { request }),

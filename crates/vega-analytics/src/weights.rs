@@ -15,7 +15,7 @@
 //! refused as [`WeightError::LowEffectiveSample`].
 
 use crate::distribution::TerminalDistribution;
-use crate::path_stats::Estimate;
+use crate::path_stats::{Estimate, PathStatsError};
 
 /// The smallest effective sample, as a share of the paths, that is
 /// accepted.
@@ -54,8 +54,8 @@ impl PathWeights {
     /// `target`.
     pub fn match_terminal(
         terminal: &[f64],
-        base: &impl TerminalDistribution,
-        target: &impl TerminalDistribution,
+        base: &(impl TerminalDistribution + ?Sized),
+        target: &(impl TerminalDistribution + ?Sized),
     ) -> Result<Self, WeightError> {
         if terminal.is_empty() {
             return Err(WeightError::NoPaths);
@@ -105,6 +105,67 @@ impl PathWeights {
     /// The weighted mean of one value per path.
     pub fn mean(&self, values: &[f64]) -> f64 {
         self.weights.iter().zip(values).map(|(w, v)| w * v).sum()
+    }
+
+    /// The weighted mean of one value per path with its self-normalised
+    /// importance-sampling error, √(Σ w²·(v − mean)²). With equal weights
+    /// that is the sample's standard error but for n in place of n − 1.
+    pub fn estimate(&self, values: &[f64]) -> Estimate {
+        let mean = self.mean(values);
+        let variance: f64 = self
+            .weights
+            .iter()
+            .zip(values)
+            .map(|(w, v)| w * w * (v - mean) * (v - mean))
+            .sum();
+        Estimate {
+            value: mean,
+            error: variance.sqrt(),
+        }
+    }
+
+    /// CVaR at `level` of one profit and loss per path: the weighted mean
+    /// of the worst outcomes holding 1 − `level` of the weight, the last
+    /// of them counted only as far as that weight reaches.
+    ///
+    /// Its error is `Outcomes::cvar`'s asymptotic one with the effective
+    /// sample for n; with equal weights the two agree.
+    pub fn cvar(&self, pnl: &[f64], level: f64) -> Result<Estimate, PathStatsError> {
+        if !(level > 0.0 && level < 1.0) {
+            return Err(PathStatsError::BadLevel);
+        }
+        if pnl.len() != self.weights.len() || pnl.iter().any(|v| !v.is_finite()) {
+            return Err(PathStatsError::BadOutcomes);
+        }
+        let q = 1.0 - level;
+        let mut order: Vec<usize> = (0..pnl.len()).collect();
+        order.sort_by(|&a, &b| pnl[a].total_cmp(&pnl[b]));
+        // Each tail outcome with the weight it counts for.
+        let mut tail: Vec<(f64, f64)> = Vec::new();
+        let mut left = q;
+        for &i in &order {
+            let weight = self.weights[i].min(left);
+            if weight > 0.0 {
+                tail.push((pnl[i], weight));
+            }
+            left -= weight;
+            // Rounding can leave a sliver of the tail's weight unspent.
+            if left <= q * 1e-9 {
+                break;
+            }
+        }
+        let held: f64 = tail.iter().map(|(_, w)| w).sum();
+        let es = tail.iter().map(|(v, w)| v * w).sum::<f64>() / held;
+        let var = tail.last().map_or(es, |(v, _)| *v);
+        let spread = tail
+            .iter()
+            .map(|(v, w)| w * (v - es) * (v - es))
+            .sum::<f64>()
+            / held;
+        Ok(Estimate {
+            value: es,
+            error: ((spread + level * (es - var) * (es - var)) / (self.effective * q)).sqrt(),
+        })
     }
 
     /// The weighted share of paths where `events` holds, with the self-

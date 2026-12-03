@@ -1,0 +1,28 @@
+{
+  "distribution": "l0",
+  "paths": 20000,
+  "days": 30,
+  "effectiveSample": 20000.000000006476,
+  "weighted": {
+    "kind": "value",
+    "pop": {
+      "value": 0.15624999999999095,
+      "error": 0.002567449488305643
+    },
+    "expectedValue": {
+      "value": -348.01881579498746,
+      "error": 2.435393007274052
+    },
+    "cvar": {
+      "value": -782.5619237671143,
+      "error": 0.6227746459173029
+    },
+    "touches": [],
+    "target": null
+  },
+  "p50": {
+    "kind": "unavailable",
+    "reason": "unbounded_profit"
+  },
+  "clamped": 0
+}

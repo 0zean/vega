@@ -2,13 +2,62 @@ import { useState } from "react";
 import { type AnalysisView, STAT_DEFINITIONS, type StatKey } from "../bindings";
 import { formatSigned } from "../format";
 import {
+  type PathFigures,
+  type StatGroup,
   greeksTable,
   marketLine,
+  pathRows,
   ratesLine,
   scoreboardRows,
   scoredFrom,
   statGroups,
 } from "./stats";
+
+/**
+ * Where a profit target is typed, in dollars. It is sent on Enter or when
+ * the box is left; an empty box is no target, and anything that is not an
+ * amount stays in the box, marked, and is not sent.
+ */
+function TargetEntry({
+  target,
+  onTarget,
+}: {
+  target: number | null;
+  onTarget: (target: number | null) => void;
+}) {
+  const [typed, setTyped] = useState(target === null ? "" : String(target));
+  // A target cleared from outside (another strategy) empties the box.
+  const [seen, setSeen] = useState(target);
+  if (seen !== target) {
+    setSeen(target);
+    setTyped(target === null ? "" : String(target));
+  }
+  const text = typed.trim().replace(/^\$/, "");
+  const amount = text === "" ? null : Number(text);
+  const bad = amount !== null && !Number.isFinite(amount);
+  const send = () => {
+    if (!bad && amount !== target) onTarget(amount);
+  };
+  return (
+    <dd className="target-entry">
+      <label>
+        Target $
+        <input
+          aria-label="Profit target"
+          inputMode="decimal"
+          size={7}
+          value={typed}
+          aria-invalid={bad || undefined}
+          onChange={(e) => setTyped(e.target.value)}
+          onBlur={send}
+          onKeyDown={(e) => {
+            if (e.key === "Enter") send();
+          }}
+        />
+      </label>
+    </dd>
+  );
+}
 
 function assumptionsLine(view: AnalysisView): string {
   const a = view.assumptions;
@@ -114,15 +163,36 @@ function Scoreboard({ view }: { view: AnalysisView }) {
   );
 }
 
-/** Statistics beside the chart. Each explains itself on hover or focus. */
-export function StatsColumn({ view }: { view: AnalysisView | null }) {
+/**
+ * Statistics beside the chart. Each explains itself on hover or focus.
+ * With `paths`, the simulated figures follow the probabilities: they are
+ * asked for after the curves and fill in when they arrive.
+ */
+export function StatsColumn({
+  view,
+  paths = null,
+  target = null,
+  onTarget,
+}: {
+  view: AnalysisView | null;
+  paths?: PathFigures | null;
+  target?: number | null;
+  onTarget?: (target: number | null) => void;
+}) {
   const [open, setOpen] = useState<StatKey | null>(null);
   if (!view) return <aside className="stats" aria-label="Statistics" />;
 
+  const [probability, ...rest] = statGroups(view);
+  const simulated: StatGroup[] = paths ? [{ title: "Paths", rows: pathRows(paths, target) }] : [];
+  const groups = [...(probability ? [probability] : []), ...simulated, ...rest];
+
   return (
     <aside className="stats" aria-label="Statistics">
-      {statGroups(view).map((group) => (
-        <section key={group.title}>
+      {groups.map((group) => (
+        <section
+          key={group.title}
+          aria-busy={group.title === "Paths" && paths?.pending ? true : undefined}
+        >
           <h2>{group.title}</h2>
           <dl>
             {group.rows.map((row) => (
@@ -130,6 +200,7 @@ export function StatsColumn({ view }: { view: AnalysisView | null }) {
                 key={row.key}
                 className="stat"
                 data-stat={row.key}
+                data-reason={row.reason}
                 tabIndex={0}
                 onMouseEnter={() => setOpen(row.key)}
                 onMouseLeave={() => setOpen(null)}
@@ -142,6 +213,9 @@ export function StatsColumn({ view }: { view: AnalysisView | null }) {
                 <dt>{row.label}</dt>
                 <dd>{row.value}</dd>
                 {row.detail && <dd className="detail">{row.detail}</dd>}
+                {row.key === "target" && onTarget && (
+                  <TargetEntry target={target} onTarget={onTarget} />
+                )}
                 {open === row.key && (
                   <div
                     role="tooltip"

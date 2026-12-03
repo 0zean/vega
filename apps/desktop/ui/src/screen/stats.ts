@@ -7,6 +7,7 @@ import type {
   GreeksView,
   LegView,
   ScoreRowView,
+  StatisticsView,
   StatKey,
 } from "../bindings";
 import {
@@ -22,6 +23,125 @@ export interface StatRow {
   value: string;
   /** A second line beneath the value, such as a range across IV scenarios. */
   detail?: string;
+  /** Why there is no figure, as the shell's reason code. */
+  reason?: string;
+}
+
+/**
+ * The path statistics on screen: the last answer for the strategy and
+ * model shown, whether a newer one is on its way, and why the last request
+ * failed.
+ */
+export interface PathFigures {
+  view: StatisticsView | null;
+  pending: boolean;
+  error: string | null;
+}
+
+/** What a figure reads while its first answer is on the way. */
+export const WAITING = "…";
+
+/** `20,000`. */
+function count(n: number): string {
+  return Math.round(n).toLocaleString("en-US");
+}
+
+/** `95P 37.6% · 105C 38.6%`. */
+function touchText(view: StatisticsView): string | null {
+  if (view.weighted.kind !== "value" || view.weighted.touches.length === 0) return null;
+  return view.weighted.touches
+    .map(
+      (t) =>
+        `${formatStrike(t.strike)}${t.right === "call" ? "C" : "P"} ${formatPercent(t.probability.value)}`,
+    )
+    .join(" · ");
+}
+
+/**
+ * The simulated figures: P50, P(target), expected value, CVaR and touch.
+ * Until the first answer each reads [`WAITING`]; where the chosen
+ * distribution leaves too thin a sample, the weighted ones give the reason
+ * in place of a figure.
+ */
+export function pathRows(paths: PathFigures, target: number | null): StatRow[] {
+  const view = paths.view;
+  if (!view) {
+    const blank = paths.error ? "Unavailable" : WAITING;
+    const detail = paths.error ?? undefined;
+    return [
+      { key: "p50", label: "P50", value: blank, detail },
+      { key: "target", label: "P(target)", value: target === null ? "—" : blank },
+      { key: "expectedValue", label: "Expected value", value: blank },
+      { key: "cvar", label: "CVaR 95%", value: blank },
+    ];
+  }
+  const p50: StatRow =
+    view.p50.kind === "value"
+      ? {
+          key: "p50",
+          label: "P50",
+          value: formatPercent(view.p50.probability.value),
+          detail:
+            view.p50.medianDays === null
+              ? undefined
+              : `median ${view.p50.medianDays} ${view.p50.medianDays === 1 ? "day" : "days"} to half max profit`,
+        }
+      : {
+          key: "p50",
+          label: "P50",
+          value: view.p50.reason === "unbounded_profit" ? "Set a target" : "Unavailable",
+          detail:
+            view.p50.reason === "unbounded_profit"
+              ? "Max profit is unlimited, so there is no half of it"
+              : view.p50.reason,
+          reason: view.p50.reason,
+        };
+  const weighted = view.weighted;
+  if (weighted.kind === "unavailable") {
+    const thin =
+      weighted.reason === "low_effective_sample"
+        ? {
+            value: "Sample too thin",
+            detail: `${weighted.reason}: ${view.distribution.toUpperCase()} leaves ${count(view.effectiveSample)} of ${count(view.paths)} paths`,
+          }
+        : { value: "Unavailable", detail: weighted.reason };
+    return [
+      p50,
+      { key: "target", label: "P(target)", ...thin, detail: undefined, reason: weighted.reason },
+      { key: "expectedValue", label: "Expected value", ...thin, reason: weighted.reason },
+      { key: "cvar", label: "CVaR 95%", ...thin, detail: undefined, reason: weighted.reason },
+    ];
+  }
+  // The answer on screen may be for an earlier target while a new one is
+  // on its way: show a chance only beside the target it is for.
+  const answered = weighted.target !== null && weighted.target.dollars === target;
+  const rows: StatRow[] = [
+    p50,
+    {
+      key: "target",
+      label: "P(target)",
+      value:
+        target === null
+          ? "—"
+          : answered && weighted.target
+            ? formatPercent(weighted.target.probability.value)
+            : WAITING,
+      detail:
+        answered && weighted.target
+          ? `reaching ${formatMoney(weighted.target.dollars)} at a daily close`
+          : undefined,
+    },
+    {
+      key: "expectedValue",
+      label: "Expected value",
+      value: formatMoney(weighted.expectedValue.value),
+      detail: `± ${formatMoney(weighted.expectedValue.error, { sign: false })} over ${count(view.paths)} paths`,
+    },
+    { key: "cvar", label: "CVaR 95%", value: formatMoney(weighted.cvar.value) },
+  ];
+  const touch = touchText(view);
+  if (touch) rows.push({ key: "touch", label: "Touch", value: touch });
+  return rows;
 }
 
 export interface StatGroup {

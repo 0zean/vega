@@ -14,6 +14,9 @@ use crate::dto::{
     ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView,
     TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
+use crate::dto::{
+    EstimateView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView, WeightedView,
+};
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
 
@@ -74,6 +77,26 @@ pub const STAT_DEFINITIONS: &[(&str, &str)] = &[
     (
         "vega",
         "Vega: dollars gained per one-point rise in implied volatility.",
+    ),
+    (
+        "p50",
+        "P50: the chance that profit reaches half the max profit at some daily close before the horizon. Comparable mode, as other platforms are generally described: lognormal paths at the analysis vol, each leg kept at today's implied vol, no other exit, whatever distribution is selected. Beneath it, the median days to get there. Where the max profit is unlimited there is no half of it: set a target instead.",
+    ),
+    (
+        "target",
+        "P(target): the chance that profit reaches the target you set at some daily close before the horizon, under the selected distribution, with each leg at the vol the selected dynamics give it.",
+    ),
+    (
+        "expectedValue",
+        "Expected value: mean profit and loss at the horizon over simulated paths weighted to the selected distribution, before costs. ± is the simulation's standard error.",
+    ),
+    (
+        "cvar",
+        "CVaR 95%: mean profit and loss in the worst 5% of outcomes at the horizon, under the selected distribution.",
+    ),
+    (
+        "touch",
+        "Probability of touch: for each short strike, the chance the underlying trades through it at any time before the horizon, under the selected distribution. Daily steps are corrected for crossings between closes.",
     ),
     (
         "greeksByExpiry",
@@ -155,6 +178,13 @@ pub fn render() -> String {
     declare::<HedgeRequest>(&cfg, &mut out);
     declare::<CandidateView>(&cfg, &mut out);
     declare::<HedgeView>(&cfg, &mut out);
+    declare::<StatisticsRequest>(&cfg, &mut out);
+    declare::<EstimateView>(&cfg, &mut out);
+    declare::<TouchView>(&cfg, &mut out);
+    declare::<TargetView>(&cfg, &mut out);
+    declare::<WeightedView>(&cfg, &mut out);
+    declare::<P50View>(&cfg, &mut out);
+    declare::<StatisticsView>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
 
     out.push_str("/** What must be sent to enable live trading for the session. */\n");
@@ -204,6 +234,7 @@ pub fn render() -> String {
     out.push_str("  resolveOrder: \"resolve_order\",\n");
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
+    out.push_str("  statistics: \"statistics\",\n");
     out.push_str("} as const;\n");
     out
 }

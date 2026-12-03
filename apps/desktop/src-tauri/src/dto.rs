@@ -1333,3 +1333,161 @@ impl NonstandardView {
         }
     }
 }
+
+/// Asks for the path statistics of the strategy `analysis` names, on the
+/// same model. They take longer than the curves, so the screen asks for
+/// them once the curves are drawn.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatisticsRequest {
+    pub analysis: AnalyzeRequest,
+    /// A profit target in dollars, for P(target). Null for none.
+    pub target: Option<f64>,
+}
+
+/// A simulated figure and its Monte Carlo standard error.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct EstimateView {
+    pub value: f64,
+    pub error: f64,
+}
+
+impl From<vega_analytics::path_stats::Estimate> for EstimateView {
+    fn from(estimate: vega_analytics::path_stats::Estimate) -> Self {
+        Self {
+            value: estimate.value,
+            error: estimate.error,
+        }
+    }
+}
+
+/// The chance the underlying trades through a short strike before the
+/// horizon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TouchView {
+    pub strike: f64,
+    pub right: RightView,
+    pub probability: EstimateView,
+}
+
+/// The chance profit and loss reaches `dollars` at some daily close before
+/// the horizon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct TargetView {
+    pub dollars: f64,
+    pub probability: EstimateView,
+}
+
+/// The figures under the chosen distribution and vol dynamics, or why
+/// there are none: `low_effective_sample` when the distribution puts the
+/// weight on under a tenth of the paths.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum WeightedView {
+    Value {
+        /// POP from the paths: a check on the analysis's closed form, not
+        /// the figure on screen.
+        pop: EstimateView,
+        expected_value: EstimateView,
+        /// CVaR 95% as profit and loss: negative for a loss.
+        cvar: EstimateView,
+        /// One per short strike, ascending.
+        touches: Vec<TouchView>,
+        /// For the request's target, when it had one.
+        target: Option<TargetView>,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+/// P50 in comparable mode, or why there is none: `unbounded_profit` when
+/// half the max profit is no amount, and the screen offers a target.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum P50View {
+    Value {
+        probability: EstimateView,
+        /// The median days to half the max profit among paths that got
+        /// there. Null when none did.
+        median_days: Option<u32>,
+    },
+    Unavailable {
+        reason: String,
+    },
+}
+
+/// Path statistics for one analysis.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct StatisticsView {
+    pub distribution: DistributionKey,
+    pub paths: u32,
+    /// Daily steps: calendar days to the horizon.
+    pub days: u32,
+    /// How many equally weighted paths the weighted ones are worth: `paths`
+    /// under L0.
+    pub effective_sample: f64,
+    pub weighted: WeightedView,
+    pub p50: P50View,
+    /// Lookups that fell outside a leg's price grid and were read at its
+    /// edge, over every path and close.
+    pub clamped: u32,
+}
+
+impl StatisticsView {
+    pub fn of(statistics: &vega_app::statistics::PathStatistics) -> Self {
+        let weighted = match &statistics.weighted {
+            Stat::Value(w) => WeightedView::Value {
+                pop: w.pop.into(),
+                expected_value: w.expected_value.into(),
+                cvar: w.cvar.into(),
+                touches: w
+                    .touches
+                    .iter()
+                    .map(|t| TouchView {
+                        strike: t.strike,
+                        right: t.right.into(),
+                        probability: t.probability.into(),
+                    })
+                    .collect(),
+                target: w.target.map(|t| TargetView {
+                    dollars: t.dollars,
+                    probability: t.probability.into(),
+                }),
+            },
+            Stat::Unavailable(reason) => WeightedView::Unavailable {
+                reason: reason.code().to_string(),
+            },
+        };
+        let p50 = match &statistics.p50 {
+            Stat::Value(odds) => P50View::Value {
+                probability: odds.probability.into(),
+                median_days: odds.median_days,
+            },
+            Stat::Unavailable(reason) => P50View::Unavailable {
+                reason: reason.code().to_string(),
+            },
+        };
+        Self {
+            distribution: DistributionKey::of(statistics.distribution),
+            paths: statistics.paths as u32,
+            days: statistics.days,
+            effective_sample: statistics.effective_sample,
+            weighted,
+            p50,
+            clamped: statistics.clamped as u32,
+        }
+    }
+}
