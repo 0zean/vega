@@ -210,6 +210,7 @@ fn m8_03_at_ten_on_expiry_day_the_strip_and_the_ticket_work() {
         source: live_request(SHAPE).source,
         limit: None,
         trades: None,
+        position: None,
     };
     let view = ticket(&shell, &request).expect("the ticket prices on expiry day");
     assert_eq!(view.problem, None);
@@ -254,6 +255,7 @@ fn m8_03_after_the_close_that_day_the_analysis_is_refused_and_the_surviving_legs
             symbol: "UVXY270115C00024000".into(),
             quantity: -3,
         }]),
+        position: None,
     };
     let view = ticket(&shell, &closing).expect("the closing ticket prices");
     let legs: Vec<_> = view

@@ -6,6 +6,8 @@ import {
   type HedgeView,
   LIVE_CONFIRMATION,
   type ModelRequest,
+  type PositionTicket,
+  type PositionView,
   type StatisticsView,
   type TemplateView,
   type TradeRequest,
@@ -18,6 +20,7 @@ import {
   type DraftLeg,
   EMPTY_DRAFT,
   sameSource,
+  withoutEntries,
 } from "./chain/rows";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
@@ -29,6 +32,7 @@ import { HedgeStrip } from "./screen/HedgeStrip";
 import { StatsColumn } from "./screen/StatsColumn";
 import type { PathFigures } from "./screen/stats";
 import { OpenOrders } from "./screen/OpenOrders";
+import { Positions } from "./screen/Positions";
 import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
@@ -90,6 +94,15 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [ticketOpen, setTicketOpen] = useState(false);
   // An adjustment's trades pre-fill the ticket instead of opening the strategy.
   const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
+  const [positionsOpen, setPositionsOpen] = useState(false);
+  // A close or roll of a journal position, in a ticket of its own.
+  const [positionTicket, setPositionTicket] = useState<{
+    underlying: string;
+    source: AnalysisSource;
+    action: PositionTicket;
+  } | null>(null);
+  // The session's fills, as the open orders last counted them.
+  const [fills, setFills] = useState(0);
   const [hedgeHeld, setHedge] = useState<HedgeView | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
   // The adjustment selected, by its label: a refreshed strip may reorder.
@@ -141,7 +154,18 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         startAgain();
         setLiveSymbol(c.underlying);
       }
-      setDraft((d) => addLeg(d, c.underlying, c.expiry, c.strike, c.right, c.cell, c.quantity));
+      // A leg added to a held position makes it another one: at mids.
+      setDraft((d) =>
+        addLeg(
+          { ...d, legs: withoutEntries(d.legs) },
+          c.underlying,
+          c.expiry,
+          c.strike,
+          c.right,
+          c.cell,
+          c.quantity,
+        ),
+      );
       // Legs changed by hand are no longer the template's.
       setLiveTemplate(null);
       setDays(0);
@@ -173,6 +197,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     (fills: number) => {
       const before = fillsSeen.current;
       fillsSeen.current = fills;
+      setFills(fills);
       if (before !== null && fills !== before) loadAccount();
     },
     [loadAccount],
@@ -215,6 +240,55 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       );
     },
     [ipc, noteChain, startAgain],
+  );
+
+  const loadChainOf = useCallback(
+    (underlying: string) =>
+      ipc.loadChain({ underlying, includeNonstandard: false }).then(noteChain),
+    [ipc, noteChain],
+  );
+  // A position picked in the drawer: its legs on its underlying's live
+  // chain, each at the price it was entered at.
+  const onPosition = useCallback(
+    (position: PositionView) => {
+      symbolAsked.current++;
+      setSymbolLoading(false);
+      setSymbolProblem(null);
+      startAgain();
+      setLiveSymbol(position.underlying);
+      setDrawerKey((k) => k + 1);
+      setDraft({
+        underlying: position.underlying,
+        legs: position.legs.map((l) =>
+          l.entry === null
+            ? { symbol: l.symbol, leg: l.leg }
+            : { symbol: l.symbol, leg: l.leg, entry: l.entry },
+        ),
+      });
+      setPositionsOpen(false);
+    },
+    [startAgain],
+  );
+  const onPositionTicket = useCallback((position: PositionView, action: PositionTicket) => {
+    setTicketOpen(false);
+    setPositionTicket({
+      underlying: position.underlying,
+      source: {
+        kind: "live",
+        underlying: position.underlying,
+        legs: position.legs.map((l) => ({ symbol: l.symbol, quantity: l.leg.quantity })),
+      },
+      action,
+    });
+  }, []);
+  const positionUnderlying = positionTicket?.underlying ?? null;
+  const reloadPositionChain = useCallback(
+    () => (positionUnderlying ? loadChainOf(positionUnderlying) : Promise.resolve()),
+    [positionUnderlying, loadChainOf],
+  );
+  const listings = useMemo(
+    () => Object.fromEntries(Object.entries(chains).map(([u, c]) => [u, c.expiries])),
+    [chains],
   );
 
   const trading = ipc.trading;
@@ -364,7 +438,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const editableLegs = liveSymbol !== null || edited ? draft.legs : presetLegs;
   const onLegs = useCallback(
     (legs: DraftLeg[]) => {
-      setDraft({ underlying: liveSymbol ?? fixture?.underlying ?? "", legs });
+      setDraft({
+        underlying: liveSymbol ?? fixture?.underlying ?? "",
+        legs: withoutEntries(legs),
+      });
       setLiveTemplate(null);
       if (liveSymbol === null) setEdited(true);
       setDays(0);
@@ -483,6 +560,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       if (trades && trading) {
         // Pre-filled, in the draft state: review is still yours to do.
         setTicketTrades(trades);
+        setPositionTicket(null);
         setTicketOpen(true);
       }
     },
@@ -511,7 +589,27 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       <TopBar
         state={account}
         onEnableLive={onEnableLive}
-        orders={trading && <OpenOrders trading={trading} refresh={ticketOpen} onFills={onFills} />}
+        orders={
+          trading && (
+            <>
+              {trading.positions && (
+                <button
+                  type="button"
+                  className="positions-toggle"
+                  aria-expanded={positionsOpen}
+                  onClick={() => setPositionsOpen((o) => !o)}
+                >
+                  Positions
+                </button>
+              )}
+              <OpenOrders
+                trading={trading}
+                refresh={`${ticketOpen}:${positionTicket !== null}`}
+                onFills={onFills}
+              />
+            </>
+          )
+        }
       />
       <SymbolBar
         fixture={fixture}
@@ -548,6 +646,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           trading && source?.kind === "live"
             ? () => {
                 setTicketTrades(undefined);
+                setPositionTicket(null);
                 setTicketOpen(true);
               }
             : undefined
@@ -608,6 +707,27 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           trades={ticketTrades}
           reloadChain={reloadChain}
           onClose={() => setTicketOpen(false)}
+        />
+      )}
+      {trading?.positions && positionsOpen && (
+        <Positions
+          trading={trading}
+          loadChain={loadChainOf}
+          listing={listings}
+          refresh={`${fills}:${positionTicket !== null}`}
+          onSelect={onPosition}
+          onTicket={onPositionTicket}
+          onClose={() => setPositionsOpen(false)}
+        />
+      )}
+      {trading && positionTicket && (
+        <Ticket
+          key={JSON.stringify(positionTicket)}
+          trading={trading}
+          source={positionTicket.source}
+          position={positionTicket.action}
+          reloadChain={reloadPositionChain}
+          onClose={() => setPositionTicket(null)}
         />
       )}
     </main>

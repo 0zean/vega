@@ -196,6 +196,12 @@ pub struct LegRequest {
     pub symbol: String,
     /// Contracts, signed: negative is short.
     pub quantity: i32,
+    /// What the leg was entered at, per share, as decimal text: a held
+    /// position's. When every leg of a live strategy has one, it is
+    /// analysed at that cost and not at the chain's mids.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub entry: Option<String>,
 }
 
 /// A strategy the UI can offer on a fixture.
@@ -366,21 +372,25 @@ impl LegView {
         strategy
             .legs()
             .iter()
-            .map(|leg| match &leg.instrument {
-                Instrument::Option(c) => Self {
-                    quantity: leg.quantity.get(),
-                    expiry: Some(c.expiry.to_string()),
-                    strike: Some(c.strike.as_f64()),
-                    right: Some(c.right.into()),
-                },
-                Instrument::Shares(_) => Self {
-                    quantity: leg.quantity.get(),
-                    expiry: None,
-                    strike: None,
-                    right: None,
-                },
-            })
+            .map(|leg| Self::of(&leg.instrument, leg.quantity.get()))
             .collect()
+    }
+
+    pub fn of(instrument: &Instrument, quantity: i32) -> Self {
+        match instrument {
+            Instrument::Option(c) => Self {
+                quantity,
+                expiry: Some(c.expiry.to_string()),
+                strike: Some(c.strike.as_f64()),
+                right: Some(c.right.into()),
+            },
+            Instrument::Shares(_) => Self {
+                quantity,
+                expiry: None,
+                strike: None,
+                right: None,
+            },
+        }
     }
 }
 
@@ -879,6 +889,109 @@ pub struct TicketRequest {
     /// the explorer suggests, instead of opening it. Legs that reduce what
     /// is held close it.
     pub trades: Option<Vec<TradeRequest>>,
+    /// An order on one of the journal's positions, instead of opening
+    /// `source`'s strategy: its fills join that position.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional)]
+    pub position: Option<PositionTicket>,
+}
+
+/// An order on a position the journal holds, by its id in the Positions
+/// drawer.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum PositionTicket {
+    /// Every leg reversed, closing.
+    Close { strategy: u32 },
+    /// The whole of `leg` closed and the same quantity opened in `to`,
+    /// both OCC symbols.
+    Roll {
+        strategy: u32,
+        leg: String,
+        to: String,
+    },
+}
+
+impl PositionTicket {
+    pub fn strategy(&self) -> u32 {
+        match self {
+            Self::Close { strategy } | Self::Roll { strategy, .. } => *strategy,
+        }
+    }
+}
+
+/// One open leg of a position, at its mark.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionLegView {
+    /// The OCC symbol, or the stock's.
+    pub symbol: String,
+    pub leg: LegView,
+    /// The average price it was entered at, per share, as decimal text;
+    /// null when a fill's price for this leg is not known.
+    pub entry: Option<String>,
+    /// What it cost to open, negative for a credit.
+    pub cost: Option<String>,
+    /// The mid of a fresh two-sided quote; null without one.
+    pub mark: Option<String>,
+    /// Why there is no mark, as a code such as `quote_one_sided`.
+    pub mark_problem: Option<String>,
+    pub unrealised: Option<String>,
+}
+
+/// One of the journal's strategies with its profit and loss. Amounts are
+/// decimal text, in dollars.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionView {
+    pub id: u32,
+    pub underlying: String,
+    /// `order` (the fills of one multi-leg order) or `manual` (grouped by
+    /// hand).
+    pub origin: String,
+    /// False once every leg nets to zero.
+    pub open: bool,
+    pub legs: Vec<PositionLegView>,
+    /// Net cost of what is open; null with `problem`.
+    pub cost: Option<String>,
+    pub realised: Option<String>,
+    /// The legs that have a mark, summed.
+    pub unrealised: Option<String>,
+    /// Legs left out of `unrealised` for want of a mark: with any, it is
+    /// not the position's.
+    pub missing: Vec<String>,
+    /// Why cost and P&L are not known: `no_fill_price` when a fill's price
+    /// for some leg was never reported.
+    pub problem: Option<String>,
+    /// When the marks' quotes were fetched, as `HH:MM:SS ET`; null when no
+    /// chain is loaded for the underlying.
+    pub marks_as_of: Option<String>,
+}
+
+/// One leg's share of one fill that belongs to no strategy.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct LotView {
+    pub id: u32,
+    pub underlying: String,
+    pub symbol: String,
+    /// Contracts or shares, negative when sold.
+    pub quantity: i32,
+    pub price: Option<String>,
+}
+
+/// The Positions drawer: every strategy the journal holds, and the fills
+/// that belong to none.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PositionsView {
+    pub positions: Vec<PositionView>,
+    pub ungrouped: Vec<LotView>,
+    pub journal_problem: Option<String>,
 }
 
 /// One instrument traded: an OCC option symbol or the underlying's, and

@@ -49,6 +49,7 @@ fn opening(legs: &[(&str, i32)]) -> TicketRequest {
         source: live_request(legs).source,
         limit: None,
         trades: None,
+        position: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn m7_01_a_fixture_source_is_refused_a_ticket_and_a_review() {
         source: fixture_request("uvxy", "calendar_back_ratio").source,
         limit: None,
         trades: None,
+        position: None,
     };
     // On a shell with a broker and a live chain loaded, and on one without.
     let live = shell(f4_holdings());

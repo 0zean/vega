@@ -128,6 +128,7 @@ impl OrderGateway for Desk {
             filled: Decimal::ZERO,
             average_price: None,
             filled_at: None,
+            leg_prices: Vec::new(),
         });
         if line == Line::AnswerLost {
             return Err(PortError::unanswered("no clear answer after 5 attempts"));
@@ -188,6 +189,7 @@ fn opening(legs: &[(&str, i32)], limit: Option<&str>) -> TicketRequest {
         source: live_request(legs).source,
         limit: limit.map(str::to_string),
         trades: None,
+        position: None,
     }
 }
 

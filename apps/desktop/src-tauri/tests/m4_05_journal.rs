@@ -68,6 +68,7 @@ fn fill(order: &SubmittedOrder, execution: &str, units: &str, price: &str) -> Or
                 qty: dec(units),
                 price: dec(price),
                 at: time("2026-11-30T15:00:01Z"),
+                legs: Vec::new(),
             },
         },
     }

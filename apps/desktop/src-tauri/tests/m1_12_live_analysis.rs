@@ -251,7 +251,8 @@ fn m1_12_live_requests_cross_as_tagged_json() {
             underlying: "UVXY".into(),
             legs: vec![LegRequest {
                 symbol: "UVXY261218C00025000".into(),
-                quantity: -2
+                quantity: -2,
+                entry: None,
             }],
         }
     );

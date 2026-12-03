@@ -18,7 +18,7 @@ use std::str::FromStr;
 
 use serde_json::Value;
 use vega_app::ports::{OrderGateway, OrderReport, PortError};
-use vega_domain::{Decimal, OrderState, ReviewedOrder, SubmittedOrder, Timestamp};
+use vega_domain::{Decimal, LegPrice, OrderState, ReviewedOrder, SubmittedOrder, Timestamp};
 
 use crate::http::{HttpResponse, Method, Transport};
 use crate::orders::{OrderMappingError, client_order_id, order_request};
@@ -371,7 +371,29 @@ pub fn order_report(order: &Value) -> Result<OrderReport, GatewayError> {
         filled,
         average_price: decimal("filled_avg_price")?,
         filled_at: text("filled_at").and_then(|at| Timestamp::from_str(at).ok()),
+        leg_prices: leg_prices(order),
     })
+}
+
+/// The average price each leg of `order` has filled at: a multi-leg
+/// order's `legs` each carry their own, and a single-leg order's is the
+/// order's. Legs that have not filled, or do not say, are left out.
+fn leg_prices(order: &Value) -> Vec<LegPrice> {
+    let of = |leg: &Value| {
+        let price = match leg.get("filled_avg_price")? {
+            Value::String(s) => Decimal::from_str(s).ok()?,
+            Value::Number(n) => Decimal::from_str(&n.to_string()).ok()?,
+            _ => return None,
+        };
+        Some(LegPrice {
+            symbol: leg.get("symbol")?.as_str()?.to_string(),
+            price: price.abs(),
+        })
+    };
+    match order.get("legs").and_then(Value::as_array) {
+        Some(legs) if !legs.is_empty() => legs.iter().filter_map(of).collect(),
+        _ => of(order).into_iter().collect(),
+    }
 }
 
 impl<T: Transport> OrderGateway for AlpacaGateway<T> {

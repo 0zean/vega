@@ -145,6 +145,7 @@ fn f4_source() -> AnalysisSource {
                     vega_alpaca::order_probe::Side::Buy => leg.ratio as i32,
                     vega_alpaca::order_probe::Side::Sell => -(leg.ratio as i32),
                 },
+                entry: None,
             })
             .collect(),
     }
@@ -244,6 +245,7 @@ async fn probe() -> Result<ExitCode, String> {
             source: f4_source(),
             limit: None,
             trades: None,
+            position: None,
         },
     )
     .map_err(|e| format!("ticket: {e}"))?;
@@ -253,6 +255,7 @@ async fn probe() -> Result<ExitCode, String> {
         source: f4_source(),
         limit: Some(limit.to_string()),
         trades: None,
+        position: None,
     };
     let view = trading::ticket(&shell, &request).map_err(|e| format!("ticket: {e}"))?;
     let (options_before, buying_before) = buying_power(&shell).await?;

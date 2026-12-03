@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 5;
+pub const SCHEMA_VERSION: i64 = 6;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -226,6 +226,20 @@ const MIGRATIONS: &[&str] = &[
         symbol TEXT PRIMARY KEY,
         through TEXT NOT NULL
     ) WITHOUT ROWID;",
+    // 6: what each leg of a fill traded at (plan unit M10-03). A lot's
+    // price is its own leg's, per share; null where the broker gave only
+    // the order's net price, which cannot be split between legs. A
+    // single-leg order's net price is its leg's, so those are filled in.
+    // A parked fill keeps its legs' prices as JSON until its order is known.
+    "ALTER TABLE journal_lots ADD COLUMN price TEXT;
+    ALTER TABLE journal_parked ADD COLUMN leg_prices TEXT;
+    UPDATE journal_lots SET price = (
+        SELECT ltrim(e.price, '-') FROM journal_executions e
+        WHERE e.execution_id = journal_lots.execution_id)
+    WHERE (
+        SELECT COUNT(*) FROM journal_order_legs g
+            JOIN journal_executions e USING (client_order_id)
+        WHERE e.execution_id = journal_lots.execution_id) = 1;",
 ];
 
 /// Why the archive could not do what was asked.

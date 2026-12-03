@@ -306,6 +306,7 @@ pub fn live_request(legs: &[(&str, i32)]) -> AnalyzeRequest {
                 .map(|&(symbol, quantity)| LegRequest {
                     symbol: symbol.into(),
                     quantity,
+                    entry: None,
                 })
                 .collect(),
         },
@@ -418,6 +419,7 @@ pub fn f4_ticket_request(limit: Option<&str>) -> TicketRequest {
         source: live_request(LIVE_F4_LEGS).source,
         limit: limit.map(str::to_string),
         trades: None,
+        position: None,
     }
 }
 

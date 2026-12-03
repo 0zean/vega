@@ -151,6 +151,7 @@ impl OrderGateway for Desk {
                     filled: Decimal::ZERO,
                     average_price: None,
                     filled_at: None,
+                    leg_prices: Vec::new(),
                 },
             );
             (broker_id, book.gate.clone())
@@ -217,6 +218,7 @@ fn execution(id: &str, units: &str, price: &str) -> Execution {
         qty: dec(units),
         price: dec(price),
         at: Timestamp::from_str("2026-11-30T15:00:01Z").unwrap(),
+        legs: Vec::new(),
     }
 }
 
@@ -549,6 +551,7 @@ fn m7_02_a_reread_records_only_the_units_the_journal_lacks_at_their_price() {
         .source,
         limit: None,
         trades: None,
+        position: None,
     };
     let reviewed = review_order(&shell, &request).unwrap();
     assert_eq!(reviewed.ticket.quantity, 3);
@@ -624,6 +627,7 @@ fn m7_02_a_stream_fill_on_an_order_with_reread_units_asks_for_another_reread() {
         .source,
         limit: None,
         trades: None,
+        position: None,
     };
     let reviewed = review_order(&shell, &request).unwrap();
     let client_order_id = format!("vega-{}", reviewed.review_id);
@@ -887,6 +891,7 @@ fn m7_02_a_partial_fill_after_the_final_fill_is_in_the_journal_and_the_status() 
         .source,
         limit: None,
         trades: None,
+        position: None,
     };
     let reviewed = review_order(&shell, &request).unwrap();
     let client_order_id = format!("vega-{}", reviewed.review_id);
@@ -955,6 +960,7 @@ fn m7_02_an_order_marked_filled_but_short_of_its_units_is_read_again() {
         .source,
         limit: None,
         trades: None,
+        position: None,
     };
     let reviewed = review_order(&shell, &request).unwrap();
     let client_order_id = format!("vega-{}", reviewed.review_id);
@@ -1144,7 +1150,8 @@ fn m7_02_a_version_2_journal_keeps_its_orders_fills_and_strategies() {
          INSERT INTO journal_executions SELECT e.execution_id, o.broker_id,
             CAST(e.units AS TEXT), e.price, e.at_ns FROM now.journal_executions e
             JOIN now.journal_orders o USING (client_order_id);
-         INSERT INTO journal_lots SELECT * FROM now.journal_lots;
+         INSERT INTO journal_lots SELECT id, execution_id, leg, instrument, quantity,
+            strategy_id FROM now.journal_lots;
          DETACH DATABASE now;",
     )
     .unwrap();

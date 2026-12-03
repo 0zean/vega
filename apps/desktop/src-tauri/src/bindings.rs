@@ -8,11 +8,12 @@ use crate::dto::{
     CandidateView, ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView,
     ExpectedMoveView, ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice,
     FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
-    LegView, ListedExpiryView, MaxLossView, ModelPopView, ModelRequest, NonstandardView,
+    LegView, ListedExpiryView, LotView, MaxLossView, ModelPopView, ModelRequest, NonstandardView,
     OffsetRequest, OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PlanOrderView,
-    PlanView, PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView,
-    ScoreRowView, ScoreboardView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView,
-    TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
+    PlanView, PositionLegView, PositionTicket, PositionView, PositionsView, PresetView,
+    QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView, ScoreRowView, ScoreboardView,
+    StrikeRowView, SubmittedView, TemplateLegView, TemplateView, TenorRateView, TicketLegView,
+    TicketRequest, TicketView, TradeRequest,
 };
 use crate::dto::{
     EstimateView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView, WeightedView,
@@ -163,6 +164,7 @@ pub fn render() -> String {
     declare::<TemplateView>(&cfg, &mut out);
     declare::<ChainView>(&cfg, &mut out);
     declare::<TradeRequest>(&cfg, &mut out);
+    declare::<PositionTicket>(&cfg, &mut out);
     declare::<TicketRequest>(&cfg, &mut out);
     declare::<MaxLossView>(&cfg, &mut out);
     declare::<TicketLegView>(&cfg, &mut out);
@@ -175,6 +177,10 @@ pub fn render() -> String {
     declare::<OrderStatusView>(&cfg, &mut out);
     declare::<OpenOrderView>(&cfg, &mut out);
     declare::<OpenOrdersView>(&cfg, &mut out);
+    declare::<PositionLegView>(&cfg, &mut out);
+    declare::<PositionView>(&cfg, &mut out);
+    declare::<LotView>(&cfg, &mut out);
+    declare::<PositionsView>(&cfg, &mut out);
     declare::<HedgeRequest>(&cfg, &mut out);
     declare::<CandidateView>(&cfg, &mut out);
     declare::<HedgeView>(&cfg, &mut out);
@@ -235,6 +241,8 @@ pub fn render() -> String {
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
     out.push_str("  statistics: \"statistics\",\n");
+    out.push_str("  positions: \"positions\",\n");
+    out.push_str("  groupLots: \"group_lots\",\n");
     out.push_str("} as const;\n");
     out
 }

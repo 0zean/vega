@@ -906,3 +906,112 @@ table.scoreboard .scored-from {
 .stat dd.target-entry input[aria-invalid="true"] {
   border-color: #b45309;
 }
+
+/* The Positions drawer, over the left of the screen; a ticket opens beside it. */
+.positions {
+  position: fixed;
+  top: 56px;
+  left: 16px;
+  width: 560px;
+  max-width: calc(100vw - 400px);
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  padding: 12px 16px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  z-index: 15;
+  font-variant-numeric: tabular-nums;
+}
+
+.positions > header,
+.positions li > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.positions h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.positions h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+.positions ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  gap: 12px;
+}
+
+.positions .open-positions > li {
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+
+.positions dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 6px 0;
+}
+
+.positions dt {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.positions dd {
+  margin: 0;
+}
+
+.positions table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 13px;
+}
+
+.positions th,
+.positions td {
+  padding: 2px 6px 2px 0;
+  text-align: left;
+  font-weight: normal;
+}
+
+.positions thead th {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.positions .unavailable {
+  color: #92400e;
+}
+
+.positions .warning {
+  color: #92400e;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 4px;
+}
+
+.position-actions {
+  display: flex;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.positions-toggle {
+  margin-left: auto;
+  font: inherit;
+}
+
+.positions-toggle + .open-orders {
+  margin-left: 0;
+}

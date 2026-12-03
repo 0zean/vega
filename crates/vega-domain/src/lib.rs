@@ -34,7 +34,9 @@ pub use order::{
     Intent, MAX_LEGS, OrderDraft, OrderError, OrderLeg, Permissions, ReviewId, ReviewedOrder,
     RiskSummary, SequencedPlan, Side, SubmittedOrder,
 };
-pub use order_state::{Execution, OrderState, OrderTracker, OrderUpdate, TrackedOrder, TradeEvent};
+pub use order_state::{
+    Execution, LegPrice, OrderState, OrderTracker, OrderUpdate, TrackedOrder, TradeEvent,
+};
 pub use quantity::Quantity;
 pub use quote::{Quote, QuoteQuality, QuoteUpdate, Timestamp, in_regular_session, market_date};
 pub use stat::{Reason, Stat};

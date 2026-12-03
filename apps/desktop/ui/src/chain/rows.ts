@@ -55,6 +55,8 @@ export function visibleRange(
 export interface DraftLeg {
   symbol: string;
   leg: LegView;
+  /** What a held leg was entered at, per share, as the shell states it. */
+  entry?: string;
 }
 
 /** Legs added from one underlying's chain. */
@@ -96,17 +98,30 @@ export function addLeg(
 
 /**
  * What to analyse: the live legs on their chain while there are any, or
- * else the fixture's preset; `null` until the fixture has loaded.
+ * else the fixture's preset; `null` until the fixture has loaded. Legs
+ * that every one state an entry price, a held position's, are sent with
+ * them, and are then analysed at that cost and not at the chain's mids.
  */
 export function analysisSource(draft: Draft, fixture: FixtureView | null, preset: string): AnalysisSource | null {
   if (draft.legs.length > 0) {
+    const held = draft.legs.every((l) => l.entry !== undefined);
     return {
       kind: "live",
       underlying: draft.underlying,
-      legs: draft.legs.map(({ symbol, leg }) => ({ symbol, quantity: leg.quantity })),
+      legs: draft.legs.map(({ symbol, leg, entry }) =>
+        held && entry !== undefined
+          ? { symbol, quantity: leg.quantity, entry }
+          : { symbol, quantity: leg.quantity },
+      ),
     };
   }
   return fixture && preset ? { kind: "fixture", fixture: fixture.id, preset } : null;
+}
+
+/** The draft with no entry prices: once a leg is edited it is no longer
+ * the position that was held, and is analysed at the chain's mids. */
+export function withoutEntries(legs: DraftLeg[]): DraftLeg[] {
+  return legs.map(({ symbol, leg }) => ({ symbol, leg }));
 }
 
 /** True when two sources name the same strategy. */

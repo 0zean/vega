@@ -27,6 +27,7 @@ fn edited(legs: &[(&str, i32)]) -> AnalyzeRequest {
                     .map(|&(symbol, quantity)| LegRequest {
                         symbol: symbol.into(),
                         quantity,
+                        entry: None,
                     })
                     .collect(),
             ),

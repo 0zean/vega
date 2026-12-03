@@ -16,6 +16,7 @@ pub mod hedging;
 pub mod history;
 pub mod journal;
 pub mod payload;
+pub mod positions;
 pub mod rates;
 pub mod secrets;
 pub mod store;
@@ -170,6 +171,19 @@ async fn resolve_order(
 #[tauri::command]
 fn open_orders(shell: tauri::State<'_, AppShell>) -> Result<OpenOrdersView, IpcError> {
     trading::open_orders(&shell)
+}
+
+#[tauri::command]
+fn positions(shell: tauri::State<'_, AppShell>) -> Result<dto::PositionsView, IpcError> {
+    positions::positions(&shell)
+}
+
+#[tauri::command]
+fn group_lots(
+    shell: tauri::State<'_, AppShell>,
+    lots: Vec<u32>,
+) -> Result<dto::PositionsView, IpcError> {
+    positions::group_lots(&shell, &lots)
 }
 
 #[tauri::command]
@@ -377,7 +391,9 @@ pub fn run() {
             resolve_order,
             enable_live_trading,
             hedge,
-            statistics
+            statistics,
+            positions,
+            group_lots
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

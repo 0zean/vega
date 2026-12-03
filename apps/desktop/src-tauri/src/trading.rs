@@ -31,6 +31,11 @@
 //! was sent and the hold is cleared. What the broker's order format cannot
 //! express is refused at review, before there is an id to submit.
 //!
+//! **Positions (M10-03).** A ticket may be on one of the journal's
+//! positions instead: M4-08's close, or a roll of one leg. Its review
+//! remembers the position, and the order is journalled as joining it, so
+//! its fills net against the position's and found no second strategy.
+//!
 //! **Review ids** are the session's start time in nanoseconds in the high
 //! 64 bits and a counter in the low, so they are unique across sessions
 //! without randomness.
@@ -46,7 +51,9 @@ use vega_app::ports::{
     AccountSource, AssetRecord, Clock, HeldInstrument, OrderGateway, PositionLeg,
 };
 
-use crate::journal::{JournalError, JournalOrder, JournalState, REREAD_PREFIX};
+use crate::journal::{
+    JournalError, JournalOrder, JournalState, REREAD_PREFIX, StrategyId, broker_symbol,
+};
 use vega_app::tickets;
 use vega_domain::{
     ChainSnapshot, Decimal, Environment, Instrument, Intent, Money, OccSymbol, OrderDraft,
@@ -57,8 +64,8 @@ use vega_domain::{
 use crate::commands::{Shell, resolve};
 use crate::dto::{
     AnalysisSource, AnalyzeRequest, IpcError, MaxLossView, ModelRequest, OpenOrderView,
-    OpenOrdersView, OrderStatusView, PlanOrderView, PlanView, ResolvedView, ReviewedView,
-    SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
+    OpenOrdersView, OrderStatusView, PlanOrderView, PlanView, PositionTicket, ResolvedView,
+    ReviewedView, SubmittedView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 
 /// What must be sent to enable live trading for the session.
@@ -235,6 +242,8 @@ struct Pending {
     analysis: Option<Vec<u8>>,
     /// The strategy it is an order for.
     source: AnalysisSource,
+    /// The journal's position its fills join: a close or a roll.
+    into: Option<StrategyId>,
 }
 
 /// A review whose submission got no clear answer.
@@ -408,6 +417,8 @@ struct Built {
     view: TicketView,
     risk: RiskSummary,
     permissions: Permissions,
+    /// The journal's position the order is on, if it is on one.
+    into: Option<StrategyId>,
 }
 
 /// The order ticket for `request`, changing nothing.
@@ -422,11 +433,25 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
     if matches!(request.source, AnalysisSource::Fixture { .. }) {
         return Err(TradeError::OfflineSource.into());
     }
-    let (strategy, chain) = strategy_and_chain(shell, &request.source)?;
     let holdings = shell.trading().holdings();
-    let draft = match &request.trades {
-        None => OrderDraft::open(&strategy),
-        Some(trades) => trade_draft(&strategy, holdings.legs()?, &chain, trades)?,
+    let (strategy, chain, draft, into) = match (&request.position, &request.trades) {
+        (Some(_), Some(_)) => {
+            return Err(invalid(
+                "a ticket is on a position or a set of trades, not both",
+            ));
+        }
+        (Some(on), None) => {
+            let (id, position, chain, draft) = position_draft(shell, on, holdings.legs()?)?;
+            (position, chain, draft, Some(id))
+        }
+        (None, trades) => {
+            let (strategy, chain) = strategy_and_chain(shell, &request.source)?;
+            let draft = match trades {
+                None => OrderDraft::open(&strategy),
+                Some(trades) => trade_draft(&strategy, holdings.legs()?, &chain, trades)?,
+            };
+            (strategy, chain, draft, None)
+        }
     };
     // How old the prices are, on the clock: review refuses an order priced
     // from a chain fetched too long ago or from a leg with no fresh,
@@ -477,11 +502,12 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
     };
     let estimate = buying_power::estimate(&draft, &permissions).ok();
     // An order validation refuses is not one whose loss can be stated.
-    let (max_loss, max_loss_view) = if request.trades.is_some() || unsound.is_some() {
-        (None, MaxLossView::NotShown)
-    } else {
-        max_loss(&strategy, &draft, limit, estimate.map(|e| e.amount()))
-    };
+    let (max_loss, max_loss_view) =
+        if request.trades.is_some() || into.is_some() || unsound.is_some() {
+            (None, MaxLossView::NotShown)
+        } else {
+            max_loss(&strategy, &draft, limit, estimate.map(|e| e.amount()))
+        };
     let view = TicketView {
         underlying: draft.underlying().to_string(),
         legs: draft.legs().iter().map(leg_view).collect(),
@@ -512,7 +538,54 @@ fn build<K: Clock, A>(shell: &Shell<K, A>, request: &TicketRequest) -> Result<Bu
             buying_power: estimate.map(|e| e.amount()),
         },
         permissions,
+        into,
     })
+}
+
+/// The order `on` asks for on one of the journal's positions (M10-03):
+/// M4-08's close or roll of it, priced on the live chain of its
+/// underlying. The account must hold every leg of the position, as for
+/// any trade against one; a roll's target must be in the chain.
+fn position_draft<K: Clock, A>(
+    shell: &Shell<K, A>,
+    on: &PositionTicket,
+    holdings: &[PositionLeg],
+) -> Result<
+    (
+        StrategyId,
+        Strategy,
+        std::sync::Arc<ChainSnapshot>,
+        OrderDraft,
+    ),
+    IpcError,
+> {
+    let (id, position) = crate::positions::open_position(shell, on.strategy())?;
+    let underlying = position.underlying().clone();
+    let chain = shell
+        .live()
+        .latest(&underlying)
+        .ok_or_else(|| IpcError::Data {
+            message: format!("no live chain is loaded for {underlying}; open the chain first"),
+        })?;
+    check_held(&position, holdings)?;
+    let draft = match on {
+        PositionTicket::Close { .. } => tickets::close(&position),
+        PositionTicket::Roll { leg, to, .. } => {
+            let held = position
+                .legs()
+                .iter()
+                .find(|l| broker_symbol(&l.instrument) == leg.trim())
+                .ok_or_else(|| invalid(format!("the position holds no {leg}")))?;
+            let symbol = OccSymbol::parse(to.trim()).map_err(|e| invalid(format!("{to}: {e}")))?;
+            let row = chain
+                .get(symbol.expiry(), symbol.strike(), symbol.right())
+                .filter(|row| row.contract.underlying == underlying && symbol.root() == &underlying)
+                .ok_or_else(|| invalid(format!("{symbol} is not in the chain")))?;
+            tickets::roll(&position, &held.instrument, row.contract.clone())
+                .map_err(|e| invalid(e.to_string()))?
+        }
+    };
+    Ok((id, position, chain, draft))
 }
 
 /// To the nearest cent, halves away from zero.
@@ -637,7 +710,7 @@ fn held_in_chain(holdings: &[PositionLeg], chain: &ChainSnapshot) -> Option<Stra
 
 fn leg_view(leg: &vega_domain::OrderLeg) -> TicketLegView {
     TicketLegView {
-        symbol: symbol_of(&leg.instrument),
+        symbol: broker_symbol(&leg.instrument),
         side: match leg.side {
             Side::Buy => "buy".into(),
             Side::Sell => "sell".into(),
@@ -647,17 +720,6 @@ fn leg_view(leg: &vega_domain::OrderLeg) -> TicketLegView {
             Intent::Close => "close".into(),
         },
         ratio: leg.ratio,
-    }
-}
-
-fn symbol_of(instrument: &vega_domain::Instrument) -> String {
-    match instrument {
-        vega_domain::Instrument::Option(c) => {
-            vega_domain::OccSymbol::new(c.underlying.clone(), c.expiry, c.right, c.strike)
-                .map(|s| s.to_string())
-                .unwrap_or_else(|_| format!("{c:?}"))
-        }
-        vega_domain::Instrument::Shares(symbol) => symbol.to_string(),
     }
 }
 
@@ -729,6 +791,7 @@ pub fn review_order<K: Clock, A: OrderGateway>(
             order,
             analysis,
             source: request.source.clone(),
+            into: built.into,
         },
     );
     Ok(ReviewedView {
@@ -765,7 +828,7 @@ pub async fn submit_order<K: Clock, A: OrderGateway>(
             &client_order_id,
             shell.clock().now(),
             pending.analysis.as_deref(),
-            None,
+            pending.into,
         );
         if let Err(e) = recorded {
             lock(&shell.trading().reviews).insert(id, pending);

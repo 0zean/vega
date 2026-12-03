@@ -43,6 +43,14 @@ impl OrderState {
     }
 }
 
+/// What one leg traded at: the instrument as the broker names it (an OCC
+/// option symbol, or the stock's) and its own price per share.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+pub struct LegPrice {
+    pub symbol: String,
+    pub price: Decimal,
+}
+
 /// One fill: `qty` units at `price` (the net per unit, as the order's limit).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct Execution {
@@ -51,6 +59,10 @@ pub struct Execution {
     pub qty: Decimal,
     pub price: Decimal,
     pub at: Timestamp,
+    /// What each leg traded at, where the broker says; empty where it
+    /// does not. The net price alone cannot be split between legs.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub legs: Vec<LegPrice>,
 }
 
 /// What the broker says happened.

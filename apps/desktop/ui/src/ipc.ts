@@ -14,6 +14,7 @@ import {
   type IpcError,
   type OpenOrdersView,
   type OrderStatusView,
+  type PositionsView,
   type ResolvedView,
   type ReviewedView,
   type StatisticsRequest,
@@ -50,6 +51,11 @@ export interface TradingIpc {
   /** Orders that can still change, from this session or an earlier one. */
   openOrders(): Promise<OpenOrdersView>;
   enableLiveTrading(confirmation: string): Promise<void>;
+  /** The journal's strategies with their P&L; absent where there is no
+   * Positions drawer. */
+  positions?(): Promise<PositionsView>;
+  /** Groups ungrouped fills, by lot id, into one strategy. */
+  groupLots?(lots: number[]): Promise<PositionsView>;
 }
 
 /** True for the error a newer request causes; the UI ignores those. */
@@ -96,5 +102,7 @@ export const tauriIpc: Ipc = {
     resolveOrder: (reviewId) => invoke<ResolvedView>(COMMANDS.resolveOrder, { reviewId }),
     enableLiveTrading: (confirmation) =>
       invoke<void>(COMMANDS.enableLiveTrading, { confirmation }),
+    positions: () => invoke<PositionsView>(COMMANDS.positions),
+    groupLots: (lots) => invoke<PositionsView>(COMMANDS.groupLots, { lots }),
   },
 };

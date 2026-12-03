@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useReducer, useRef, useState } from "react";
-import type { AnalysisSource, MaxLossView, TradeRequest } from "../bindings";
+import type {
+  AnalysisSource,
+  MaxLossView,
+  PositionTicket,
+  TicketRequest,
+  TradeRequest,
+} from "../bindings";
 import { formatMoney } from "../format";
 import { describeError, refusalCode, type TradingIpc } from "../ipc";
 import { canEditLimit, canSubmit, INITIAL, reduce } from "../ticket/state";
@@ -70,6 +76,7 @@ export function Ticket({
   trading,
   source,
   trades,
+  position,
   reloadChain = NO_RELOAD,
   onClose,
 }: {
@@ -77,11 +84,24 @@ export function Ticket({
   source: AnalysisSource;
   /** A trade against the position held, such as an adjustment, instead of opening it. */
   trades?: TradeRequest[];
+  /** A close or a roll of one of the journal's positions, whose fills join
+   * it, instead of an order on `source`'s strategy. */
+  position?: PositionTicket;
   /** Loads the source's chain again, so the ticket prices from fresh quotes. */
   reloadChain?: () => Promise<unknown>;
   onClose: () => void;
 }) {
   const [state, dispatch] = useReducer(reduce, INITIAL);
+  // What the shell is asked to price and to review, at a limit.
+  const requestAt = useCallback(
+    (limit: string | null): TicketRequest => ({
+      source,
+      limit,
+      trades: trades ?? null,
+      ...(position ? { position } : {}),
+    }),
+    [source, trades, position],
+  );
   const [error, setError] = useState<string | null>(null);
   // Why the journal's record of this order may be incomplete, as the
   // shell last said with the order or its status.
@@ -120,7 +140,7 @@ export function Ticket({
     if (loads === 0) return;
     if (step !== "pricing" && step !== "draft") return;
     const id = ++latest.current;
-    trading.ticket({ source, limit: limit === "" ? null : limit, trades: trades ?? null }).then(
+    trading.ticket(requestAt(limit === "" ? null : limit)).then(
       (ticket) => {
         if (id !== latest.current) return;
         dispatch({ kind: "priced", ticket });
@@ -142,7 +162,7 @@ export function Ticket({
         if (id === latest.current) setError(describeError(e));
       },
     );
-  }, [trading, source, trades, limit, step, loads, reloadChain]);
+  }, [trading, requestAt, limit, step, loads, reloadChain]);
 
   const review = useCallback(() => {
     if (state.step !== "draft") return;
@@ -153,7 +173,7 @@ export function Ticket({
     dispatch({ kind: "review" });
     // Review checks the order against the market as it is now.
     reloadChain()
-      .then(() => trading.reviewOrder({ source, limit: asked, trades: trades ?? null }))
+      .then(() => trading.reviewOrder(requestAt(asked)))
       .then(
         (reviewed) => {
           dispatch({
@@ -169,7 +189,7 @@ export function Ticket({
           setError(describeError(e));
         },
       );
-  }, [trading, source, trades, state, reloadChain]);
+  }, [trading, requestAt, state, reloadChain]);
 
   const submit = useCallback(() => {
     if (!canSubmit(state)) return;
@@ -232,7 +252,8 @@ export function Ticket({
     <aside className={`ticket${live ? " live" : ""}`} aria-label="Order ticket">
       <header>
         <h2>
-          {live ? "Live" : "Paper"} {trades ? "adjustment" : "order"}
+          {live ? "Live" : "Paper"}{" "}
+          {position ? (position.kind === "close" ? "close" : "roll") : trades ? "adjustment" : "order"}
         </h2>
         <button type="button" onClick={onClose} aria-label="Close ticket">
           ×

@@ -19,6 +19,7 @@ fn request(legs: &[(&str, i32)]) -> TicketRequest {
         source: live_request(legs).source,
         limit: None,
         trades: None,
+        position: None,
     }
 }
 

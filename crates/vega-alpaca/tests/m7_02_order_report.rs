@@ -58,6 +58,8 @@ fn m7_02_a_filled_order_reports_its_units_average_price_and_time() {
             filled: dec("2"),
             average_price: Some(dec("1.13")),
             filled_at: Some(Timestamp::from_str("2026-11-30T15:00:02.5Z").unwrap()),
+            // The order as written here names no symbol and no legs.
+            leg_prices: Vec::new(),
         }
     );
 }

@@ -23,6 +23,7 @@ fn execution(id: &str) -> Execution {
         qty: Decimal::ONE,
         price: Decimal::from_str("1.14").unwrap(),
         at: Timestamp::from_str("2026-11-30T15:00:01Z").unwrap(),
+        legs: Vec::new(),
     }
 }
 

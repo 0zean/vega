@@ -6,7 +6,10 @@
 //! every order sent, with its legs and the [`Analysis`] bytes shown when you
 //! confirmed it, and every execution the trade stream reports. Each
 //! execution becomes one *lot* per order leg, `ratio × units` contracts,
-//! signed by side.
+//! signed by side, at the price that leg traded at where the broker says
+//! (M10-03): a strategy's cost and realised P&L are its lots' through
+//! M4-07's ledger. A lot whose leg price nobody reported has none, and
+//! the strategy's cost is then not known rather than guessed.
 //!
 //! - A multi-leg order's lots form one strategy, made when the order is
 //!   recorded; a replacement's join the order it replaced.
@@ -42,8 +45,9 @@ use std::str::FromStr;
 use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use vega_app::ports::OrderReport;
 use vega_domain::{
-    Decimal, Execution, Instrument, Intent, Leg, OrderLeg, OrderState, OrderUpdate, Quantity,
-    ReviewedOrder, Side, Strategy, SubmittedOrder, Symbol, Timestamp, TrackedOrder, TradeEvent,
+    Decimal, Execution, Instrument, Intent, Leg, LegPrice, OccSymbol, OrderLeg, OrderState,
+    OrderUpdate, Quantity, ReviewedOrder, Side, Strategy, SubmittedOrder, Symbol, Timestamp,
+    TrackedOrder, TradeEvent,
 };
 
 use crate::store::{StoreError, nanos, open_connection};
@@ -218,6 +222,9 @@ pub struct Lot {
     pub instrument: Instrument,
     /// Contracts (or shares), negative when sold.
     pub quantity: i64,
+    /// What it traded at, per share; `None` when the broker reported only
+    /// the order's net price.
+    pub price: Option<Decimal>,
     pub broker_id: String,
     pub execution_id: String,
 }
@@ -251,6 +258,42 @@ fn underlying_of(instrument: &Instrument) -> &Symbol {
         Instrument::Option(contract) => &contract.underlying,
         Instrument::Shares(symbol) => symbol,
     }
+}
+
+/// `instrument` as a broker names it: an option's OCC symbol, or the
+/// stock's own.
+pub fn broker_symbol(instrument: &Instrument) -> String {
+    match instrument {
+        Instrument::Option(c) => OccSymbol::new(c.underlying.clone(), c.expiry, c.right, c.strike)
+            .map(|s| s.to_string())
+            .unwrap_or_else(|_| format!("{c:?}")),
+        Instrument::Shares(symbol) => symbol.to_string(),
+    }
+}
+
+fn leg_prices_text(legs: &[LegPrice]) -> String {
+    let pairs: Vec<(&str, String)> = legs
+        .iter()
+        .map(|l| (l.symbol.as_str(), l.price.to_string()))
+        .collect();
+    serde_json::to_string(&pairs).expect("pairs of text serialise")
+}
+
+fn leg_prices_of(text: Option<&str>) -> Result<Vec<LegPrice>, JournalError> {
+    let Some(text) = text else {
+        return Ok(Vec::new());
+    };
+    let pairs: Vec<(String, String)> =
+        serde_json::from_str(text).map_err(|_| corrupt("leg_prices", text))?;
+    pairs
+        .into_iter()
+        .map(|(symbol, price)| {
+            Ok(LegPrice {
+                symbol,
+                price: Decimal::from_str(&price).map_err(|_| corrupt("leg_prices", &price))?,
+            })
+        })
+        .collect()
 }
 
 fn instrument_text(instrument: &Instrument) -> String {
@@ -394,8 +437,9 @@ impl Journal {
             if let Some((execution, units)) = fill {
                 tx.execute(
                     "INSERT OR IGNORE INTO journal_parked
-                        (execution_id, broker_id, client_order_id, units, price, at_ns)
-                     VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                        (execution_id, broker_id, client_order_id, units, price, at_ns,
+                         leg_prices)
+                     VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
                     params![
                         execution.id,
                         update.broker_id,
@@ -403,6 +447,7 @@ impl Journal {
                         units,
                         execution.price.to_string(),
                         nanos(execution.at)?,
+                        leg_prices_text(&execution.legs),
                     ],
                 )?;
                 tx.commit()?;
@@ -418,6 +463,7 @@ impl Journal {
                     &execution.id,
                     units,
                     execution.price,
+                    &execution.legs,
                     nanos(execution.at)?,
                     "stream",
                 )?;
@@ -438,7 +484,8 @@ impl Journal {
     /// Brings an order in line with the broker's own report of it: its
     /// broker id and state, and any filled units the journal lacks, which
     /// are recorded as one execution at the price that makes the order's
-    /// average the broker's. If the journal holds more than the broker
+    /// average the broker's, each leg likewise at the price that makes its
+    /// average the broker's for it. If the journal holds more than the broker
     /// reports, units an earlier reread recorded give way. Returns whether
     /// anything changed; a second reconcile with the same report changes
     /// nothing.
@@ -467,9 +514,10 @@ impl Journal {
                 }
                 None => held.limit,
             };
+            let legs = lacking_leg_prices(&tx, &held, &report.leg_prices, filled, lacking)?;
             let id = format!("{REREAD_PREFIX}{}:{filled}", report.broker_id);
             let at = nanos(report.filled_at.unwrap_or(now))?;
-            changed |= record_execution(&tx, &held, &id, lacking, price, at, "reread")?;
+            changed |= record_execution(&tx, &held, &id, lacking, price, &legs, at, "reread")?;
         } else if filled < have {
             changed |= trim_rereads(&tx, &held.client_order_id, filled)?;
         }
@@ -593,6 +641,9 @@ impl Journal {
                 qty: Decimal::from(e.units),
                 price: e.price,
                 at: Timestamp::from_timestamp_nanos(e.at_ns),
+                // An order's executions are kept at their net price; each
+                // leg's is on its lot.
+                legs: Vec::new(),
             })
             .collect();
         Ok(JournalOrder {
@@ -733,26 +784,39 @@ impl Journal {
 
     fn lots_where(&self, strategy: Option<StrategyId>) -> Result<Vec<Lot>, JournalError> {
         let mut stmt = self.conn.prepare(
-            "SELECT l.id, l.instrument, l.quantity, COALESCE(o.broker_id, ''), l.execution_id
+            "SELECT l.id, l.instrument, l.quantity, COALESCE(o.broker_id, ''), l.execution_id,
+                l.price
              FROM journal_lots l JOIN journal_executions e USING (execution_id)
                 JOIN journal_orders o USING (client_order_id)
              WHERE l.strategy_id IS ?1 ORDER BY l.id",
         )?;
-        let rows: Vec<(LotId, String, i64, String, String)> = stmt
+        let rows: Vec<(LotId, String, i64, String, String, Option<String>)> = stmt
             .query_map([strategy], |r| {
-                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+                Ok((
+                    r.get(0)?,
+                    r.get(1)?,
+                    r.get(2)?,
+                    r.get(3)?,
+                    r.get(4)?,
+                    r.get(5)?,
+                ))
             })?
             .collect::<Result<_, _>>()?;
         rows.into_iter()
-            .map(|(id, instrument, quantity, broker_id, execution_id)| {
-                Ok(Lot {
-                    id,
-                    instrument: instrument_of(&instrument)?,
-                    quantity,
-                    broker_id,
-                    execution_id,
-                })
-            })
+            .map(
+                |(id, instrument, quantity, broker_id, execution_id, price)| {
+                    Ok(Lot {
+                        id,
+                        instrument: instrument_of(&instrument)?,
+                        quantity,
+                        price: price
+                            .map(|p| Decimal::from_str(&p).map_err(|_| corrupt("price", &p)))
+                            .transpose()?,
+                        broker_id,
+                        execution_id,
+                    })
+                },
+            )
             .collect()
     }
 }
@@ -1014,14 +1078,71 @@ fn executions_of(conn: &Connection, client_order_id: &str) -> Result<Vec<Recorde
         .collect()
 }
 
-/// Records one execution of `held` and its lots, one per order leg.
-/// Returns whether it was new.
+/// What each leg of the `lacking` units a reread found must have traded
+/// at, for the leg's average over all `filled` units to be the broker's
+/// `averages`. A leg the broker gives no average for, or whose earlier
+/// lots have no price, is left out: its price is not known.
+fn lacking_leg_prices(
+    conn: &Connection,
+    held: &Held,
+    averages: &[LegPrice],
+    filled: i64,
+    lacking: i64,
+) -> Result<Vec<LegPrice>, JournalError> {
+    let legs: Vec<(i64, String)> = conn
+        .prepare(
+            "SELECT leg, instrument FROM journal_order_legs
+             WHERE client_order_id = ?1 ORDER BY leg",
+        )?
+        .query_map([&held.client_order_id], |r| Ok((r.get(0)?, r.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    let mut out = Vec::new();
+    for (leg, instrument) in legs {
+        let symbol = broker_symbol(&instrument_of(&instrument)?);
+        let Some(average) = averages.iter().find(|a| a.symbol == symbol) else {
+            continue;
+        };
+        let had: Vec<(Option<String>, i64)> = conn
+            .prepare(
+                "SELECT l.price, e.units FROM journal_lots l
+                    JOIN journal_executions e USING (execution_id)
+                 WHERE e.client_order_id = ?1 AND l.leg = ?2",
+            )?
+            .query_map(params![held.client_order_id, leg], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?
+            .collect::<Result<_, _>>()?;
+        let mut paid = Decimal::ZERO;
+        let mut known = true;
+        for (price, units) in had {
+            match price {
+                Some(p) => {
+                    let p = Decimal::from_str(&p).map_err(|_| corrupt("price", &p))?;
+                    paid += p * Decimal::from(units);
+                }
+                None => known = false,
+            }
+        }
+        if known {
+            let price = ((average.price * Decimal::from(filled) - paid) / Decimal::from(lacking))
+                .normalize();
+            out.push(LegPrice { symbol, price });
+        }
+    }
+    Ok(out)
+}
+
+/// Records one execution of `held` and its lots, one per order leg, each
+/// at its own price from `leg_prices`. A single-leg order's net `price` is
+/// its leg's. Returns whether it was new.
+#[allow(clippy::too_many_arguments)]
 fn record_execution(
     conn: &Connection,
     held: &Held,
     execution_id: &str,
     units: i64,
     price: Decimal,
+    leg_prices: &[LegPrice],
     at_ns: i64,
     source: &str,
 ) -> Result<bool, JournalError> {
@@ -1050,21 +1171,31 @@ fn record_execution(
             Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
         })?
         .collect::<Result<_, _>>()?;
+    let single = legs.len() == 1;
     for (leg, instrument, side, ratio) in legs {
         let sign = match side.as_str() {
             "buy" => 1,
             "sell" => -1,
             other => return Err(corrupt("side", other)),
         };
+        let symbol = broker_symbol(&instrument_of(&instrument)?);
+        let own = leg_prices
+            .iter()
+            .find(|l| l.symbol == symbol)
+            .map(|l| l.price)
+            // One leg: the order's price per unit is `ratio` of it.
+            .or_else(|| single.then(|| (price.abs() / Decimal::from(ratio)).normalize()));
         conn.execute(
-            "INSERT INTO journal_lots (execution_id, leg, instrument, quantity, strategy_id)
-             VALUES (?1, ?2, ?3, ?4, ?5)",
+            "INSERT INTO journal_lots
+                (execution_id, leg, instrument, quantity, strategy_id, price)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
             params![
                 execution_id,
                 leg,
                 instrument,
                 sign * ratio * units,
-                held.strategy
+                held.strategy,
+                own.map(|p| p.to_string()),
             ],
         )?;
     }
@@ -1115,19 +1246,20 @@ fn unpark(conn: &Connection, client_order_id: &str) -> Result<usize, JournalErro
         return Ok(0);
     };
     let broker_id = held.broker_id.clone().unwrap_or_default();
-    let parked: Vec<(String, i64, String, i64)> = conn
+    let parked: Vec<(String, i64, String, i64, Option<String>)> = conn
         .prepare(
-            "SELECT execution_id, units, price, at_ns FROM journal_parked
+            "SELECT execution_id, units, price, at_ns, leg_prices FROM journal_parked
              WHERE (?1 <> '' AND broker_id = ?1) OR client_order_id = ?2
              ORDER BY at_ns, execution_id",
         )?
         .query_map(params![broker_id, held.client_order_id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?))
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
         })?
         .collect::<Result<_, _>>()?;
-    for (id, units, price, at_ns) in &parked {
+    for (id, units, price, at_ns, legs) in &parked {
         let price = Decimal::from_str(price).map_err(|_| corrupt("price", price))?;
-        record_execution(conn, &held, id, *units, price, *at_ns, "stream")?;
+        let legs = leg_prices_of(legs.as_deref())?;
+        record_execution(conn, &held, id, *units, price, &legs, *at_ns, "stream")?;
         conn.execute("DELETE FROM journal_parked WHERE execution_id = ?1", [id])?;
     }
     if !parked.is_empty() {

@@ -16,7 +16,7 @@ use vega_app::ports::{
 };
 use vega_app::service::Analyzer;
 use vega_domain::{
-    ChainSnapshot, Environment, Leg, NaiveDate, OccSymbol, Quantity, Stat, Strategy, Symbol,
+    ChainSnapshot, Environment, Leg, NaiveDate, OccSymbol, Price, Quantity, Stat, Strategy, Symbol,
     TimeDelta, Timestamp, market_date,
 };
 
@@ -591,7 +591,8 @@ pub fn live_position<K, A>(
 pub const FRONT_EXPIRED: &str = "front_expired";
 
 /// Explicit legs on the live chain last loaded for `underlying`, entered at
-/// mid and priced on the chain's market model (M2-12). The distribution and
+/// mid, or at their own entry prices when they state them (M10-03), and
+/// priced on the chain's market model (M2-12). The distribution and
 /// grid take the first expiry's ATM vol from that model (M8-02), on that
 /// expiry's implied carry.
 fn resolve_live<K: Clock, A>(
@@ -601,6 +602,7 @@ fn resolve_live<K: Clock, A>(
     days: u32,
     model: ModelChoice,
 ) -> Result<Resolved, IpcError> {
+    let entry = live_entry(legs)?;
     let (underlying, strategy, chain) = live_position(shell, underlying, legs)?;
     let expiry = *strategy
         .expiries()
@@ -625,7 +627,7 @@ fn resolve_live<K: Clock, A>(
     Ok(Resolved {
         request: AnalysisRequest {
             strategy,
-            entry: Entry::Mid,
+            entry,
             market,
             stale_after: STALE_AFTER,
             evaluate_on: evaluate_on(chain.as_of(), days),
@@ -698,7 +700,28 @@ fn live_leg(chain: &ChainSnapshot, underlying: &Symbol, leg: &LegRequest) -> Res
             ))
         })?;
     let quantity = Quantity::new(leg.quantity).map_err(|e| invalid(format!("{symbol}: {e}")))?;
-    Ok(Leg::option(row.contract.clone(), quantity))
+    let built = Leg::option(row.contract.clone(), quantity);
+    Ok(match leg.entry.as_deref().map(str::trim) {
+        None => built,
+        Some(text) => built.with_entry(
+            Price::parse(text)
+                .map_err(|_| invalid(format!("{symbol}: `{text}` is not an entry price")))?,
+        ),
+    })
+}
+
+/// How live legs are entered: at their own entry prices when every leg
+/// states one (a held position, M10-03), at the chain's mids when none
+/// does. Some and not others is refused: a cost that is part paid and part
+/// quoted is neither.
+fn live_entry(legs: &[LegRequest]) -> Result<Entry, IpcError> {
+    match legs.iter().filter(|leg| leg.entry.is_some()).count() {
+        0 => Ok(Entry::Mid),
+        n if n == legs.len() => Ok(Entry::LegPrices),
+        _ => Err(invalid(
+            "some legs state an entry price and some do not: state every leg's, or none",
+        )),
+    }
 }
 
 /// Analyses the request's strategy and encodes the result as an analysis

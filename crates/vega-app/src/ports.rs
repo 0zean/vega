@@ -8,8 +8,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use vega_domain::{
-    Bar, ChainSnapshot, Decimal, Expiry, Money, NaiveDate, OrderState, ReviewedOrder, Split, Stat,
-    SubmittedOrder, Symbol, Timestamp,
+    Bar, ChainSnapshot, Decimal, Expiry, LegPrice, Money, NaiveDate, OrderState, ReviewedOrder,
+    Split, Stat, SubmittedOrder, Symbol, Timestamp,
 };
 
 use crate::analysis::Analysis;
@@ -216,6 +216,8 @@ pub struct OrderReport {
     pub average_price: Option<Decimal>,
     /// When it last filled, if the broker says.
     pub filled_at: Option<Timestamp>,
+    /// The average price each leg has filled at, where the broker says.
+    pub leg_prices: Vec<LegPrice>,
 }
 
 /// Where orders go. `submit` takes only a [`ReviewedOrder`]: an order that

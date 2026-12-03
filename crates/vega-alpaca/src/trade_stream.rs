@@ -30,7 +30,7 @@ use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use url::Url;
 use vega_app::secrets::Credentials;
-use vega_domain::{Decimal, Environment, Execution, OrderUpdate, Timestamp, TradeEvent};
+use vega_domain::{Decimal, Environment, Execution, LegPrice, OrderUpdate, Timestamp, TradeEvent};
 
 use crate::stream::{Connector, StreamConfig, StreamError, StreamStats};
 
@@ -299,9 +299,25 @@ pub fn order_update(data: &Value) -> Option<OrderUpdate> {
 /// the order and `price` the net per unit, and puts an execution on each
 /// entry of `legs` instead (the M7-07 probe's recordings). Those ids,
 /// joined, identify the fill.
+///
+/// Each leg's own price is kept (M10-03): a multi-leg fill's entries each
+/// carry their `symbol` and `price`, and a single-leg fill's price is its
+/// leg's. A leg entry without them leaves that leg's price unknown; the
+/// fill is still a fill.
 fn execution(data: &Value) -> Option<Execution> {
-    let id = match data.get("execution_id").and_then(Value::as_str) {
-        Some(id) => id.to_string(),
+    let price = decimal(data.get("price")?)?;
+    let leg_price = |symbol: Option<&Value>, price: Option<Decimal>| {
+        Some(LegPrice {
+            symbol: symbol?.as_str()?.to_string(),
+            price: price?,
+        })
+    };
+    let (id, legs) = match data.get("execution_id").and_then(Value::as_str) {
+        Some(id) => {
+            let symbol = data.get("order").and_then(|order| order.get("symbol"));
+            let legs = leg_price(symbol, Some(price.abs())).into_iter().collect();
+            (id.to_string(), legs)
+        }
         None => {
             let legs = data.get("legs")?.as_array()?;
             let ids: Option<Vec<&str>> = legs
@@ -309,14 +325,19 @@ fn execution(data: &Value) -> Option<Execution> {
                 .map(|leg| leg.get("execution_id")?.as_str())
                 .collect();
             let ids = ids.filter(|ids| !ids.is_empty())?;
-            ids.join("+")
+            let prices = legs
+                .iter()
+                .filter_map(|leg| leg_price(leg.get("symbol"), leg.get("price").and_then(decimal)))
+                .collect();
+            (ids.join("+"), prices)
         }
     };
     Some(Execution {
         id,
         qty: decimal(data.get("qty")?)?,
-        price: decimal(data.get("price")?)?,
+        price,
         at: Timestamp::from_str(data.get("timestamp")?.as_str()?).ok()?,
+        legs,
     })
 }
 

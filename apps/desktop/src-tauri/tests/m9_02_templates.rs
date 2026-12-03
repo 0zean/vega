@@ -211,6 +211,7 @@ fn m9_02_a_template_picked_on_a_live_chain_is_analysed_with_those_legs_at_mid() 
                     .map(|l| LegRequest {
                         symbol: l.symbol.clone(),
                         quantity: l.leg.quantity,
+                        entry: None,
                     })
                     .collect(),
             },

@@ -29,7 +29,13 @@ symbol: string,
 /**
  * Contracts, signed: negative is short.
  */
-quantity: number, };
+quantity: number, 
+/**
+ * What the leg was entered at, per share, as decimal text: a held
+ * position's. When every leg of a live strategy has one, it is
+ * analysed at that cost and not at the chain's mids.
+ */
+entry?: string, };
 
 /**
  * How surviving legs' vols move, and the IV band around them.
@@ -559,6 +565,12 @@ nonstandard: Array<NonstandardView>, };
 export type TradeRequest = { symbol: string, quantity: number, };
 
 /**
+ * An order on a position the journal holds, by its id in the Positions
+ * drawer.
+ */
+export type PositionTicket = { "kind": "close", strategy: number, } | { "kind": "roll", strategy: number, leg: string, to: string, };
+
+/**
  * Asks for an order ticket on `source`'s strategy, opening it.
  */
 export type TicketRequest = { source: AnalysisSource, 
@@ -572,7 +584,12 @@ limit: string | null,
  * the explorer suggests, instead of opening it. Legs that reduce what
  * is held close it.
  */
-trades: Array<TradeRequest> | null, };
+trades: Array<TradeRequest> | null, 
+/**
+ * An order on one of the journal's positions, instead of opening
+ * `source`'s strategy: its fills join that position.
+ */
+position?: PositionTicket, };
 
 /**
  * The most an order's position can lose, as the ticket states it.
@@ -745,6 +762,85 @@ export type OpenOrdersView = { orders: Array<OpenOrderView>, journalProblem: str
  * ones. When it moves, the account's balances have changed.
  */
 fills: number, };
+
+/**
+ * One open leg of a position, at its mark.
+ */
+export type PositionLegView = { 
+/**
+ * The OCC symbol, or the stock's.
+ */
+symbol: string, leg: LegView, 
+/**
+ * The average price it was entered at, per share, as decimal text;
+ * null when a fill's price for this leg is not known.
+ */
+entry: string | null, 
+/**
+ * What it cost to open, negative for a credit.
+ */
+cost: string | null, 
+/**
+ * The mid of a fresh two-sided quote; null without one.
+ */
+mark: string | null, 
+/**
+ * Why there is no mark, as a code such as `quote_one_sided`.
+ */
+markProblem: string | null, unrealised: string | null, };
+
+/**
+ * One of the journal's strategies with its profit and loss. Amounts are
+ * decimal text, in dollars.
+ */
+export type PositionView = { id: number, underlying: string, 
+/**
+ * `order` (the fills of one multi-leg order) or `manual` (grouped by
+ * hand).
+ */
+origin: string, 
+/**
+ * False once every leg nets to zero.
+ */
+open: boolean, legs: Array<PositionLegView>, 
+/**
+ * Net cost of what is open; null with `problem`.
+ */
+cost: string | null, realised: string | null, 
+/**
+ * The legs that have a mark, summed.
+ */
+unrealised: string | null, 
+/**
+ * Legs left out of `unrealised` for want of a mark: with any, it is
+ * not the position's.
+ */
+missing: Array<string>, 
+/**
+ * Why cost and P&L are not known: `no_fill_price` when a fill's price
+ * for some leg was never reported.
+ */
+problem: string | null, 
+/**
+ * When the marks' quotes were fetched, as `HH:MM:SS ET`; null when no
+ * chain is loaded for the underlying.
+ */
+marksAsOf: string | null, };
+
+/**
+ * One leg's share of one fill that belongs to no strategy.
+ */
+export type LotView = { id: number, underlying: string, symbol: string, 
+/**
+ * Contracts or shares, negative when sold.
+ */
+quantity: number, price: string | null, };
+
+/**
+ * The Positions drawer: every strategy the journal holds, and the fills
+ * that belong to none.
+ */
+export type PositionsView = { positions: Array<PositionView>, ungrouped: Array<LotView>, journalProblem: string | null, };
 
 /**
  * Asks for the hedge strip and explorer for `source`'s strategy.
@@ -984,4 +1080,6 @@ export const COMMANDS = {
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
   statistics: "statistics",
+  positions: "positions",
+  groupLots: "group_lots",
 } as const;
