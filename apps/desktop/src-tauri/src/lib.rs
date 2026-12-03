@@ -6,6 +6,7 @@
 //! only adapt types.
 
 pub mod archive;
+pub mod bars;
 pub mod bindings;
 pub mod codegen;
 pub mod commands;
@@ -265,6 +266,21 @@ fn start_archive(app: tauri::AppHandle) {
         eprintln!("vega: the snapshot archive was already open");
         return;
     }
+    // The bar cache shares the archive's file too. Without it every
+    // underlying's bars are fetched again each day.
+    let cache = app
+        .path()
+        .app_data_dir()
+        .map_err(|e| e.to_string())
+        .and_then(|dir| bars::BarCache::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string()));
+    match cache {
+        Ok(cache) => {
+            if app.state::<AppShell>().attach_bar_cache(cache).is_err() {
+                eprintln!("vega: the bar cache was already open");
+            }
+        }
+        Err(e) => eprintln!("vega: the bar cache could not be opened: {e}"),
+    }
     // The journal shares the archive's file.
     let journal = app
         .path()
@@ -329,6 +345,14 @@ pub fn run() {
         .clone()
         .and_then(|keys| connect_account(environment, keys));
     let shell = Shell::with_account(SystemClock, environment, account);
+    // Daily bars and splits come over a connection of their own: a few
+    // requests per underlying per day, beside the account's.
+    if let Some(history) = keys
+        .clone()
+        .and_then(|keys| connect_account(environment, keys))
+    {
+        shell.attach_history(history);
+    }
     tauri::Builder::default()
         .manage(shell)
         .setup(move |app| {

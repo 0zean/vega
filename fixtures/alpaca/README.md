@@ -26,6 +26,12 @@ and the same tests then run against those.
   spelled out, so the M1-10 secret scan does not read them as account
   numbers), and the
   dates are illustrative, not UVXY's actual split history.
+- `bars_page_1.json` and `bars_page_2.json` (plan unit M10-02): two linked
+  pages of `GET /v2/stocks/UVXY/bars` at `timeframe=1Day`, from the
+  documented schema. Five days as traded around the reverse split in
+  `corporate_actions.json`: closes near 2 before 2024-04-11 and near 21 from
+  it, the prices of M3-04's first check. Each bar is stamped midnight in New
+  York as a UTC time. No probe has recorded real ones; M10-07 does.
 - `chain_snapshots.json`, `chain_contracts.json` and `stock_snapshot.json`
   (plan unit M1-07): one consistent UVXY chain. It has two expiries and
   strikes 20, 25 and 30, calls and puts, plus an adjusted `UVXY1` call that

@@ -4,6 +4,7 @@
 
 pub mod analysis;
 pub mod chain;
+pub mod history;
 pub mod market;
 pub mod ports;
 pub mod prompts;

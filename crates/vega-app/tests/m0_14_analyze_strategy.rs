@@ -52,7 +52,7 @@ fn request(strategy: Strategy, entry: Entry) -> AnalysisRequest {
         evaluate_on: None,
         model: ModelChoice::default(),
         market_model: None,
-        history: None,
+        history: vega_domain::Stat::unavailable(vega_app::analysis::NO_HISTORY),
     }
 }
 

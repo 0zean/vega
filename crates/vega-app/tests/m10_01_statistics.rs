@@ -39,7 +39,7 @@ fn on_test(strategy: Strategy, cost: f64) -> AnalysisRequest {
         evaluate_on: None,
         model: ModelChoice::default(),
         market_model: None,
-        history: None,
+        history: vega_domain::Stat::unavailable(vega_app::analysis::NO_HISTORY),
     }
 }
 
@@ -323,7 +323,7 @@ fn m10_01_l1_and_l2_reweight_the_same_paths() {
     // reweighting, still usable, and its POP is the analysis's own L2
     // figure to within the noise.
     let mut request = under(on_test(f1(), -150.0), Distribution::L2);
-    request.history = Some(history(0.26, 2_000));
+    request.history = vega_domain::Stat::Value(history(0.26, 2_000));
     let l2 = statistics(request.clone(), &chain);
     assert!(
         l2.effective_sample < 0.95 * PATHS as f64,
@@ -355,7 +355,7 @@ fn m10_01_a_small_effective_sample_withholds_the_weighted_figures() {
     // weight.
     let chain = test_chain().snapshot;
     let mut request = under(on_test(f1(), -150.0), Distribution::L2);
-    request.history = Some(history(0.80, 2_000));
+    request.history = vega_domain::Stat::Value(history(0.80, 2_000));
     let stats = statistics(request, &chain);
     eprintln!("m10_01: effective sample {:.0}", stats.effective_sample);
     assert!(stats.effective_sample < 0.1 * PATHS as f64);

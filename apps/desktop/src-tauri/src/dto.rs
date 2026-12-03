@@ -564,7 +564,10 @@ pub struct ModelPopView {
     pub label: String,
     /// Null when the model is unavailable here.
     pub pop: Option<f64>,
-    /// Why it is unavailable: `no_surface` or `no_history`.
+    /// Why it is unavailable: `no_surface` for L1; for L2 `no_history`
+    /// (no bars), `history_unusable` (bars the filter cannot use) or
+    /// `history_failed` (the bars could not be fetched; asked again at the
+    /// next analysis).
     pub reason: Option<String>,
 }
 
@@ -592,7 +595,8 @@ pub struct ScoreRowView {
 pub struct ScoreboardView {
     /// Trading days between a forecast and its outcome.
     pub horizon_days: u32,
-    /// Where the scored prices came from, e.g. "synthetic history".
+    /// Where the scored prices came from: "synthetic history" for a
+    /// fixture, or the live underlying's own closes and their first day.
     pub source: String,
     pub rows: Vec<ScoreRowView>,
 }

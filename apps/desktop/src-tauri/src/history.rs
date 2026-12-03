@@ -1,12 +1,20 @@
-//! Price history for the offline fixtures, and the scoreboard over it.
+//! Price history, and the scoreboard over it.
 //!
-//! The fixtures' chains are synthetic, and so is their history: about ten
-//! years of weekday closes ending on the chain's date at its spot, whose
-//! daily variance follows a HAR process with the fixture's vol as its
-//! long-run level and skewed shocks. It gives L2 something to be built
-//! from and the scoreboard something to score, and is labelled synthetic
-//! wherever it shows. A live underlying has neither until bars arrive
-//! through the `History` port.
+//! **Fixtures.** The fixtures' chains are synthetic, and so is their
+//! history: about ten years of weekday closes ending on the chain's date
+//! at its spot, whose daily variance follows a HAR process with the
+//! fixture's vol as its long-run level and skewed shocks. It gives L2
+//! something to be built from and the scoreboard something to score, and
+//! is labelled synthetic wherever it shows.
+//!
+//! **Live underlyings** (plan unit M10-02). Daily bars and splits come
+//! through the `History` port, are kept as traded in the bar cache
+//! (`crate::bars`), and are adjusted and filtered by
+//! `vega_app::history::price_history`. The history of an underlying is its
+//! closes before the chain's own date, so no day in it is still trading.
+//! It is fetched once per underlying per day: the first analysis of the
+//! day asks for the days since the cache's last, and the rest read what
+//! the shell holds.
 //!
 //! **The scoreboard** scores each model's 21-trading-day forecasts on the
 //! history (M3-12), at non-overlapping origins after a year of warm-up.
@@ -14,20 +22,31 @@
 //! and log score per unit of relative price, so years when the price was
 //! high do not outweigh the rest:
 //!
-//! - L0: the lognormal at the fixture's vol, on the forward at its rate.
+//! - L0: the lognormal at one vol, on the forward at one rate: the
+//!   fixture's own, or for a live underlying the vol the analysis is drawn
+//!   with today and the rate table's rate with no carry. Today's vol at
+//!   every past origin is not what L0 would have said then; it is what the
+//!   fixtures' boards do, and M11 is where the boards compare like with
+//!   like.
 //! - L1: the market-implied density of the fixture's flat surface, which
 //!   is that same lognormal; implied vols exist only from February 2024, so
-//!   it is scored only from there, as a real implied model would be.
+//!   it is scored only from there, as a real implied model would be. A
+//!   live underlying has no past surfaces to score, so no L1 row.
 //! - L2: refitted at every origin on the returns before it, then simulated.
 
 use std::collections::HashMap;
+use std::future::Future;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
 use vega_analytics::distribution::{Lognormal, TerminalDistribution};
 use vega_analytics::historical::{FilteredHistory, HistoricalModel, TRADING_DAYS};
 use vega_analytics::scoring::{ModelRecord, score_model};
 use vega_app::analysis::Distribution;
-use vega_domain::{NaiveDate, TimeDelta, market_date};
+pub use vega_app::history::PriceHistory;
+use vega_app::history::{Fetched, fetch};
+use vega_app::ports::{History, PortError};
+use vega_domain::{NaiveDate, Stat, Symbol, TimeDelta, market_date};
 use vega_quant::har::{Har, MONTH};
 use vega_quant::paths::Normals;
 
@@ -47,15 +66,73 @@ pub fn implied_history_start() -> NaiveDate {
     NaiveDate::from_ymd_opt(2024, 2, 1).expect("a valid date")
 }
 
-/// A fixture's made-up daily history.
+/// Reason code: the bars could not be fetched or read. The next analysis
+/// asks again.
+pub const HISTORY_FAILED: &str = "history_failed";
+
+/// A history source the shell can hold without naming its type.
+pub trait BarSource: Send + Sync {
+    /// `symbol`'s bars from `from` to `to` and all its splits, as
+    /// `vega_app::history::fetch` asks for them.
+    fn fetch<'a>(
+        &'a self,
+        symbol: &'a Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Pin<Box<dyn Future<Output = Result<Fetched, PortError>> + Send + 'a>>;
+}
+
+impl<H: History + Send + Sync> BarSource for H {
+    fn fetch<'a>(
+        &'a self,
+        symbol: &'a Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Pin<Box<dyn Future<Output = Result<Fetched, PortError>> + Send + 'a>> {
+        Box::pin(fetch(self, symbol, from, to))
+    }
+}
+
+/// A live underlying's history as the shell holds it for one day.
 #[derive(Debug, Clone)]
-pub struct SyntheticHistory {
-    /// Weekdays, ascending; the last is the chain's date.
-    pub dates: Vec<NaiveDate>,
-    pub closes: Vec<f64>,
-    /// ln(close[i + 1] / close[i]).
-    pub returns: Vec<f64>,
-    pub filtered: Arc<FilteredHistory>,
+pub struct LiveHistory {
+    /// The chain date it was built for: its closes are the days before.
+    pub day: NaiveDate,
+    pub prices: Stat<Arc<PriceHistory>>,
+    /// L2's place on the scoreboard, scored the first time it is asked for.
+    l2: Arc<OnceLock<ScoreRow>>,
+}
+
+impl LiveHistory {
+    pub fn new(day: NaiveDate, prices: Stat<Arc<PriceHistory>>) -> Self {
+        Self {
+            day,
+            prices,
+            l2: Arc::default(),
+        }
+    }
+
+    /// Whether it stands for a fetch that failed, to be tried again.
+    pub fn failed(&self) -> bool {
+        self.prices
+            .reason()
+            .is_some_and(|r| r.code() == HISTORY_FAILED)
+    }
+
+    /// The scoreboard on these closes: L0 at `vol` and L2, both on the
+    /// forward at `rate`, best CRPS first. `None` without a history, or
+    /// with one too short to hold a scored origin.
+    pub fn scoreboard(&self, vol: f64, rate: f64) -> Option<Vec<ScoreRow>> {
+        let prices = self.prices.value()?;
+        let l2 = self
+            .l2
+            .get_or_init(|| score_one(Distribution::L2, prices, vol, rate))
+            .clone();
+        let rows = vec![score_one(Distribution::L0, prices, vol, rate), l2];
+        rows.iter()
+            .all(|row| !row.record.scores.is_empty())
+            .then(|| ranked(rows))
+    }
 }
 
 /// `days` weekdays ending on `last`.
@@ -80,7 +157,7 @@ fn weekdays(last: NaiveDate, days: usize) -> Vec<NaiveDate> {
 /// history that happens to end in a storm or a lull would make the
 /// fixture's L2 show that accident instead of the model's shape; on a live
 /// underlying, whatever the last month was is the point.
-fn synthesise(fixture: &Fixture) -> SyntheticHistory {
+fn synthesise(fixture: &Fixture) -> PriceHistory {
     let vol = fixture.market.vol;
     let long_run = vol * vol / TRADING_DAYS;
     let base = fixture
@@ -122,7 +199,7 @@ fn simulate_returns(fixture: &Fixture, seed: u64) -> Vec<f64> {
     returns.split_off(500)
 }
 
-fn history_of(fixture: &Fixture, returns: Vec<f64>) -> SyntheticHistory {
+fn history_of(fixture: &Fixture, returns: Vec<f64>) -> PriceHistory {
     // Closes backwards from the chain's spot.
     let mut closes = vec![fixture.chain.spot().as_f64(); HISTORY_DAYS];
     for i in (0..HISTORY_DAYS - 1).rev() {
@@ -130,7 +207,7 @@ fn history_of(fixture: &Fixture, returns: Vec<f64>) -> SyntheticHistory {
     }
     let filtered =
         FilteredHistory::from_returns(&returns).expect("a synthetic HAR history filters cleanly");
-    SyntheticHistory {
+    PriceHistory {
         dates: weekdays(market_date(fixture.chain.as_of()), HISTORY_DAYS),
         closes,
         returns,
@@ -163,8 +240,8 @@ fn cached<T: Clone>(
 }
 
 /// `fixture`'s synthetic history.
-pub fn synthetic(fixture: &Fixture) -> Arc<SyntheticHistory> {
-    static CACHE: Cache<Arc<SyntheticHistory>> = OnceLock::new();
+pub fn synthetic(fixture: &Fixture) -> Arc<PriceHistory> {
+    static CACHE: Cache<Arc<PriceHistory>> = OnceLock::new();
     cached(&CACHE, fixture, |f| Arc::new(synthesise(f)))
 }
 
@@ -197,53 +274,62 @@ fn relative(mut record: ModelRecord, closes: &[f64]) -> ModelRecord {
 
 fn score(fixture: &Fixture) -> Vec<ScoreRow> {
     let history = synthetic(fixture);
-    let SyntheticHistory {
+    let vol = fixture.market.vol;
+    let rate = fixture.market.rate - fixture.market.carry_yield;
+    ranked(
+        Distribution::ALL
+            .iter()
+            .map(|&distribution| score_one(distribution, &history, vol, rate))
+            .collect(),
+    )
+}
+
+/// Best CRPS first.
+fn ranked(mut rows: Vec<ScoreRow>) -> Vec<ScoreRow> {
+    rows.sort_by(|a, b| a.record.crps().value.total_cmp(&b.record.crps().value));
+    rows
+}
+
+/// One model's forecasts scored on `history`: the lognormal models at
+/// `vol`, every model on the forward at `rate`.
+fn score_one(distribution: Distribution, history: &PriceHistory, vol: f64, rate: f64) -> ScoreRow {
+    let PriceHistory {
         dates,
         closes,
         returns,
         ..
-    } = history.as_ref();
-    let vol = fixture.market.vol;
-    let rate = fixture.market.rate - fixture.market.carry_yield;
+    } = history;
     let years = SCORE_HORIZON as f64 / TRADING_DAYS;
     let lognormal = |t: usize| -> Option<Box<dyn TerminalDistribution>> {
         let forward = closes[t] * (rate * years).exp();
         Some(Box::new(Lognormal::new(forward, vol, years).ok()?))
     };
     let start = implied_history_start();
-    let mut rows: Vec<ScoreRow> = Distribution::ALL
-        .iter()
-        .map(|&distribution| {
-            let record = match distribution {
-                Distribution::L0 => score_model("L0", closes, SCORE_HORIZON, |t| {
-                    (t >= WARM_UP).then(|| lognormal(t)).flatten()
-                }),
-                Distribution::L1 => score_model("L1", closes, SCORE_HORIZON, |t| {
-                    (t >= WARM_UP && dates[t] >= start)
-                        .then(|| lognormal(t))
-                        .flatten()
-                }),
-                Distribution::L2 => score_model("L2", closes, SCORE_HORIZON, |t| {
-                    if t < WARM_UP {
-                        return None;
-                    }
-                    let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
-                    let model =
-                        HistoricalModel::from_history(&fitted, closes[t], rate, SCORE_HORIZON)
-                            .ok()?;
-                    let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
-                    Some(Box::new(forecast) as Box<dyn TerminalDistribution>)
-                }),
-            };
-            let record = relative(record, closes);
-            let scored_from = record.scores.first().map(|s| dates[s.origin]);
-            ScoreRow {
-                distribution,
-                record,
-                scored_from,
+    let record = match distribution {
+        Distribution::L0 => score_model("L0", closes, SCORE_HORIZON, |t| {
+            (t >= WARM_UP).then(|| lognormal(t)).flatten()
+        }),
+        Distribution::L1 => score_model("L1", closes, SCORE_HORIZON, |t| {
+            (t >= WARM_UP && dates[t] >= start)
+                .then(|| lognormal(t))
+                .flatten()
+        }),
+        Distribution::L2 => score_model("L2", closes, SCORE_HORIZON, |t| {
+            if t < WARM_UP {
+                return None;
             }
-        })
-        .collect();
-    rows.sort_by(|a, b| a.record.crps().value.total_cmp(&b.record.crps().value));
-    rows
+            let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
+            let model =
+                HistoricalModel::from_history(&fitted, closes[t], rate, SCORE_HORIZON).ok()?;
+            let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
+            Some(Box::new(forecast) as Box<dyn TerminalDistribution>)
+        }),
+    };
+    let record = relative(record, closes);
+    let scored_from = record.scores.first().map(|s| dates[s.origin]);
+    ScoreRow {
+        distribution,
+        record,
+        scored_from,
+    }
 }

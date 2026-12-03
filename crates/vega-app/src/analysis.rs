@@ -70,8 +70,9 @@ pub struct AnalysisRequest {
     /// and carry value everything with Black-76.
     pub market_model: Option<Arc<MarketModel>>,
     /// The underlying's daily returns run through the HAR filter: what L2
-    /// is built from. Without it L2 is unavailable.
-    pub history: Option<Arc<FilteredHistory>>,
+    /// is built from. Without it L2 is unavailable, for the reason given:
+    /// [`NO_HISTORY`] or [`HISTORY_UNUSABLE`].
+    pub history: Stat<Arc<FilteredHistory>>,
 }
 
 /// The default IV band: 15 vol points either side.
@@ -126,6 +127,10 @@ impl Distribution {
 pub const NO_SURFACE: &str = "no_surface";
 /// Reason code: no price history, so L2 is unavailable.
 pub const NO_HISTORY: &str = "no_history";
+/// Reason code: there is a price history, but L2 cannot be built from it:
+/// too short for the filter, a close that is not a price, or a model that
+/// does not come out of it at this horizon.
+pub const HISTORY_UNUSABLE: &str = "history_unusable";
 /// How a refusal begins when the first expiry's close has passed: there
 /// is no time left to analyse over.
 pub const FRONT_EXPIRED: &str = "front_expired";
@@ -370,24 +375,39 @@ pub(crate) fn implied<'a>(
         .and_then(|s| MarketImplied::new(s, frame.forward, frame.years).ok())
 }
 
-/// L2 at the horizon, when the request carries the underlying's history.
-pub(crate) fn historical(request: &AnalysisRequest, frame: &Frame) -> Option<Historical> {
+/// L2 at the horizon, when the request carries the underlying's history;
+/// otherwise why not.
+pub(crate) fn historical(request: &AnalysisRequest, frame: &Frame) -> Stat<Historical> {
     let MarketParams {
         rate, carry_yield, ..
     } = request.market;
-    request.history.as_ref().and_then(|history| {
-        let days = trading_days(frame.first.days_from(frame.today));
-        HistoricalModel::from_history(history, frame.spot, rate - carry_yield, days)
-            .and_then(|m| m.distribution(L2_SEED, L2_PATHS))
-            .ok()
-    })
+    let history = match &request.history {
+        Stat::Value(history) => history,
+        Stat::Unavailable(reason) => return Stat::Unavailable(reason.clone()),
+    };
+    let days = trading_days(frame.first.days_from(frame.today));
+    match HistoricalModel::from_history(history, frame.spot, rate - carry_yield, days)
+        .and_then(|m| m.distribution(L2_SEED, L2_PATHS))
+    {
+        Ok(l2) => Stat::Value(l2),
+        Err(_) => Stat::unavailable(HISTORY_UNUSABLE),
+    }
 }
 
-/// The refusal for a chosen distribution that cannot be built here.
-pub(crate) fn no_model(chosen: Distribution) -> AppError {
-    invalid(match chosen {
-        Distribution::L2 => "L2 needs the underlying's price history, and there is none",
-        _ => "L1 needs a vol surface, and none could be fitted to this chain",
+/// The refusal for a chosen distribution that cannot be built here, for
+/// `reason`.
+pub(crate) fn no_model(chosen: Distribution, reason: &str) -> AppError {
+    invalid(match (chosen, reason) {
+        (Distribution::L2, NO_HISTORY) => {
+            "L2 needs the underlying's price history, and there is none".to_string()
+        }
+        (Distribution::L2, HISTORY_UNUSABLE) => {
+            "L2 cannot be built from this underlying's price history".to_string()
+        }
+        (Distribution::L2, other) => {
+            format!("L2 needs the underlying's price history, and it could not be had ({other})")
+        }
+        _ => "L1 needs a vol surface, and none could be fitted to this chain".to_string(),
     })
 }
 
@@ -428,16 +448,21 @@ pub fn analyze(
         ),
         (
             Distribution::L2,
-            l2.as_ref().map(|d| d as &dyn TerminalDistribution),
+            l2.value().map(|d| d as &dyn TerminalDistribution),
         ),
     ];
+    let l2_reason = l2.reason().map_or(NO_HISTORY, |r| r.code()).to_string();
+    let why_not = |d: Distribution| match d {
+        Distribution::L2 => l2_reason.as_str(),
+        _ => NO_SURFACE,
+    };
     let chosen = request.model.distribution;
     let Some(chosen_index) = models
         .iter()
         .filter(|(_, m)| m.is_some())
         .position(|(d, _)| *d == chosen)
     else {
-        return Err(no_model(chosen));
+        return Err(no_model(chosen, why_not(chosen)));
     };
     let available: Vec<&dyn TerminalDistribution> = models.iter().filter_map(|(_, m)| *m).collect();
     let distribution = available[chosen_index];
@@ -547,10 +572,7 @@ pub fn analyze(
                     distribution: *d,
                     pop: match m {
                         Some(_) => Stat::Value(*pops.next().expect("one POP per model")),
-                        None => Stat::unavailable(match d {
-                            Distribution::L2 => NO_HISTORY,
-                            _ => NO_SURFACE,
-                        }),
+                        None => Stat::unavailable(why_not(*d)),
                     },
                 })
                 .collect()

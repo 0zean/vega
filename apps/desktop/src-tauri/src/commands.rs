@@ -10,8 +10,9 @@ use vega_analytics::market::MarketModel;
 
 use vega_app::analysis::{AnalysisRequest, Entry, MarketParams, ModelChoice};
 use vega_app::chain::{ChainListing, LiveChains, Series};
+use vega_app::history::{Fetched, history_start, price_history};
 use vega_app::ports::{
-    AccountSource, AnalysisSink, Balances, Clock, LiveChainSource, PortError, PositionLeg,
+    AccountSource, AnalysisSink, Balances, Clock, History, LiveChainSource, PortError, PositionLeg,
 };
 use vega_app::service::Analyzer;
 use vega_domain::{
@@ -19,13 +20,14 @@ use vega_domain::{
     TimeDelta, Timestamp, market_date,
 };
 
+use crate::bars::BarCache;
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
     ChainView, FixtureView, IpcError, IvStandingView, LegRequest, RatesView, ScoreboardView,
     StatisticsRequest, StatisticsView,
 };
 use crate::fixtures::Fixtures;
-use crate::history;
+use crate::history::{self, BarSource, HISTORY_FAILED, LiveHistory};
 use crate::journal::Journal;
 use crate::payload;
 use crate::rates::RateTable;
@@ -118,6 +120,13 @@ pub struct Shell<K, A = NoAccount> {
     journal: OnceLock<Mutex<Journal>>,
     /// The risk-free rate table: yours once read, the built-in one until.
     rates: OnceLock<RateTable>,
+    /// Where daily bars and splits come from. Without one a live
+    /// underlying has no history.
+    history_source: OnceLock<Box<dyn BarSource>>,
+    /// The bars fetched so far, once opened, beside the archive.
+    bar_cache: OnceLock<Mutex<BarCache>>,
+    /// Each live underlying's history, for the chain date it was built on.
+    histories: Mutex<HashMap<Symbol, LiveHistory>>,
 }
 
 impl<K: Clock> Shell<K> {
@@ -170,6 +179,97 @@ impl<K, A> Shell<K, A> {
     pub fn journal(&self) -> Option<&Mutex<Journal>> {
         self.journal.get()
     }
+
+    /// Gives the shell its source of daily bars and splits. Only the
+    /// first one is kept; the answer is whether this was it.
+    pub fn attach_history(&self, source: impl History + Send + Sync + 'static) -> bool {
+        self.history_source.set(Box::new(source)).is_ok()
+    }
+
+    /// Gives the shell its bar cache. Only the first one is kept.
+    pub fn attach_bar_cache(&self, cache: BarCache) -> Result<(), BarCache> {
+        self.bar_cache
+            .set(Mutex::new(cache))
+            .map_err(|m| m.into_inner().unwrap_or_else(|p| p.into_inner()))
+    }
+
+    /// `underlying`'s history as held for a chain dated `day`, if it has
+    /// been loaded for that day.
+    pub fn history_on(&self, underlying: &Symbol, day: NaiveDate) -> Option<LiveHistory> {
+        self.histories
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .get(underlying)
+            .filter(|held| held.day == day)
+            .cloned()
+    }
+
+    /// Everything known of `underlying`'s bars before `day`: read from the
+    /// cache when it is already asked up to the day before, and otherwise
+    /// fetched from the cache's last day on and added to it.
+    async fn bars_before(&self, underlying: &Symbol, day: NaiveDate) -> Result<Fetched, String> {
+        let Some(source) = self.history_source.get() else {
+            return Ok(Fetched::default());
+        };
+        let to = day - TimeDelta::days(1);
+        let cache = |f: &mut dyn FnMut(&mut BarCache) -> Result<Option<Fetched>, String>| match self
+            .bar_cache
+            .get()
+        {
+            Some(cache) => f(&mut cache.lock().unwrap_or_else(|p| p.into_inner())),
+            None => Ok(None),
+        };
+        let mut through = None;
+        let held = cache(&mut |cache| {
+            through = cache.through(underlying).map_err(|e| e.to_string())?;
+            match through {
+                Some(day) if day >= to => cache.read(underlying).map(Some),
+                _ => Ok(None),
+            }
+            .map_err(|e| e.to_string())
+        })?;
+        if let Some(held) = held {
+            return Ok(held);
+        }
+        let from = through.map_or_else(history_start, |day| day + TimeDelta::days(1));
+        let fetched = source
+            .fetch(underlying, from, to)
+            .await
+            .map_err(|e| e.message)?;
+        let all = cache(&mut |cache| {
+            cache
+                .store(underlying, &fetched, to)
+                .and_then(|()| cache.read(underlying))
+                .map(Some)
+                .map_err(|e| e.to_string())
+        })?;
+        // With no cache nothing was held, so what was fetched is all there is.
+        Ok(all.unwrap_or(fetched))
+    }
+
+    /// `underlying`'s history for a chain dated `day`: its closes before
+    /// that day, adjusted and filtered. Built once per underlying per day;
+    /// a fetch that fails is said so and tried again at the next call.
+    pub async fn load_history(&self, underlying: &Symbol, day: NaiveDate) -> LiveHistory {
+        if let Some(held) = self.history_on(underlying, day)
+            && !held.failed()
+        {
+            return held;
+        }
+        let prices = match self.bars_before(underlying, day).await {
+            Ok(fetched) => price_history(underlying, fetched.bars, &fetched.splits).map(Arc::new),
+            Err(message) => {
+                eprintln!("vega: {underlying}'s price history could not be had: {message}");
+                Stat::unavailable(HISTORY_FAILED)
+            }
+        };
+        let history = LiveHistory::new(day, prices);
+        self.histories
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .insert(underlying.clone(), history.clone());
+        history
+    }
 }
 
 impl<K: Clock, A> Shell<K, A> {
@@ -187,6 +287,9 @@ impl<K: Clock, A> Shell<K, A> {
             trading: Trading::new(&clock_now),
             journal: OnceLock::new(),
             rates: OnceLock::new(),
+            history_source: OnceLock::new(),
+            bar_cache: OnceLock::new(),
+            histories: Mutex::new(HashMap::new()),
         }
     }
 
@@ -442,7 +545,7 @@ fn resolve_fixture<K: Clock, A>(
             evaluate_on: evaluate_on(fixture.chain.as_of(), days),
             model,
             market_model: None,
-            history: Some(history::synthetic(fixture).filtered.clone()),
+            history: Stat::Value(history::synthetic(fixture).filtered.clone()),
         },
         live_chain: None,
     })
@@ -514,6 +617,11 @@ fn resolve_live<K: Clock, A>(
     }
     let model_of_chain = shell.market_model(&underlying, &chain)?;
     let market = live_market(shell, &underlying, &chain, expiry)?;
+    // The history the last analysis of this chain's day loaded, if any.
+    let history = match shell.history_on(&underlying, market_date(chain.as_of())) {
+        Some(held) => held.prices.map(|prices| prices.filtered.clone()),
+        None => Stat::unavailable(vega_app::analysis::NO_HISTORY),
+    };
     Ok(Resolved {
         request: AnalysisRequest {
             strategy,
@@ -523,7 +631,7 @@ fn resolve_live<K: Clock, A>(
             evaluate_on: evaluate_on(chain.as_of(), days),
             model,
             market_model: Some(model_of_chain),
-            history: None,
+            history,
         },
         live_chain: Some(chain),
     })
@@ -599,6 +707,22 @@ pub async fn analyze<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &AnalyzeRequest,
 ) -> Result<Vec<u8>, IpcError> {
+    // A live underlying's history is loaded first, so the analysis has L2.
+    let live_history = match &request.source {
+        AnalysisSource::Live { underlying, .. } => match Symbol::parse(underlying.trim()) {
+            Ok(underlying) => match shell.live.latest(&underlying) {
+                Some(chain) => Some((
+                    shell
+                        .load_history(&underlying, market_date(chain.as_of()))
+                        .await,
+                    underlying,
+                )),
+                None => None,
+            },
+            Err(_) => None,
+        },
+        AnalysisSource::Fixture { .. } => None,
+    };
     let resolved = resolve(shell, request)?;
     let analysis = match &resolved.live_chain {
         None => shell.analyzer.analyze_strategy(&resolved.request).await?,
@@ -620,6 +744,21 @@ pub async fn analyze<K: Clock, A>(
             &history::scoreboard(fixture),
             history::SCORE_HORIZON,
             "synthetic history",
+        ));
+    }
+    if let Some((history, underlying)) = &live_history
+        && let Some(prices) = history.prices.value()
+        && let Some(rows) =
+            history.scoreboard(resolved.request.market.vol, shell.rates().baseline().rate)
+    {
+        let first = prices.dates.first().map(ToString::to_string);
+        view.scoreboard = Some(ScoreboardView::of(
+            &rows,
+            history::SCORE_HORIZON,
+            &format!(
+                "{underlying}'s daily closes from {}, split-adjusted",
+                first.unwrap_or_default()
+            ),
         ));
     }
     let mut curves: Vec<&[f64]> = vec![

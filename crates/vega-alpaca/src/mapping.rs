@@ -16,8 +16,8 @@ use vega_app::chain::{ChainListing, ListedEntry};
 use vega_app::ports::{AssetRecord, Balances, HeldInstrument, NOT_REPORTED, PositionLeg};
 use vega_app::reconcile::{Activity, ActivityKind};
 use vega_domain::{
-    Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate, OccSymbol,
-    Price, Quote, Right, Split, Stat, Strike, Symbol, Timestamp,
+    Bar, Contract, Decimal, Deliverable, ExerciseStyle, Expiry, Money, Multiplier, NaiveDate,
+    OccSymbol, Price, Quote, Right, Split, Stat, Strike, Symbol, Timestamp, market_date,
 };
 
 use crate::dto;
@@ -334,6 +334,42 @@ pub fn stock_snapshot(json: &str) -> Result<UnderlyingTrade, MappingError> {
         )
     })?;
     Ok(UnderlyingTrade { price, at })
+}
+
+/// Maps a page of `GET /v2/stocks/{symbol}/bars` at `timeframe=1Day` to
+/// daily bars, in the order sent. A bar's day is its timestamp's date in
+/// New York: Alpaca stamps a daily bar with midnight there, which is 04:00
+/// or 05:00 UTC. A page with no bars is an empty page.
+pub fn daily_bars_page(json: &str) -> Result<Page<Bar>, MappingError> {
+    let page: dto::BarsPage = decode(json)?;
+    let mut items = Vec::new();
+    for (i, record) in page.bars.unwrap_or_default().into_iter().enumerate() {
+        let path = |field: &str| format!("bars[{i}].{field}");
+        let time = required(record.t, || path("t"))?;
+        let at = Timestamp::from_str(&time).map_err(|_| {
+            MappingError::invalid(path("t"), format!("`{time}` is not an RFC 3339 time"))
+        })?;
+        let price = |value: Option<Decimal>, field: &str| {
+            let value = required(value, || path(field))?;
+            Price::new(value)
+                .map_err(|_| MappingError::invalid(path(field), format!("{value} is negative")))
+        };
+        let bar = Bar::new(
+            market_date(at),
+            price(record.o, "o")?,
+            price(record.h, "h")?,
+            price(record.l, "l")?,
+            price(record.c, "c")?,
+            required(record.v, || path("v"))?,
+        )
+        .map_err(|e| MappingError::invalid(format!("bars[{i}]"), e.to_string()))?;
+        items.push(bar);
+    }
+    Ok(Page {
+        items,
+        report: MappingReport::default(),
+        next_page_token: page.next_page_token,
+    })
 }
 
 /// Maps a page of `GET /v1/corporate-actions` to its splits, reverse and

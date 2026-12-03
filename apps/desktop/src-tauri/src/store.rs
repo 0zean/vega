@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 4;
+pub const SCHEMA_VERSION: i64 = 5;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -202,6 +202,30 @@ const MIGRATIONS: &[&str] = &[
     // `vega_analytics::baseline`). Rows already there were made by the
     // first: quotes around an assumed forward.
     "ALTER TABLE snapshots ADD COLUMN iv_method INTEGER NOT NULL DEFAULT 1;",
+    // 5: the bar cache (plan unit M10-02, `crate::bars`): daily bars as
+    // traded, the splits to adjust them by, and the day each underlying's
+    // bars were last asked up to.
+    "CREATE TABLE bars (
+        symbol TEXT NOT NULL,
+        day TEXT NOT NULL,
+        open TEXT NOT NULL,
+        high TEXT NOT NULL,
+        low TEXT NOT NULL,
+        close TEXT NOT NULL,
+        volume TEXT NOT NULL,
+        PRIMARY KEY (symbol, day)
+    ) WITHOUT ROWID;
+    CREATE TABLE splits (
+        symbol TEXT NOT NULL,
+        ex_date TEXT NOT NULL,
+        old_rate TEXT NOT NULL,
+        new_rate TEXT NOT NULL,
+        PRIMARY KEY (symbol, ex_date)
+    ) WITHOUT ROWID;
+    CREATE TABLE bar_fetches (
+        symbol TEXT PRIMARY KEY,
+        through TEXT NOT NULL
+    ) WITHOUT ROWID;",
 ];
 
 /// Why the archive could not do what was asked.

@@ -25,6 +25,25 @@ pub(crate) struct ActivityRecord {
     pub qty: Option<Decimal>,
 }
 
+/// `GET /v2/stocks/{symbol}/bars`: one page of one symbol's bars. `bars` is
+/// null, not an empty list, when the range holds none.
+#[derive(Debug, Deserialize)]
+pub(crate) struct BarsPage {
+    pub bars: Option<Vec<BarRecord>>,
+    pub next_page_token: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+pub(crate) struct BarRecord {
+    /// RFC 3339: for a daily bar, midnight in New York as a UTC time.
+    pub t: Option<String>,
+    pub o: Option<Decimal>,
+    pub h: Option<Decimal>,
+    pub l: Option<Decimal>,
+    pub c: Option<Decimal>,
+    pub v: Option<Decimal>,
+}
+
 /// `GET /v1/corporate-actions`: one page, actions grouped by type. Only
 /// the split types are declared.
 #[derive(Debug, Deserialize)]

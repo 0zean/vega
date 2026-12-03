@@ -175,12 +175,15 @@ pub fn path_statistics(
         Distribution::L0 => PathWeights::uniform(terminal.len()),
         Distribution::L1 => {
             let european = european_model(analysis, chain);
-            let l1 =
-                implied(analysis, european.as_ref(), &frame).ok_or_else(|| no_model(chosen))?;
+            let l1 = implied(analysis, european.as_ref(), &frame)
+                .ok_or_else(|| no_model(chosen, crate::analysis::NO_SURFACE))?;
             PathWeights::match_terminal(&terminal, &l0, &l1)
         }
         Distribution::L2 => {
-            let l2 = historical(analysis, &frame).ok_or_else(|| no_model(chosen))?;
+            let l2 = match historical(analysis, &frame) {
+                Stat::Value(l2) => l2,
+                Stat::Unavailable(reason) => return Err(no_model(chosen, reason.code())),
+            };
             PathWeights::match_terminal(&terminal, &l0, &l2)
         }
     };

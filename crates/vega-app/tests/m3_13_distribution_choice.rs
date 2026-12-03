@@ -14,6 +14,7 @@ use vega_testkit::fixtures::{anchors, test_chain};
 use vega_testkit::strategies::f1;
 
 fn request(distribution: Distribution, history: Option<Arc<FilteredHistory>>) -> AnalysisRequest {
+    let history = history.map_or(Stat::unavailable(NO_HISTORY), Stat::Value);
     AnalysisRequest {
         strategy: f1(),
         entry: Entry::Cost(Money::new(Decimal::from_str("-150").unwrap())),

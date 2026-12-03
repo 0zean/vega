@@ -8,8 +8,8 @@ use std::future::Future;
 use std::sync::Arc;
 
 use vega_domain::{
-    ChainSnapshot, Decimal, Expiry, Money, OrderState, ReviewedOrder, Stat, SubmittedOrder, Symbol,
-    Timestamp,
+    Bar, ChainSnapshot, Decimal, Expiry, Money, NaiveDate, OrderState, ReviewedOrder, Split, Stat,
+    SubmittedOrder, Symbol, Timestamp,
 };
 
 use crate::analysis::Analysis;
@@ -59,6 +59,49 @@ pub trait LiveChainSource {
         &self,
         underlying: &Symbol,
     ) -> impl Future<Output = Result<ChainListing, PortError>> + Send;
+}
+
+/// An underlying's past: its daily bars and the splits that changed what
+/// one share is (`history::price_history` puts the two together).
+pub trait History {
+    /// One bar per trading day from `from` to `to` inclusive, in date
+    /// order, as traded: adjusted for nothing.
+    fn daily_bars(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> impl Future<Output = Result<Vec<Bar>, PortError>> + Send;
+
+    /// `symbol`'s forward and reverse splits with ex-dates from `from` to
+    /// `to` inclusive, in ex-date order.
+    fn splits(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> impl Future<Output = Result<Vec<Split>, PortError>> + Send;
+}
+
+/// A shared source is a source: one connection can serve several users.
+impl<H: History + Send + Sync> History for Arc<H> {
+    fn daily_bars(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> impl Future<Output = Result<Vec<Bar>, PortError>> + Send {
+        self.as_ref().daily_bars(symbol, from, to)
+    }
+
+    fn splits(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> impl Future<Output = Result<Vec<Split>, PortError>> + Send {
+        self.as_ref().splits(symbol, from, to)
+    }
 }
 
 /// The only way the current time enters the app.

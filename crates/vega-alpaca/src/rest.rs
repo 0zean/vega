@@ -7,10 +7,10 @@ use std::time::Duration;
 use url::Url;
 use vega_app::chain::ChainListing;
 use vega_app::ports::{
-    AccountSource, AssetRecord, Balances, LiveChainSource, PortError, PositionLeg,
+    AccountSource, AssetRecord, Balances, History, LiveChainSource, PortError, PositionLeg,
 };
 use vega_app::secrets::Credentials;
-use vega_domain::{Environment, NaiveDate, Symbol};
+use vega_domain::{Bar, Environment, NaiveDate, Split, Symbol};
 
 use crate::http::{Header, HttpRequest, HttpResponse, Method, Transport};
 use crate::limiter::RateLimiter;
@@ -26,6 +26,10 @@ const SECRET_KEY_HEADER: &str = "APCA-API-SECRET-KEY";
 const SNAPSHOT_PAGE_LIMIT: u32 = 1_000;
 /// Most contracts Alpaca returns per page.
 const CONTRACT_PAGE_LIMIT: u32 = 10_000;
+/// Most bars Alpaca returns per page.
+const BAR_PAGE_LIMIT: u32 = 10_000;
+/// Most corporate actions Alpaca returns per page.
+const CORPORATE_ACTION_PAGE_LIMIT: u32 = 1_000;
 
 /// Which option quote feed to read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -232,6 +236,69 @@ impl<T: Transport> RestClient<T> {
         let query = [("feed", self.config.stock_feed.as_str().to_string())];
         let body = self.get(Api::Data, &path, &query).await?;
         Ok(mapping::stock_snapshot(&body)?)
+    }
+
+    /// `symbol`'s daily bars from `from` to `to` inclusive, as traded, in
+    /// date order: `GET /v2/stocks/{symbol}/bars`, all pages.
+    ///
+    /// `adjustment=raw` is asked for by name, so the bars are as traded
+    /// whatever Alpaca's default is and the splits are applied once, here.
+    /// The range is given as instants: a bare date reads as its midnight
+    /// UTC, which is before that day's bar and would leave `to` out.
+    pub async fn daily_bars(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<Vec<Bar>, RestError> {
+        let path = format!("/v2/stocks/{symbol}/bars");
+        let query = [
+            ("timeframe", "1Day".to_string()),
+            ("start", format!("{from}T00:00:00Z")),
+            ("end", format!("{to}T23:59:59Z")),
+            ("adjustment", "raw".to_string()),
+            ("feed", self.config.stock_feed.as_str().to_string()),
+            ("sort", "asc".to_string()),
+            ("limit", BAR_PAGE_LIMIT.to_string()),
+        ];
+        let mut bars = self
+            .paged(Api::Data, &path, &query, mapping::daily_bars_page)
+            .await?
+            .items;
+        // Asked for ascending; sorted all the same, since everything
+        // downstream reads them in date order.
+        bars.sort_by_key(|b| b.date);
+        Ok(bars)
+    }
+
+    /// `symbol`'s forward and reverse splits with ex-dates from `from` to
+    /// `to` inclusive, in ex-date order: `GET /v1/corporate-actions`, all
+    /// pages.
+    pub async fn splits(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<Vec<Split>, RestError> {
+        let query = [
+            ("symbols", symbol.to_string()),
+            ("types", "reverse_split,forward_split".to_string()),
+            ("start", from.to_string()),
+            ("end", to.to_string()),
+            ("limit", CORPORATE_ACTION_PAGE_LIMIT.to_string()),
+        ];
+        let mut splits = self
+            .paged(
+                Api::Data,
+                "/v1/corporate-actions",
+                &query,
+                mapping::corporate_action_splits,
+            )
+            .await?
+            .items;
+        splits.retain(|s| s.symbol() == symbol);
+        splits.sort_by_key(Split::ex_date);
+        Ok(splits)
     }
 
     /// The chain's snapshots and the underlying's price, fetched together,
@@ -483,6 +550,30 @@ impl<T: Transport> AccountSource for RestClient<T> {
 
     async fn asset(&self, symbol: &Symbol) -> Result<AssetRecord, PortError> {
         RestClient::asset(self, symbol)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
+    }
+}
+
+impl<T: Transport + Sync> History for RestClient<T> {
+    async fn daily_bars(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<Vec<Bar>, PortError> {
+        RestClient::daily_bars(self, symbol, from, to)
+            .await
+            .map_err(|e| PortError::new(e.to_string()))
+    }
+
+    async fn splits(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<Vec<Split>, PortError> {
+        RestClient::splits(self, symbol, from, to)
             .await
             .map_err(|e| PortError::new(e.to_string()))
     }
