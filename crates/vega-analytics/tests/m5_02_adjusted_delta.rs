@@ -83,15 +83,27 @@ fn walk(days: usize) -> Vec<f64> {
         .collect()
 }
 
+/// Vols that answer each day's relative move in spot by `beta` times it
+/// (M11-03: the fit is on ΔS / S, not on ΔS).
+fn responding(spots: &[f64], beta: f64) -> Vec<f64> {
+    let mut vol = 0.9;
+    let mut vols = vec![vol];
+    for s in spots.windows(2) {
+        vol += beta * (s[1] - s[0]) / s[0];
+        vols.push(vol);
+    }
+    vols
+}
+
 #[test]
 fn m5_02_a_noise_free_history_gives_back_c() {
-    let c = 0.0137;
+    let c = 0.3;
     let spots = walk(250);
-    let vols: Vec<f64> = spots.iter().map(|s| 0.9 + c * (s - spots[0])).collect();
+    let vols = responding(&spots, c);
     let got = fit(&spots, &vols).unwrap();
     assert!((got.raw - c).abs() <= 1e-8, "{}", got.raw);
     assert_eq!(got.changes, 249);
-    assert_eq!(got.per_dollar, got.raw * shrinkage(249));
+    assert_eq!(got.beta, got.raw * shrinkage(249));
 
     // Spot must be split adjusted: across a 1-for-10 reverse split the
     // as-traded close jumps tenfold with no vol response, and the slope
@@ -117,7 +129,7 @@ fn m5_02_a_noise_free_history_gives_back_c() {
     let split = Split::new(uvxy, day(split_on), Decimal::from(10), Decimal::ONE).unwrap();
     let adjusted = fit(&closes(&as_traded.adjusted(&[split])), &vols).unwrap();
     // The closes were rounded to six places, so the slope is only close.
-    assert!((adjusted.raw - c).abs() <= 1e-5, "{}", adjusted.raw);
+    assert!((adjusted.raw - c).abs() <= 1e-4, "{}", adjusted.raw);
 
     assert_eq!(fit(&[20.0, 20.0], &[0.9, 0.95]), Err(FitError::NoMoves));
     assert_eq!(fit(&[20.0, 21.0], &[0.9]), Err(FitError::Mismatched));
@@ -135,10 +147,10 @@ fn m5_02_sixty_days_of_history_count_half() {
     assert_eq!(shrinkage(0), 0.0);
     assert!(shrinkage(240) > 0.79 && shrinkage(240) < 0.81);
     let spots = walk(61);
-    let vols: Vec<f64> = spots.iter().map(|s| 0.9 + 0.01 * (s - spots[0])).collect();
+    let vols = responding(&spots, 0.2);
     let got = fit(&spots, &vols).unwrap();
     assert_eq!(got.weight, 0.5);
-    assert_eq!(got.per_dollar, got.raw / 2.0);
+    assert_eq!(got.beta, got.raw / 2.0);
 }
 
 // Check 4
