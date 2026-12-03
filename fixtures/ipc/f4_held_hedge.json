@@ -1,8 +1,8 @@
 {
   "delta": 6.255542108178275,
   "adjustedDelta": 9.982988993422028,
-  "halfWidth": 5.65999613708204,
-  "triggerBelow": 13.106407500564746,
+  "halfWidth": 5.6606857044748695,
+  "triggerBelow": 13.10670023865619,
   "triggerAbove": null,
   "prompts": [
     "hedgeDelta"

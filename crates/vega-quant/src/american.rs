@@ -11,15 +11,20 @@
 //! it and the inner loop vectorises.
 //!
 //! Where early exercise is never optimal the American value is the European
-//! one, and [`value`] returns Black-Scholes in closed form: a call with no
-//! carry yield (or a negative one), or a put with no interest rate (or a
-//! negative one). [`tree`] always walks one tree.
+//! one, and [`value`] returns Black-Scholes in closed form. That is a call
+//! when the carry yield is not positive and the rate is not negative, and a
+//! put when the rate is not positive and the carry yield is not negative:
+//! then, and only then, the European value is at least the exercise value
+//! at every spot and date. A call on a share that pays nothing is still
+//! worth exercising early when the rate is negative, since the strike paid
+//! later is a larger debt, not a smaller one. [`tree`] always walks one
+//! tree.
 
 use vega_domain::Right;
 
 use crate::black::{self, Greeks, Market};
 use crate::implied_vol::{self, ImpliedVolError, Solution};
-use crate::roots;
+use crate::{american_gamma, roots};
 
 /// Value of an American option, per share: the [`extrapolated`] tree value,
 /// and never less than the European or the intrinsic value.
@@ -90,8 +95,8 @@ fn odd(steps: u32) -> u32 {
 /// True when holding is always worth at least exercising.
 fn never_early(right: Right, market: &Market) -> bool {
     match right {
-        Right::Call => market.carry_yield <= 0.0,
-        Right::Put => market.rate <= 0.0,
+        Right::Call => market.carry_yield <= 0.0 && market.rate >= 0.0,
+        Right::Put => market.rate <= 0.0 && market.carry_yield >= 0.0,
     }
 }
 
@@ -186,12 +191,19 @@ pub fn tree(
     Ok(current[0])
 }
 
-/// Sensitivities of an American option by finite differences on
-/// [`value`], in the same units as [`black::greeks`].
+/// Sensitivities of an American option, in the same units as
+/// [`black::greeks`]: all but gamma by finite differences on [`value`].
 ///
 /// Spot moves by ½% either way, vol by one point, the rate by one basis
 /// point, and theta is the value lost over one calendar day (or what is
 /// left of the life, if less).
+///
+/// Gamma is not a second difference of [`value`]: the tree's error swings
+/// as the exercise boundary moves between its nodes, and over ½% of spot
+/// that swing can outweigh the gamma itself. It is the closed form where
+/// the value is ([`value`]'s shortcut), and [`american_gamma::gamma`] on
+/// `steps` time steps otherwise. With no time or no volatility left it is
+/// the second difference of what remains.
 pub fn greeks(
     right: Right,
     market: &Market,
@@ -252,7 +264,13 @@ pub fn greeks(
 
     Greeks {
         delta: (up - down) / (2.0 * h),
-        gamma: (up - 2.0 * base + down) / (h * h),
+        gamma: if years == 0.0 || vol <= 0.0 {
+            (up - 2.0 * base + down) / (h * h)
+        } else if never_early(right, market) {
+            black::greeks(right, market, strike, vol, years).gamma
+        } else {
+            american_gamma::gamma(right, market, strike, vol, years, steps)
+        },
         vega,
         theta,
         rho,
