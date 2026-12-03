@@ -2,9 +2,9 @@
   "underlying": "UVXY",
   "spot": 23.41,
   "asOf": "2026-11-27T20:59:51Z",
-  "iv30": 0.9784476923546244,
+  "iv30": 0.9784476923543208,
   "ivStanding": {
-    "rank": 0.3784476923546244,
+    "rank": 0.3784476923543208,
     "percentile": 0.3784860557768924,
     "lookbackDays": 251
   },
@@ -67,7 +67,7 @@
     {
       "expiry": "2027-01-15",
       "days": 49,
-      "atmIv": 0.9540077143040081,
+      "atmIv": 0.9540077143034149,
       "atmFromQuotes": false,
       "expectedMove": null,
       "strikes": [

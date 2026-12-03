@@ -21,8 +21,12 @@
 //! [`MAX_EVALUATIONS`].
 //!
 //! **No arbitrage.** Butterfly (Gatheral and Jacquier, 2014): ψ(1 + |ρ|) < 4
-//! and ψ²(1 + |ρ|) ≤ 4θ. Calendar, against the previous accepted slice: θ
-//! does not fall, and neither wing slope ψ(1 ± ρ) falls.
+//! and ψ²(1 + |ρ|) ≤ 4θ. Calendar, against the previous accepted slice:
+//! [`calendar_free`], which is θ not falling, neither wing slope ψ(1 ± ρ)
+//! falling, and one thing more, since those three alone let two slices
+//! cross between the money and a wing. A fitted slice is then compared
+//! with the one before on a grid ([`crosses`]) and refused if it dips
+//! under it.
 //!
 //! **Fit.** Each quote's residual is its model vol less its mid vol,
 //! divided by its band's half-width (at least [`MIN_HALF_WIDTH`]), so the fit
@@ -82,6 +86,102 @@ impl Essvi {
         let w2 = 0.5 * psi * psi * theta * theta * (1.0 - rho * rho) / (r * r * r);
         (1.0 - k * w1 / (2.0 * w)).powi(2) - 0.25 * w1 * w1 * (1.0 / w + 0.25) + 0.5 * w2
     }
+}
+
+/// Whether `far` lies on or above `near` at every log-moneyness: the
+/// condition for no calendar arbitrage between two slices (Hendriks and
+/// Martini, 2019). It is exact: a pair that fails it crosses somewhere.
+///
+/// Three things are necessary: θ does not fall, and neither wing slope
+/// ψ(1 ± ρ) falls. They are enough when the curvature per unit of variance,
+/// ψ/θ, does not rise. When it does rise, the two slices must also not
+/// meet, which is
+///
+/// (θ₂ − θ₁)(ψ₂²θ₁ − ψ₁²θ₂) ≥ θ₁θ₂(ρ₂ψ₂ − ρ₁ψ₁)²
+///
+/// Against a flat `near` (ψ₁ = 0) that says the lowest point of `far`,
+/// θ₂(1 − ρ₂²), is no lower than θ₁.
+pub fn calendar_free(near: &Essvi, far: &Essvi) -> bool {
+    far.theta >= near.theta
+        && far.psi * (1.0 + far.rho) >= near.psi * (1.0 + near.rho)
+        && far.psi * (1.0 - far.rho) >= near.psi * (1.0 - near.rho)
+        && apart(near, far)
+}
+
+/// The part of [`calendar_free`] beyond the three necessary conditions.
+fn apart(near: &Essvi, far: &Essvi) -> bool {
+    let (t1, p1, t2, p2) = (near.theta, near.psi, far.theta, far.psi);
+    if p2 * t1 <= p1 * t2 {
+        return true;
+    }
+    let skew = p2 * far.rho - p1 * near.rho;
+    (t2 - t1) * (p2 * p2 * t1 - p1 * p1 * t2) >= t1 * t2 * skew * skew
+}
+
+/// The least θ at which a slice with this ρ and ψ is [`calendar_free`] of
+/// `near`, the wing slopes already being steep enough.
+fn least_theta(near: &Essvi, rho: f64, psi: f64) -> f64 {
+    let (t1, p1) = (near.theta, near.psi);
+    if psi <= p1 {
+        return t1;
+    }
+    // The condition is a quadratic in θ, open downward, and this is its
+    // lower root; the curvature rule, ψ/θ not rising, starts above it.
+    let skew = psi * rho - p1 * near.rho;
+    let b = t1 * (psi * psi + p1 * p1 - skew * skew);
+    let by_curvature = if p1 > 0.0 {
+        psi * t1 / p1
+    } else {
+        f64::INFINITY
+    };
+    if b <= 0.0 {
+        return by_curvature.max(t1);
+    }
+    let disc = (b * b - 4.0 * p1 * p1 * t1 * t1 * psi * psi).max(0.0);
+    let root = 2.0 * t1 * t1 * psi * psi / (b + disc.sqrt());
+    root.min(by_curvature).max(t1)
+}
+
+/// The grid [`crosses`] looks on: log-moneyness from −1.5 to 1.5.
+pub const GRID_LIMIT: f64 = 1.5;
+/// The step of that grid.
+pub const GRID_STEP: f64 = 0.01;
+/// A dip under the nearer slice smaller than this is rounding.
+pub const CROSSING_TOLERANCE: f64 = 1e-12;
+
+/// Where a later slice lies under an earlier one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Crossing {
+    /// The log-moneyness of the deepest point found.
+    pub log_moneyness: f64,
+    /// The later slice's total variance less the earlier one's there:
+    /// negative.
+    pub gap: f64,
+}
+
+/// Looks for `far` under `near` on the grid, and reports the deepest point,
+/// refined between its neighbours on the grid. `None` when `far` is nowhere
+/// more than [`CROSSING_TOLERANCE`] under `near`.
+pub fn crosses(near: &Essvi, far: &Essvi) -> Option<Crossing> {
+    let mut gap = |k: f64| far.total_variance(k) - near.total_variance(k);
+    let steps = (GRID_LIMIT / GRID_STEP).round() as i32;
+    let (k, worst) = (-steps..=steps)
+        .map(|i| {
+            let k = GRID_STEP * f64::from(i);
+            (k, gap(k))
+        })
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .expect("a grid");
+    if worst.is_nan() || worst >= -CROSSING_TOLERANCE {
+        return None;
+    }
+    let (refined, value) = roots::minimize(&mut gap, (k - GRID_STEP, k + GRID_STEP), 1e-9, 60);
+    let (log_moneyness, gap) = if value < worst {
+        (refined, value)
+    } else {
+        (k, worst)
+    };
+    Some(Crossing { log_moneyness, gap })
 }
 
 /// One quote as implied vols, at log-moneyness ln(K / F).
@@ -173,6 +273,92 @@ fn largest_root(a: f64, b: f64, c: f64) -> f64 {
     (-b + (b * b - 4.0 * a * c).max(0.0).sqrt()) / (2.0 * a)
 }
 
+/// Points looked at across a range of ψ for where the calendar condition
+/// holds.
+const SCAN: u32 = 64;
+/// Halvings that close in on each end of that stretch.
+const BISECTIONS: u32 = 60;
+
+/// With `ok(inside)` and not `ok(outside)`, a point where `ok` holds, as
+/// near as halving gets to where it stops between the two.
+fn edge(ok: &impl Fn(f64) -> bool, mut inside: f64, mut outside: f64) -> f64 {
+    for _ in 0..BISECTIONS {
+        let mid = 0.5 * (inside + outside);
+        if mid == inside || mid == outside {
+            break;
+        }
+        if ok(mid) {
+            inside = mid;
+        } else {
+            outside = mid;
+        }
+    }
+    inside
+}
+
+/// The longest stretch of [low, high] on which `ok` holds, as far as
+/// [`SCAN`] evenly spaced points and `also` show it, with its ends closed
+/// in on.
+fn admissible(
+    (low, high): (f64, f64),
+    also: Option<f64>,
+    ok: &impl Fn(f64) -> bool,
+) -> Option<(f64, f64)> {
+    if high - low <= X_TOLERANCE {
+        return ok(low).then_some((low, high));
+    }
+    let mut points: Vec<f64> = (0..=SCAN)
+        .map(|i| low + (high - low) * f64::from(i) / f64::from(SCAN))
+        .chain(also.filter(|x| low < *x && *x < high))
+        .collect();
+    points.sort_by(f64::total_cmp);
+    // (first, last) of the longest run of points where `ok` holds.
+    let mut best: Option<(usize, usize)> = None;
+    let mut run: Option<(usize, usize)> = None;
+    for (i, &x) in points.iter().enumerate() {
+        run = match (ok(x), run) {
+            (true, Some((first, _))) => Some((first, i)),
+            (true, None) => Some((i, i)),
+            (false, _) => None,
+        };
+        if let Some((first, last)) = run
+            && best.is_none_or(|(a, b)| points[last] - points[first] > points[b] - points[a])
+        {
+            best = Some((first, last));
+        }
+    }
+    let (first, last) = best?;
+    let from = if first == 0 {
+        low
+    } else {
+        edge(ok, points[first], points[first - 1])
+    };
+    let to = if last == points.len() - 1 {
+        high
+    } else {
+        edge(ok, points[last], points[last + 1])
+    };
+    Some((from, to))
+}
+
+/// The stretch of [low, high] from `low` on which `ok` holds, given that it
+/// holds on [low, sure]: as far as the first of [`SCAN`] evenly spaced
+/// points past `sure` where it does not, closed in on.
+fn admissible_from((low, high): (f64, f64), sure: f64, ok: &impl Fn(f64) -> bool) -> (f64, f64) {
+    if sure >= high {
+        return (low, high);
+    }
+    let mut last = sure;
+    for i in 1..=SCAN {
+        let x = sure + (high - sure) * f64::from(i) / f64::from(SCAN);
+        if !ok(x) {
+            return (low, edge(ok, last, x));
+        }
+        last = x;
+    }
+    (low, high)
+}
+
 /// The ψ the conditions allow for this ρ, or `None`.
 fn psi_range(theta_star: f64, k_star: f64, rho: f64, floor: Option<Essvi>) -> Option<(f64, f64)> {
     let spread = 1.0 + rho.abs();
@@ -199,6 +385,34 @@ fn psi_range(theta_star: f64, k_star: f64, rho: f64, floor: Option<Essvi>) -> Op
         low = low
             .max(p.psi * (1.0 + p.rho) / (1.0 + rho))
             .max(p.psi * (1.0 - p.rho) / (1.0 - rho));
+        if !(low <= high && high.is_finite()) {
+            return None;
+        }
+        // Those are the necessary conditions. Inside them, keep to where
+        // the two slices stay apart. Where ψ/θ does not rise they do, and
+        // that is ψ up to the root of ψ·θ_prev = ψ_prev·θ(ψ).
+        let theta = |psi: f64| anchored_theta(theta_star, k_star, rho, psi);
+        let ok = |psi: f64| {
+            apart(
+                &p,
+                &Essvi {
+                    theta: theta(psi),
+                    rho,
+                    psi,
+                },
+            )
+        };
+        let by_curvature = if p.theta > 0.0 {
+            let phi = p.psi / p.theta;
+            largest_root(phi * curvature, 1.0 + phi * rho * k_star, -phi * theta_star)
+        } else {
+            0.0
+        };
+        return if by_curvature >= low {
+            Some(admissible_from((low, high), by_curvature, &ok))
+        } else {
+            admissible((low, high), None, &ok)
+        };
     }
     (low <= high && high.is_finite()).then_some((low, high))
 }
@@ -274,13 +488,22 @@ fn calibrate_slice(
         best_psi.insert(rho.to_bits(), psi);
         value
     };
+    // Beside an earlier slice only some ρ leave any ψ at all, and they can
+    // be few: search among those. The earlier slice's own ρ is the likeliest
+    // of them.
+    let rhos = match floor {
+        None => (-RHO_LIMIT, RHO_LIMIT),
+        Some(p) => admissible((-RHO_LIMIT, RHO_LIMIT), Some(p.rho), &|rho| {
+            psi_range(theta_star, k_star, rho, floor).is_some()
+        })
+        .ok_or(EssviError::NoFeasibleSmile(s))?,
+    };
     let outer_budget = (MAX_EVALUATIONS - THETA_EVALUATIONS) / INNER_EVALUATIONS;
-    let (rho, value) = roots::minimize(
-        &mut inner,
-        (-RHO_LIMIT, RHO_LIMIT),
-        X_TOLERANCE,
-        outer_budget,
-    );
+    let (rho, value) = if rhos.1 - rhos.0 <= X_TOLERANCE {
+        (rhos.0, inner(rhos.0))
+    } else {
+        roots::minimize(&mut inner, rhos, X_TOLERANCE, outer_budget)
+    };
     if !value.is_finite() {
         return Err(EssviError::NoFeasibleSmile(s));
     }
@@ -293,7 +516,7 @@ fn calibrate_slice(
     let band_theta = |vol: f64| anchored_theta(vol * vol * years, k_star, rho, psi);
     let low = band_theta(anchor.bid)
         .max(psi * psi * (1.0 + rho.abs()) / 4.0)
-        .max(floor.map_or(0.0, |p| p.theta));
+        .max(floor.map_or(0.0, |p| least_theta(&p, rho, psi)));
     let high = band_theta(anchor.ask);
     let fitted = if low < high && low > 0.0 {
         let budget = THETA_EVALUATIONS.min(MAX_EVALUATIONS.saturating_sub(evaluations.get()));
@@ -312,6 +535,11 @@ fn calibrate_slice(
         anchored
     };
     let evaluations = evaluations.get();
+    // The conditions above are exact; this catches what rounding at their
+    // edges, or a stretch of ψ the scan misjudged, lets through.
+    if floor.is_some_and(|p| crosses(&p, &fitted).is_some()) {
+        return Err(EssviError::NoFeasibleSmile(s));
+    }
 
     let n = quotes.len() as f64;
     let rmse = (quotes
