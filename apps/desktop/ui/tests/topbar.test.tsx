@@ -53,6 +53,9 @@ describe("top bar", () => {
     const bar = show({ status: "failed", message: "Alpaca refused the API keys (401)" });
     const note = within(bar).getByText("Account unavailable");
     await waitFor(() => expect(note.getAttribute("title")).toBe("Alpaca refused the API keys (401)"));
-    expect(within(bar).getByText("Paper")).toBeTruthy();
+    // M10-06 check 4: which account the keys reach is not known, so the
+    // badge does not say Paper.
+    expect(within(bar).getByText("Unknown")).toBeTruthy();
+    expect(within(bar).queryByText("Paper")).toBeNull();
   });
 });

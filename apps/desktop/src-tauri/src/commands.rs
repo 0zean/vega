@@ -2,7 +2,7 @@
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use vega_analytics::baseline::{Baseline, baseline, baseline_on};
 use vega_analytics::iv_history::iv_standing;
@@ -106,8 +106,9 @@ pub struct Shell<K, A = NoAccount> {
     analyzer: Analyzer<Fixtures, K, ReplyOnly>,
     environment: Environment,
     /// The brokerage connection, for balances and market data. `None` when
-    /// no API keys are saved for `environment`.
-    account: Option<A>,
+    /// no API keys are saved for `environment`. Saving keys in Settings
+    /// puts one here, or replaces the one there, with no restart (M10-06).
+    account: RwLock<Option<Arc<A>>>,
     live: LiveChains,
     /// Each underlying's market model, with the chain it was built from.
     models: Mutex<HashMap<Symbol, BuiltModel>>,
@@ -122,7 +123,7 @@ pub struct Shell<K, A = NoAccount> {
     rates: OnceLock<RateTable>,
     /// Where daily bars and splits come from. Without one a live
     /// underlying has no history.
-    history_source: OnceLock<Box<dyn BarSource>>,
+    history_source: RwLock<Option<Arc<dyn BarSource>>>,
     /// The bars fetched so far, once opened, beside the archive.
     bar_cache: OnceLock<Mutex<BarCache>>,
     /// Each live underlying's history, for the chain date it was built on.
@@ -183,7 +184,43 @@ impl<K, A> Shell<K, A> {
     /// Gives the shell its source of daily bars and splits. Only the
     /// first one is kept; the answer is whether this was it.
     pub fn attach_history(&self, source: impl History + Send + Sync + 'static) -> bool {
-        self.history_source.set(Box::new(source)).is_ok()
+        let mut held = self
+            .history_source
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        if held.is_some() {
+            return false;
+        }
+        *held = Some(Arc::new(source));
+        true
+    }
+
+    /// Puts `source` in place of whatever daily bars came from before:
+    /// new API keys make a new connection.
+    pub fn replace_history(&self, source: impl History + Send + Sync + 'static) {
+        *self
+            .history_source
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(source));
+    }
+
+    /// The brokerage connection, if API keys are saved.
+    pub fn account(&self) -> Option<Arc<A>> {
+        self.account
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Connects `account` as the session's brokerage account, in place of
+    /// any connected before. What was read of the old one's holdings is
+    /// forgotten, so nothing is traded against another account's positions.
+    pub fn connect(&self, account: A) {
+        *self
+            .account
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(account));
+        self.trading.forget_holdings();
     }
 
     /// Gives the shell its bar cache. Only the first one is kept.
@@ -208,7 +245,12 @@ impl<K, A> Shell<K, A> {
     /// cache when it is already asked up to the day before, and otherwise
     /// fetched from the cache's last day on and added to it.
     async fn bars_before(&self, underlying: &Symbol, day: NaiveDate) -> Result<Fetched, String> {
-        let Some(source) = self.history_source.get() else {
+        let source = self
+            .history_source
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        let Some(source) = source else {
             return Ok(Fetched::default());
         };
         let to = day - TimeDelta::days(1);
@@ -280,14 +322,14 @@ impl<K: Clock, A> Shell<K, A> {
             analyzer: Analyzer::new(fixtures.clone(), clock, ReplyOnly),
             fixtures,
             environment,
-            account,
+            account: RwLock::new(account.map(Arc::new)),
             live: LiveChains::new(),
             models: Mutex::new(HashMap::new()),
             archive: OnceLock::new(),
             trading: Trading::new(&clock_now),
             journal: OnceLock::new(),
             rates: OnceLock::new(),
-            history_source: OnceLock::new(),
+            history_source: RwLock::new(None),
             bar_cache: OnceLock::new(),
             histories: Mutex::new(HashMap::new()),
         }
@@ -312,11 +354,6 @@ impl<K: Clock, A> Shell<K, A> {
 
     pub fn clock(&self) -> &K {
         self.analyzer.clock()
-    }
-
-    /// The brokerage connection, if API keys are saved.
-    pub fn account(&self) -> Option<&A> {
-        self.account.as_ref()
     }
 
     /// The live chains loaded so far, shared by the drawer and the archive.
@@ -366,7 +403,7 @@ impl<K: Clock, A> Shell<K, A> {
 pub async fn load_account<K, A: AccountSource>(
     shell: &Shell<K, A>,
 ) -> Result<AccountView, IpcError> {
-    let balances = match &shell.account {
+    let balances = match shell.account() {
         None => None,
         Some(account) => Some(
             account
@@ -391,7 +428,7 @@ pub async fn load_chain<K: Clock, A: LiveChainSource>(
     let underlying = Symbol::parse(request.underlying.trim()).map_err(|e| IpcError::Invalid {
         message: e.to_string(),
     })?;
-    let Some(account) = &shell.account else {
+    let Some(account) = shell.account() else {
         let environment = match shell.environment {
             Environment::Paper => "paper",
             Environment::Live => "live",
@@ -408,7 +445,7 @@ pub async fn load_chain<K: Clock, A: LiveChainSource>(
     let now = shell.analyzer.clock().now();
     let chain = shell
         .live
-        .load_at(account, &underlying, series, now)
+        .load_at(account.as_ref(), &underlying, series, now)
         .await?;
     let rates = shell.rates().baseline();
     let figures = shell.live_baseline(&underlying, &chain.snapshot);

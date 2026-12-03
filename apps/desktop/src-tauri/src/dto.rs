@@ -841,6 +841,54 @@ impl From<Environment> for EnvironmentView {
     }
 }
 
+/// A pair of API keys to save, as typed in Settings. It comes in and never
+/// goes out: it cannot be serialised, and prints without its keys.
+///
+/// ```compile_fail
+/// fn serialisable<T: serde::Serialize>() {}
+/// serialisable::<vega_desktop::dto::SaveKeysRequest>();
+/// ```
+///
+/// The same lines compile for a reply, so the failure above is about the
+/// request and nothing else:
+///
+/// ```
+/// fn serialisable<T: serde::Serialize>() {}
+/// serialisable::<vega_desktop::dto::SettingsView>();
+/// ```
+#[derive(Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveKeysRequest {
+    pub environment: EnvironmentView,
+    pub key_id: String,
+    pub secret_key: String,
+}
+
+impl std::fmt::Debug for SaveKeysRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "SaveKeysRequest({:?}, ***)", self.environment)
+    }
+}
+
+/// What the Settings drawer shows. Of a key it says only whether a pair is
+/// saved.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SettingsView {
+    /// The environment this session is on, fixed since it started.
+    pub environment: EnvironmentView,
+    /// A pair is saved in the keychain for paper, and for live.
+    pub paper_keys: bool,
+    pub live_keys: bool,
+    /// An account is connected for this session's environment.
+    pub connected: bool,
+    /// The environment the next session starts on. Live is offered only
+    /// while `liveKeys` is true.
+    pub next_environment: EnvironmentView,
+    /// No account is connected: the app opens on this drawer.
+    pub needs_keys: bool,
+}
+
 /// The account's figures, for display only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]

@@ -2,12 +2,14 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   type AnalysisSource,
   type ChainView,
+  type EnvironmentView,
   type FixtureView,
   type HedgeView,
   LIVE_CONFIRMATION,
   type ModelRequest,
   type PositionTicket,
   type PositionView,
+  type SettingsView,
   type StatisticsView,
   type TemplateView,
   type TradeRequest,
@@ -33,6 +35,7 @@ import { StatsColumn } from "./screen/StatsColumn";
 import type { PathFigures } from "./screen/stats";
 import { OpenOrders } from "./screen/OpenOrders";
 import { Positions } from "./screen/Positions";
+import { Settings } from "./screen/Settings";
 import { Ticket } from "./screen/Ticket";
 import { type AccountState, TopBar, accountFailure } from "./screen/TopBar";
 
@@ -95,6 +98,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // An adjustment's trades pre-fill the ticket instead of opening the strategy.
   const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
   const [positionsOpen, setPositionsOpen] = useState(false);
+  const [settingsOpen, setSettingsOpen] = useState(false);
+  const [settings, setSettings] = useState<SettingsView | null>(null);
+  const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
   // A close or roll of a journal position, in a ticket of its own.
   const [positionTicket, setPositionTicket] = useState<{
     underlying: string;
@@ -190,6 +196,36 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     );
   }, [ipc]);
   useEffect(loadAccount, [loadAccount]);
+  // The settings are read once at the start; with no account connected the
+  // app opens on the drawer, where the keys are entered.
+  const settingsIpc = ipc.settings;
+  useEffect(() => {
+    if (!settingsIpc) return;
+    let stale = false;
+    settingsIpc.get().then(
+      (loaded) => {
+        if (stale) return;
+        setSettings(loaded);
+        if (loaded.needsKeys) setSettingsOpen(true);
+      },
+      (e: unknown) => {
+        if (!stale) setSettingsProblem(describe(e));
+      },
+    );
+    return () => {
+      stale = true;
+    };
+  }, [settingsIpc]);
+  // Keys saved for this session's environment connect the account at once:
+  // its figures are read again, with no restart.
+  const onSettings = useCallback(
+    (next: SettingsView, saved: EnvironmentView | null) => {
+      setSettings(next);
+      setSettingsProblem(null);
+      if (saved === next.environment) loadAccount();
+    },
+    [loadAccount],
+  );
 
   // A fill moves the balances: read them again when the count of fills does.
   const fillsSeen = useRef<number | null>(null);
@@ -610,6 +646,18 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             </>
           )
         }
+        settings={
+          settingsIpc && (
+            <button
+              type="button"
+              className="settings-toggle"
+              aria-expanded={settingsOpen}
+              onClick={() => setSettingsOpen((o) => !o)}
+            >
+              Settings
+            </button>
+          )
+        }
       />
       <SymbolBar
         fixture={fixture}
@@ -707,6 +755,15 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           trades={ticketTrades}
           reloadChain={reloadChain}
           onClose={() => setTicketOpen(false)}
+        />
+      )}
+      {settingsIpc && settingsOpen && (
+        <Settings
+          ipc={settingsIpc}
+          view={settings}
+          problem={settingsProblem}
+          onView={onSettings}
+          onClose={() => setSettingsOpen(false)}
         />
       )}
       {trading?.positions && positionsOpen && (

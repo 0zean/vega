@@ -843,6 +843,52 @@ quantity: number, price: string | null, };
 export type PositionsView = { positions: Array<PositionView>, ungrouped: Array<LotView>, journalProblem: string | null, };
 
 /**
+ * A pair of API keys to save, as typed in Settings. It comes in and never
+ * goes out: it cannot be serialised, and prints without its keys.
+ *
+ * ```compile_fail
+ * fn serialisable<T: serde::Serialize>() {}
+ * serialisable::<vega_desktop::dto::SaveKeysRequest>();
+ * ```
+ *
+ * The same lines compile for a reply, so the failure above is about the
+ * request and nothing else:
+ *
+ * ```
+ * fn serialisable<T: serde::Serialize>() {}
+ * serialisable::<vega_desktop::dto::SettingsView>();
+ * ```
+ */
+export type SaveKeysRequest = { environment: EnvironmentView, keyId: string, secretKey: string, };
+
+/**
+ * What the Settings drawer shows. Of a key it says only whether a pair is
+ * saved.
+ */
+export type SettingsView = { 
+/**
+ * The environment this session is on, fixed since it started.
+ */
+environment: EnvironmentView, 
+/**
+ * A pair is saved in the keychain for paper, and for live.
+ */
+paperKeys: boolean, liveKeys: boolean, 
+/**
+ * An account is connected for this session's environment.
+ */
+connected: boolean, 
+/**
+ * The environment the next session starts on. Live is offered only
+ * while `liveKeys` is true.
+ */
+nextEnvironment: EnvironmentView, 
+/**
+ * No account is connected: the app opens on this drawer.
+ */
+needsKeys: boolean, };
+
+/**
  * Asks for the hedge strip and explorer for `source`'s strategy.
  */
 export type HedgeRequest = { source: AnalysisSource, 
@@ -1084,4 +1130,7 @@ export const COMMANDS = {
   statistics: "statistics",
   positions: "positions",
   groupLots: "group_lots",
+  settings: "settings",
+  saveKeys: "save_keys",
+  chooseEnvironment: "choose_environment",
 } as const;

@@ -327,6 +327,12 @@ impl Trading {
         lock(&self.assets).get(symbol).copied()
     }
 
+    /// Forgets the positions read: the next thing that needs them reads
+    /// them again.
+    pub fn forget_holdings(&self) {
+        *lock(&self.holdings) = Holdings::default();
+    }
+
     /// The account's positions, as last read.
     pub fn holdings(&self) -> Holdings {
         lock(&self.holdings).clone()

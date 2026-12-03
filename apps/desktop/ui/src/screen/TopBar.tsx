@@ -16,9 +16,14 @@ export function accountFailure(error: unknown): string {
   return e && "message" in e ? e.message : String(error);
 }
 
+/** The badge when the account call failed: which account the keys reach is
+ * then not known, so it is not called Paper. */
+export const UNKNOWN_ENVIRONMENT = "Unknown";
+
 /**
- * Net liquidation, day P&L and the environment badge. The badge shows even
- * before the account answers, so the environment is never in doubt. While
+ * Net liquidation, day P&L and the environment badge. The badge names the
+ * environment only once the shell has said which it is: until it answers
+ * the badge waits, and when the account call fails it reads "Unknown". While
  * live trading is enabled the bar says so, for as long as it is; on the
  * live environment with it off, enabling it takes a second, explicit click.
  */
@@ -26,17 +31,26 @@ export function TopBar({
   state,
   onEnableLive,
   orders,
+  settings,
 }: {
   state: AccountState;
   onEnableLive?: () => void;
   /** The open orders, shown after the account's figures. */
   orders?: ReactNode;
+  /** The Settings button, at the end of the bar. */
+  settings?: ReactNode;
 }) {
-  const environment = state.status === "loaded" ? state.account.environment : "paper";
+  const environment = state.status === "loaded" ? state.account.environment : null;
   const liveTrading = state.status === "loaded" && state.account.liveTrading;
   return (
     <header className="top-bar" aria-label="Account">
-      <span className={`badge ${environment}`}>{ENVIRONMENT_LABEL[environment]}</span>
+      {environment ? (
+        <span className={`badge ${environment}`}>{ENVIRONMENT_LABEL[environment]}</span>
+      ) : (
+        <span className="badge unknown" data-badge={state.status}>
+          {state.status === "failed" ? UNKNOWN_ENVIRONMENT : "…"}
+        </span>
+      )}
       {liveTrading && (
         <span className="badge live-trading" role="status">
           Live trading on
@@ -47,6 +61,7 @@ export function TopBar({
       )}
       <Figures state={state} />
       {orders}
+      {settings}
     </header>
   );
 }

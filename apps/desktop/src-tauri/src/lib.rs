@@ -20,6 +20,7 @@ pub mod payload;
 pub mod positions;
 pub mod rates;
 pub mod secrets;
+pub mod settings;
 pub mod store;
 pub mod templates;
 pub mod trading;
@@ -78,7 +79,7 @@ async fn load_chain(
 /// in `.env`). A failure to read the keychain is reported once and treated
 /// as no keys; it never stops the app.
 fn saved_keys(environment: Environment) -> Option<Credentials> {
-    let store = secrets::KeyringStore::new(secrets::KeyringStore::SERVICE);
+    let store = keychain();
     match secrets::startup_credentials(&store, environment, &secrets::dotenv_dir()) {
         Ok(found) => found,
         Err(e) => {
@@ -195,18 +196,67 @@ fn enable_live_trading(
     trading::enable_live_trading(&shell, &confirmation)
 }
 
+fn keychain() -> secrets::KeyringStore {
+    secrets::KeyringStore::new(secrets::KeyringStore::SERVICE)
+}
+
+#[tauri::command]
+fn settings(shell: tauri::State<'_, AppShell>) -> Result<dto::SettingsView, IpcError> {
+    settings::settings(&shell, &keychain())
+}
+
+/// Saves a pair of keys and, when they are for this session's
+/// environment, connects the account and starts the trade stream on them.
+#[tauri::command]
+fn save_keys(
+    app: tauri::AppHandle,
+    shell: tauri::State<'_, AppShell>,
+    request: dto::SaveKeysRequest,
+) -> Result<dto::SettingsView, IpcError> {
+    settings::save_keys(&shell, &keychain(), &AppConnector(app), &request)
+}
+
+#[tauri::command]
+fn choose_environment(
+    shell: tauri::State<'_, AppShell>,
+    environment: dto::EnvironmentView,
+) -> Result<dto::SettingsView, IpcError> {
+    settings::choose_environment(&shell, &keychain(), environment)
+}
+
 /// The account for `environment` on `keys`.
+fn connect(environment: Environment, keys: Credentials) -> Result<Account, String> {
+    ReqwestTransport::new(REQUEST_TIMEOUT)
+        .map(|transport| RestClient::new(transport, keys, RestConfig::alpaca(environment)))
+        .map_err(|e| format!("the HTTP client could not start: {e}"))
+}
+
+/// [`connect`], with a failure reported and passed over.
 fn connect_account(environment: Environment, keys: Credentials) -> Option<Account> {
-    match ReqwestTransport::new(REQUEST_TIMEOUT) {
-        Ok(transport) => Some(RestClient::new(
-            transport,
-            keys,
-            RestConfig::alpaca(environment),
-        )),
-        Err(e) => {
-            eprintln!("vega: the HTTP client could not start: {e}");
-            None
+    connect(environment, keys)
+        .map_err(|e| eprintln!("vega: {e}"))
+        .ok()
+}
+
+/// The tasks following the trade stream, so that new keys can stop the
+/// ones running on the old.
+#[derive(Default)]
+struct Streams(std::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>);
+
+/// What keys saved in Settings are turned into, in the running app.
+struct AppConnector(tauri::AppHandle);
+
+impl settings::Connector<Account> for AppConnector {
+    fn account(&self, environment: Environment, keys: &Credentials) -> Result<Account, String> {
+        connect(environment, keys.clone())
+    }
+
+    fn start_stream(&self, environment: Environment, keys: Credentials) {
+        // Daily bars come over a connection of their own, on the same keys.
+        if let Some(history) = connect_account(environment, keys.clone()) {
+            self.0.state::<AppShell>().replace_history(history);
         }
+        start_trade_stream(self.0.clone(), environment, keys);
     }
 }
 
@@ -226,6 +276,12 @@ async fn reread(app: &tauri::AppHandle) {
 /// missed, so each time it starts listening, the first time included, the
 /// open orders are read again.
 fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Credentials) {
+    let streams = app.state::<Streams>();
+    let mut running = streams.0.lock().unwrap_or_else(|p| p.into_inner());
+    // A stream on keys since replaced is stopped first.
+    for task in running.drain(..) {
+        task.abort();
+    }
     let (updates, mut received) = tokio::sync::mpsc::channel(64);
     let stream = TradeStream::new(
         WebSocketConnector::json(trade_stream_url(environment)),
@@ -233,12 +289,13 @@ fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Cre
         StreamConfig::default(),
     );
     let stats = stream.stats();
-    tauri::async_runtime::spawn(async move {
+    running.push(tauri::async_runtime::spawn(async move {
         if let Err(e) = stream.run(updates).await {
             eprintln!("vega: the trade stream stopped: {e}");
         }
-    });
-    tauri::async_runtime::spawn(async move {
+    }));
+    let app = app.clone();
+    running.push(tauri::async_runtime::spawn(async move {
         let mut watch = trading::ListenWatch::default();
         let mut check = tokio::time::interval(LISTEN_CHECK);
         loop {
@@ -253,22 +310,30 @@ fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Cre
                 reread(&app).await;
             }
         }
-    });
+    }));
 }
 
-/// The archive's file, in the app's data folder.
-const ARCHIVE_FILE: &str = "vega.sqlite";
+/// The file the archive, the bar cache and the journal share, in the app's
+/// data folder. Paper and live each have their own, so the journal of one
+/// never shows, or is traded against, in the other.
+fn archive_file(environment: Environment) -> &'static str {
+    match environment {
+        Environment::Paper => "vega.sqlite",
+        Environment::Live => "vega-live.sqlite",
+    }
+}
 
 /// Opens the archive and runs its job for as long as the app is open. A
 /// failure to open it is reported once and the app carries on without one.
 fn start_archive(app: tauri::AppHandle) {
+    let file = archive_file(app.state::<AppShell>().environment());
     let opened = app
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())
         .and_then(|dir| {
             std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            store::Archive::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string())
+            store::Archive::open(&dir.join(file)).map_err(|e| e.to_string())
         });
     let archive = match opened {
         Ok(archive) => archive,
@@ -287,7 +352,7 @@ fn start_archive(app: tauri::AppHandle) {
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())
-        .and_then(|dir| bars::BarCache::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string()));
+        .and_then(|dir| bars::BarCache::open(&dir.join(file)).map_err(|e| e.to_string()));
     match cache {
         Ok(cache) => {
             if app.state::<AppShell>().attach_bar_cache(cache).is_err() {
@@ -301,7 +366,7 @@ fn start_archive(app: tauri::AppHandle) {
         .path()
         .app_data_dir()
         .map_err(|e| e.to_string())
-        .and_then(|dir| journal::Journal::open(&dir.join(ARCHIVE_FILE)).map_err(|e| e.to_string()));
+        .and_then(|dir| journal::Journal::open(&dir.join(file)).map_err(|e| e.to_string()));
     match journal {
         Ok(journal) => {
             if app.state::<AppShell>().attach_journal(journal).is_err() {
@@ -369,9 +434,10 @@ fn load_rates(app: &tauri::AppHandle) {
     let _ = app.state::<AppShell>().attach_rates(table);
 }
 
-/// Starts the app, on paper.
+/// Starts the app on the environment chosen in Settings: paper, unless
+/// live was chosen and live keys are saved.
 pub fn run() {
-    let environment = Environment::default();
+    let environment = settings::startup_environment(&keychain());
     let keys = saved_keys(environment);
     let account = keys
         .clone()
@@ -387,6 +453,7 @@ pub fn run() {
     }
     tauri::Builder::default()
         .manage(shell)
+        .manage(Streams::default())
         .setup(move |app| {
             load_rates(app.handle());
             start_archive(app.handle().clone());
@@ -411,7 +478,10 @@ pub fn run() {
             hedge,
             statistics,
             positions,
-            group_lots
+            group_lots,
+            settings,
+            save_keys,
+            choose_environment
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

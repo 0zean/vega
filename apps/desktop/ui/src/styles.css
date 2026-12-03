@@ -1015,3 +1015,100 @@ table.scoreboard .scored-from {
 .positions-toggle + .open-orders {
   margin-left: 0;
 }
+
+/* The Settings drawer (M10-06), on the right, under the top bar. */
+.badge.unknown {
+  background: #e5e7eb;
+  color: #374151;
+}
+
+.top-bar .settings-toggle {
+  font: inherit;
+  margin-left: auto;
+}
+
+.settings {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  width: 400px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  padding: 12px 16px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  z-index: 20;
+}
+
+.settings > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+}
+
+.settings h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.settings h3 {
+  margin: 12px 0 4px;
+  font-size: 13px;
+}
+
+.settings h3 span {
+  font-weight: 400;
+  margin-left: 6px;
+}
+
+.settings .keys,
+.settings .environment {
+  display: grid;
+  gap: 6px;
+  margin: 0 0 12px;
+}
+
+.settings .keys label {
+  display: grid;
+  gap: 2px;
+  font-size: 12px;
+}
+
+.settings .keys input {
+  font: inherit;
+  padding: 3px 6px;
+}
+
+.settings .keys button {
+  font: inherit;
+  justify-self: start;
+}
+
+.settings .environment {
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 8px 12px;
+}
+
+.settings .environment p {
+  margin: 0;
+}
+
+.settings .saved {
+  color: var(--long);
+}
+
+.settings .notice {
+  margin: 0 0 8px;
+  padding: 6px 8px;
+  border-radius: 6px;
+  background: #fef3c7;
+}
+
+.settings .problem {
+  margin: 0;
+  color: var(--short);
+}

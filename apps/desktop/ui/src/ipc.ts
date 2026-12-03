@@ -17,6 +17,9 @@ import {
   type PositionsView,
   type ResolvedView,
   type ReviewedView,
+  type SaveKeysRequest,
+  type SettingsView,
+  type EnvironmentView,
   type StatisticsRequest,
   type StatisticsView,
   type SubmittedView,
@@ -37,6 +40,17 @@ export interface Ipc {
   /** Path statistics, asked for once the curves are drawn; absent where
    * they are not offered. */
   statistics?(request: StatisticsRequest): Promise<StatisticsView>;
+  /** API keys and the environment; absent where there is no Settings drawer. */
+  settings?: SettingsIpc;
+}
+
+/** The Settings drawer's commands. No reply carries a key. */
+export interface SettingsIpc {
+  get(): Promise<SettingsView>;
+  /** Saves a pair; for this session's environment it also connects the account. */
+  saveKeys(request: SaveKeysRequest): Promise<SettingsView>;
+  /** Chooses the environment the next session starts on. */
+  chooseEnvironment(environment: EnvironmentView): Promise<SettingsView>;
 }
 
 /** The order commands. Submit takes only the id a review returned. */
@@ -92,6 +106,12 @@ export const tauriIpc: Ipc = {
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
   hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
   statistics: (request) => invoke<StatisticsView>(COMMANDS.statistics, { request }),
+  settings: {
+    get: () => invoke<SettingsView>(COMMANDS.settings),
+    saveKeys: (request) => invoke<SettingsView>(COMMANDS.saveKeys, { request }),
+    chooseEnvironment: (environment) =>
+      invoke<SettingsView>(COMMANDS.chooseEnvironment, { environment }),
+  },
   trading: {
     ticket: (request) => invoke<TicketView>(COMMANDS.ticket, { request }),
     reviewOrder: (request) => invoke<ReviewedView>(COMMANDS.reviewOrder, { request }),
