@@ -1,0 +1,44 @@
+{
+  "paths": 2000,
+  "steps": 20,
+  "unhedgedMean": -1.5361382870721998,
+  "unhedgedVariance": 11184.749902949854,
+  "halfWidth": 5.690172422861657,
+  "rows": [
+    {
+      "halfWidth": 0.0,
+      "meanCost": 4.439831102674165,
+      "hedgedMean": -5.115271631195015,
+      "hedgedVariance": 4122.024117048076,
+      "trades": 20.0
+    },
+    {
+      "halfWidth": 2.8450862114308286,
+      "meanCost": 2.978664111239571,
+      "hedgedMean": -3.602439812906088,
+      "hedgedVariance": 4287.805877543748,
+      "trades": 12.877
+    },
+    {
+      "halfWidth": 5.690172422861657,
+      "meanCost": 2.2610014684979873,
+      "hedgedMean": -2.9813279343234287,
+      "hedgedVariance": 4547.916044584046,
+      "trades": 10.5845
+    },
+    {
+      "halfWidth": 11.380344845723315,
+      "meanCost": 1.4318570524547791,
+      "hedgedMean": -2.4441120006252506,
+      "hedgedVariance": 5453.4002805146865,
+      "trades": 7.1335
+    },
+    {
+      "halfWidth": null,
+      "meanCost": 0.0,
+      "hedgedMean": -1.5361382870721998,
+      "hedgedVariance": 11184.749902949854,
+      "trades": 0.0
+    }
+  ]
+}

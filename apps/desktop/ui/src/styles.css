@@ -716,6 +716,29 @@ table.scoreboard .scored-from {
   color: #92400e;
 }
 
+.hedge-strip .tightness {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hedge-strip .tightness input {
+  width: 96px;
+}
+
+.hedge-strip .muted {
+  color: var(--muted);
+}
+
+.explorer.scenarios td,
+.explorer.policy td {
+  text-align: right;
+}
+
+.explorer.policy tr[aria-current="true"] {
+  font-weight: 600;
+}
+
 .explorer {
   margin-top: 8px;
   border-collapse: collapse;

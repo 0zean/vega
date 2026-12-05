@@ -905,7 +905,8 @@ cost: number,
  */
 riskAversion: number, 
 /**
- * Expected change in IV per $1 move at the 30-day tenor (M5-02).
+ * Expected change in IV per $1 move at the 30-day tenor (M5-02): what
+ * is used when no response has been fitted for the underlying.
  */
 spotVolPerDollar: number, hardToBorrow: boolean, };
 
@@ -942,6 +943,60 @@ perDollar: number | null,
  * this.
  */
 change: Array<number>, };
+
+/**
+ * The implied vol's response to spot as fitted for the underlying, from
+ * the archive's 30-day IV and the bar history (M10-05, M11-03).
+ */
+export type SpotVolView = { 
+/**
+ * β: the change in 30-day IV for a rise of 100% in spot, after
+ * shrinkage. What the adjusted delta uses, as β / spot per dollar.
+ */
+beta: number, 
+/**
+ * The fitted slope before shrinkage.
+ */
+raw: number, 
+/**
+ * Daily changes fitted.
+ */
+days: number, 
+/**
+ * The weight the fit keeps: days / (days + 60).
+ */
+shrinkage: number, 
+/**
+ * β / spot: the change in IV per $1 at today's spot.
+ */
+perDollar: number, };
+
+/**
+ * The scenario grid (M5-01): the position's value with spot moved and IV
+ * shocked.
+ */
+export type ScenarioView = { 
+/**
+ * Spot moves as shares of today's spot: −0.20 is 20% lower.
+ */
+spotMoves: Array<number>, 
+/**
+ * IV shocks at the 30-day tenor, in vol; each leg's is scaled by
+ * √(30 / days to its expiry).
+ */
+ivShocks: Array<number>, 
+/**
+ * The underlying's price in each column.
+ */
+spots: Array<number>, 
+/**
+ * `values[i][j]`: dollars under `ivShocks[i]` with spot at `spots[j]`.
+ */
+values: Array<Array<number>>, 
+/**
+ * The position's value now.
+ */
+current: number, };
 
 /**
  * The hedge strip: deltas, band, triggers and prompts, and the explorer's
@@ -986,7 +1041,56 @@ explorerNote: string | null,
  * stock says it is hard to borrow or cannot be sold short, or the
  * request said so. No candidate sells shares short then.
  */
-hardToBorrow: boolean, };
+hardToBorrow: boolean, 
+/**
+ * The fitted IV response the adjusted delta used; null when there is
+ * no archive or history to fit one on, and the request's own figure
+ * was used.
+ */
+spotVol: SpotVolView | null, 
+/**
+ * Today's scenario grid.
+ */
+scenarios: ScenarioView, };
+
+/**
+ * One band width in the policy simulation.
+ */
+export type PolicyRowView = { 
+/**
+ * The band's half-width in shares; null is never hedging.
+ */
+halfWidth: number | null, 
+/**
+ * Mean dollars paid in trading costs per path.
+ */
+meanCost: number, 
+/**
+ * Mean and variance of the hedged P&L to the first expiry.
+ */
+hedgedMean: number, hedgedVariance: number, 
+/**
+ * Mean trades per path.
+ */
+trades: number, };
+
+/**
+ * The policy simulation (M5-05): the band replayed over simulated paths
+ * to the first expiry at five widths, narrowest first.
+ */
+export type PolicyView = { paths: number, 
+/**
+ * Times the hedge is looked at on each path.
+ */
+steps: number, 
+/**
+ * Mean and variance of the P&L left unhedged.
+ */
+unhedgedMean: number, unhedgedVariance: number, 
+/**
+ * The band on the strip, for marking its row.
+ */
+halfWidth: number, rows: Array<PolicyRowView>, };
 
 /**
  * Asks for the path statistics of the strategy `analysis` names, on the
@@ -1127,6 +1231,7 @@ export const COMMANDS = {
   resolveOrder: "resolve_order",
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
+  policy: "policy",
   statistics: "statistics",
   positions: "positions",
   groupLots: "group_lots",

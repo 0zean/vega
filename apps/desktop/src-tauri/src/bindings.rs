@@ -185,7 +185,11 @@ pub fn render() -> String {
     declare::<SettingsView>(&cfg, &mut out);
     declare::<HedgeRequest>(&cfg, &mut out);
     declare::<CandidateView>(&cfg, &mut out);
+    declare::<crate::dto::SpotVolView>(&cfg, &mut out);
+    declare::<crate::dto::ScenarioView>(&cfg, &mut out);
     declare::<HedgeView>(&cfg, &mut out);
+    declare::<crate::dto::PolicyRowView>(&cfg, &mut out);
+    declare::<crate::dto::PolicyView>(&cfg, &mut out);
     declare::<StatisticsRequest>(&cfg, &mut out);
     declare::<EstimateView>(&cfg, &mut out);
     declare::<TouchView>(&cfg, &mut out);
@@ -242,6 +246,7 @@ pub fn render() -> String {
     out.push_str("  resolveOrder: \"resolve_order\",\n");
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
+    out.push_str("  policy: \"policy\",\n");
     out.push_str("  statistics: \"statistics\",\n");
     out.push_str("  positions: \"positions\",\n");
     out.push_str("  groupLots: \"group_lots\",\n");

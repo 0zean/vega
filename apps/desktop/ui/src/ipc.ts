@@ -14,6 +14,7 @@ import {
   type IpcError,
   type OpenOrdersView,
   type OrderStatusView,
+  type PolicyView,
   type PositionsView,
   type ResolvedView,
   type ReviewedView,
@@ -37,6 +38,10 @@ export interface Ipc {
   trading?: TradingIpc;
   /** The hedge strip and explorer; absent where hedging is not offered. */
   hedge?(request: HedgeRequest): Promise<HedgeView>;
+  /** The band simulation, for the strip's request; a later one stops an
+   * earlier one still running, which then rejects. Absent where it is not
+   * offered. */
+  policy?(request: HedgeRequest): Promise<PolicyView>;
   /** Path statistics, asked for once the curves are drawn; absent where
    * they are not offered. */
   statistics?(request: StatisticsRequest): Promise<StatisticsView>;
@@ -105,6 +110,7 @@ export const tauriIpc: Ipc = {
   loadAccount: () => invoke<AccountView>(COMMANDS.loadAccount),
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
   hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
+  policy: (request) => invoke<PolicyView>(COMMANDS.policy, { request }),
   statistics: (request) => invoke<StatisticsView>(COMMANDS.statistics, { request }),
   settings: {
     get: () => invoke<SettingsView>(COMMANDS.settings),

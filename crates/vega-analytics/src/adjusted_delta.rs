@@ -31,6 +31,8 @@
 //! `n / (n + 60)`, with `n` the number of daily changes, so 60 days of
 //! evidence count half.
 
+use vega_domain::NaiveDate;
+
 use crate::dynamics::SpotVolBeta;
 use crate::multi_expiry::{GreeksByExpiry, TENOR_WEIGHT_DAYS};
 
@@ -179,4 +181,28 @@ pub fn fit(spots: &[f64], vols: &[f64]) -> Result<SpotVolFit, FitError> {
         weight,
         beta: raw * weight,
     })
+}
+
+/// Fits β from two dated series, each ascending: the underlying's
+/// split-adjusted daily closes, and its 30-day implied vol on the days one
+/// was recorded (`None` where a day's chain had none). Only days in both
+/// are used, and each change is from one such day to the next, however
+/// many days lie between.
+pub fn fit_dated(
+    closes: &[(NaiveDate, f64)],
+    vols: &[(NaiveDate, Option<f64>)],
+) -> Result<SpotVolFit, FitError> {
+    let (mut spots, mut ivs) = (Vec::new(), Vec::new());
+    let mut close = closes.iter().peekable();
+    for &(day, vol) in vols {
+        let Some(vol) = vol else { continue };
+        while close.next_if(|(d, _)| *d < day).is_some() {}
+        if let Some(&&(d, spot)) = close.peek()
+            && d == day
+        {
+            spots.push(spot);
+            ivs.push(vol);
+        }
+    }
+    fit(&spots, &ivs)
 }

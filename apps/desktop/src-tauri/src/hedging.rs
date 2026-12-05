@@ -12,14 +12,30 @@
 //! strike, as the analysis's L0 uses. Entry vols and a profit target are
 //! not known here, so the vol-band and target prompts wait for the
 //! journal's entry record.
+//!
+//! **The IV response** (M10-05). For a live underlying the adjusted delta
+//! uses the response fitted on its own history ([`fitted_response`]): the
+//! archive's 30-day IV against the bar history's closes, day by day, as
+//! β / spot per dollar (M11-03). With no archive or no history there is
+//! nothing to fit and the request's own figure is used, which the screen
+//! sends as zero.
+//!
+//! **The scenario grid** (M5-01) is today's, on the standard axes.
+//!
+//! **The policy simulation** (M5-05) is its own command, [`policy`]: the
+//! band replayed to the first expiry at five widths. It is slow on a live
+//! chain, so it is asked for apart from the strip, and one asked for later
+//! stops one still running.
 
-use vega_analytics::adjusted_delta::{Scaling, SpotVol, adjusted_delta};
+use vega_analytics::adjusted_delta::{Scaling, SpotVol, SpotVolFit, adjusted_delta, fit_dated};
 use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel, Valued};
 use vega_analytics::band::{BandInputs, TriggerGrid, half_width, triggers};
 use vega_analytics::dynamics::{Observed, StickyStrike, VolFn};
 use vega_analytics::forward::CarryCurve;
-use vega_analytics::multi_expiry::{MultiExpiryProfile, RateCurve, SurfaceMarket};
+use vega_analytics::multi_expiry::{Horizon, MultiExpiryProfile, RateCurve, SurfaceMarket};
+use vega_analytics::policy::{self, Policy, Tabulated};
 use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
+use vega_analytics::scenario::{ScenarioAxes, scenario_grid};
 use vega_analytics::stats::expected_move;
 use vega_app::analysis::MarketParams;
 use vega_app::ports::Clock;
@@ -27,14 +43,15 @@ use vega_app::prompts::{
     ExpiryDayWarning, Lifecycle, Prompt, ShortLeg, expiry_day_warnings, prompts,
 };
 use vega_domain::{
-    ChainSnapshot, Decimal, Expiry, Instrument, Money, OccSymbol, Strategy, days_to_close,
-    market_date,
+    ChainSnapshot, Decimal, Expiry, Instrument, Money, NaiveDate, OccSymbol, Strategy, Symbol,
+    TimeDelta, days_to_close, market_date,
 };
+use vega_quant::paths::{self, Gbm, PathSpec};
 
 use crate::commands::{STALE_AFTER, Shell, resolve};
 use crate::dto::{
     AnalysisSource, AnalyzeRequest, CandidateView, HedgeRequest, HedgeView, IpcError, ModelRequest,
-    TradeRequest,
+    PolicyRowView, PolicyView, ScenarioView, SpotVolView, TradeRequest,
 };
 use crate::trading::{TradeError, check_held, permissions, strategy_and_chain};
 
@@ -43,6 +60,24 @@ pub const EXPLORER_PATHS: usize = 4000;
 pub const EXPLORER_SEED: u64 = 20261130;
 /// CVaR level: the worst 5%.
 pub const EXPLORER_LEVEL: f64 = 0.95;
+
+/// Paths the policy simulation replays the band on, in antithetic pairs,
+/// and their seed.
+pub const POLICY_PATHS: usize = 2000;
+pub const POLICY_SEED: u64 = 20261203;
+/// The most times the hedge is looked at on a path: once a day to the
+/// first expiry, or this many times evenly spread when it is further off.
+pub const POLICY_STEPS: usize = 20;
+/// Prices the position is valued at for each step; paths read between
+/// them. They span four standard deviations of the move to the expiry.
+pub const POLICY_POINTS: usize = 41;
+const POLICY_REACH: f64 = 4.0;
+/// Threads the paths are replayed on. Two: the answer is the same on any
+/// number, and this is not work to take the whole machine for.
+const POLICY_THREADS: usize = 2;
+/// The band widths simulated, as multiples of the strip's band; and after
+/// them, never hedging.
+pub const POLICY_WIDTHS: [f64; 4] = [0.0, 0.5, 1.0, 2.0];
 
 fn invalid(message: impl Into<String>) -> IpcError {
     IpcError::Invalid {
@@ -105,6 +140,91 @@ pub fn hedge<K: Clock, A>(
     shell: &Shell<K, A>,
     request: &HedgeRequest,
 ) -> Result<HedgeView, IpcError> {
+    match measure(shell, request, &Want::Strip)? {
+        Measured::Strip(view) => Ok(*view),
+        Measured::Policy(_) => unreachable!("the strip was asked for"),
+    }
+}
+
+/// The policy simulation for `request`'s strategy on the market its strip
+/// is measured on: the strip's band at half, one and two times its width,
+/// rehedging at every look, and never hedging, each replayed over
+/// [`POLICY_PATHS`] paths to the first expiry.
+///
+/// Asking supersedes every simulation asked for before: one still running
+/// stops at its next step with [`IpcError::Superseded`].
+pub fn policy<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+) -> Result<PolicyView, IpcError> {
+    policy_watched(shell, request, &|_| {})
+}
+
+/// [`policy`], with `progress` told each step as its prices are about to
+/// be valued.
+pub fn policy_watched<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+    progress: &dyn Fn(usize),
+) -> Result<PolicyView, IpcError> {
+    let ticket = shell.begin_policy();
+    match measure(shell, request, &Want::Policy { ticket, progress })? {
+        Measured::Policy(view) => Ok(view),
+        Measured::Strip(_) => unreachable!("the simulation was asked for"),
+    }
+}
+
+/// What to measure on the position's market.
+enum Want<'a> {
+    Strip,
+    Policy {
+        ticket: u64,
+        progress: &'a dyn Fn(usize),
+    },
+}
+
+enum Measured {
+    Strip(Box<HedgeView>),
+    Policy(PolicyView),
+}
+
+/// The IV response fitted for `underlying` on the days before `today`: the
+/// archive's 30-day IV, by the method today's figure uses, against the
+/// closes of the history held for `today`. `None` with no archive, no
+/// history loaded, or nothing in common to fit.
+pub fn fitted_response<K: Clock, A>(
+    shell: &Shell<K, A>,
+    underlying: &Symbol,
+    chain: &std::sync::Arc<ChainSnapshot>,
+) -> Option<SpotVolFit> {
+    let today = market_date(chain.as_of());
+    let history = shell.history_on(underlying, today)?;
+    let prices = history.prices.value()?;
+    let closes: Vec<(NaiveDate, f64)> = prices
+        .dates
+        .iter()
+        .copied()
+        .zip(prices.closes.iter().copied())
+        .filter(|(day, _)| *day < today)
+        .collect();
+    let method = shell.live_baseline(underlying, chain).iv_method;
+    let vols: Vec<(NaiveDate, Option<f64>)> = shell
+        .archive()?
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .atm_iv_series(underlying, method)
+        .ok()?
+        .into_iter()
+        .filter(|(day, _)| *day < today)
+        .collect();
+    fit_dated(&closes, &vols).ok()
+}
+
+fn measure<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+    want: &Want<'_>,
+) -> Result<Measured, IpcError> {
     if !(request.cost.is_finite() && request.cost >= 0.0) {
         return Err(invalid("the hedging cost must be zero or more"));
     }
@@ -130,12 +250,17 @@ pub fn hedge<K: Clock, A>(
     if years <= 0.0 {
         return Err(invalid("the front expiry has passed"));
     }
+    let fitted = match &request.source {
+        AnalysisSource::Live { .. } => fitted_response(shell, strategy.underlying(), &chain),
+        AnalysisSource::Fixture { .. } => None,
+    };
     let position = Position {
         strategy: &strategy,
         chain: &chain,
         market,
         front,
         years,
+        fitted,
     };
     match &resolved.request.market_model {
         Some(model) => {
@@ -152,6 +277,7 @@ pub fn hedge<K: Clock, A>(
                 surface,
                 LeisenReimer::default(),
                 false,
+                want,
             )
         }
         None => {
@@ -173,7 +299,7 @@ pub fn hedge<K: Clock, A>(
                 vols: &vols,
                 dynamics: &StickyStrike,
             };
-            strip(shell, request, &position, surface, BlackScholes, true)
+            strip(shell, request, &position, surface, BlackScholes, true, want)
         }
     }
 }
@@ -197,6 +323,8 @@ struct Position<'a> {
     front: Expiry,
     /// Years to the front expiry.
     years: f64,
+    /// The IV response fitted for the underlying, if one could be.
+    fitted: Option<SpotVolFit>,
 }
 
 /// `value` at each of `at`, read linearly between [`VALUE_POINTS`] points
@@ -232,13 +360,15 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
     surface: SurfaceMarket<'_>,
     pricer: P,
     exact: bool,
-) -> Result<HedgeView, IpcError> {
+    want: &Want<'_>,
+) -> Result<Measured, IpcError> {
     let Position {
         strategy,
         chain,
         market,
         front,
         years,
+        fitted,
     } = *position;
     let today = market_date(chain.as_of());
     let spot = chain.spot().as_f64();
@@ -247,9 +377,14 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
     let profile = MultiExpiryProfile::new(strategy, Money::ZERO, surface, pricer)
         .map_err(|e| invalid(e.to_string()))?;
     let now = profile.now();
-    let response = SpotVol {
-        per_dollar: request.spot_vol_per_dollar,
-        scaling: Scaling::TenorScaled,
+    // The archive's IV is the 30-day one, so the fitted response is the
+    // 30-day response, scaled to each expiry as the request's is.
+    let response = match &fitted {
+        Some(fit) => fit.response(spot, Scaling::TenorScaled),
+        None => SpotVol {
+            per_dollar: request.spot_vol_per_dollar,
+            scaling: Scaling::TenorScaled,
+        },
     };
     let greeks = now.greeks_at(spot);
     let deltas = adjusted_delta(&greeks, &response);
@@ -261,6 +396,18 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         rate: market.rate,
         years,
     });
+    if let Want::Policy { ticket, progress } = *want {
+        let simulated = Simulated {
+            profile: &profile,
+            now: &now,
+            response,
+            band,
+            cost: request.cost,
+            today,
+        };
+        return simulate_policy(shell, position, &simulated, ticket, progress)
+            .map(Measured::Policy);
+    }
     let found = triggers(
         |s| adjusted_delta(&now.greeks_at(s), &response).adjusted,
         spot,
@@ -412,7 +559,22 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         })
         .collect::<Result<Vec<_>, IpcError>>()?;
 
-    Ok(HedgeView {
+    let grid = scenario_grid(&now, spot, ScenarioAxes::standard());
+    Ok(Measured::Strip(Box::new(HedgeView {
+        spot_vol: fitted.map(|fit| SpotVolView {
+            beta: fit.beta,
+            raw: fit.raw,
+            days: u32::try_from(fit.changes).unwrap_or(u32::MAX),
+            shrinkage: fit.weight,
+            per_dollar: fit.per_dollar(spot),
+        }),
+        scenarios: ScenarioView {
+            spot_moves: grid.axes.spot_moves,
+            iv_shocks: grid.axes.iv_shocks,
+            spots: grid.spots,
+            values: grid.values,
+            current: grid.current,
+        },
         delta: deltas.black_scholes,
         adjusted_delta: deltas.adjusted,
         half_width: band,
@@ -434,5 +596,126 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         candidates,
         explorer_note,
         hard_to_borrow,
+    })))
+}
+
+/// What the simulation replays: the position's profile, its measures today
+/// and the band they give.
+struct Simulated<'a, 'p, P> {
+    profile: &'p MultiExpiryProfile<'p, P>,
+    now: &'a Horizon<'p, P>,
+    response: SpotVol,
+    band: f64,
+    cost: f64,
+    today: NaiveDate,
+}
+
+/// The band at each width over paths to the front expiry. The paths are
+/// geometric Brownian motion at the market's vol, drifting at the rate
+/// less the carry, as the explorer's terminal prices do. The position is
+/// valued, and its adjusted delta taken, at [`POLICY_POINTS`] prices for
+/// each step; `progress` hears of each step, and a later simulation's
+/// ticket stops this one there.
+fn simulate_policy<K, A, P: Pricer + Copy>(
+    shell: &Shell<K, A>,
+    position: &Position<'_>,
+    simulated: &Simulated<'_, '_, P>,
+    ticket: u64,
+    progress: &dyn Fn(usize),
+) -> Result<PolicyView, IpcError> {
+    let Position {
+        chain,
+        market,
+        front,
+        years,
+        ..
+    } = *position;
+    let Simulated {
+        profile,
+        now,
+        response,
+        band,
+        cost,
+        today,
+    } = *simulated;
+    let spot = chain.spot().as_f64();
+    // One look a day to the expiry, or `POLICY_STEPS` spread evenly; on
+    // the expiry's own day, one at the start.
+    let days = front.days_from(today).max(0) as usize;
+    let steps = days.clamp(1, POLICY_STEPS);
+    let day_of = |step: usize| today + TimeDelta::days((step * days / steps) as i64);
+    let later = (1..=steps)
+        .map(|step| profile.at(day_of(step)))
+        .collect::<Result<Vec<_>, _>>()
+        .map_err(|e| invalid(e.to_string()))?;
+
+    let reach = POLICY_REACH * market.vol * years.sqrt();
+    let range = (spot * (-reach).exp(), spot * reach.exp());
+    let mut told = None;
+    let table = Tabulated::build(steps, range, POLICY_POINTS, |step, s| {
+        if told != Some(step) {
+            told = Some(step);
+            progress(step);
+            if shell.latest_policy() != ticket {
+                return None;
+            }
+        }
+        let horizon = if step == 0 { now } else { &later[step - 1] };
+        // Nothing is hedged at the end, so no delta is needed there.
+        let delta = if step == steps {
+            0.0
+        } else {
+            adjusted_delta(&horizon.greeks_at(s), &response).adjusted
+        };
+        Some((horizon.value_at(s), delta))
+    })
+    .ok_or(IpcError::Superseded)?;
+
+    let spec = PathSpec {
+        paths: POLICY_PATHS,
+        steps,
+        years,
+        seed: POLICY_SEED,
+        antithetic: true,
+    };
+    let model = Gbm {
+        spot,
+        drift: market.rate - market.carry_yield,
+        vol: market.vol,
+    };
+    let paths =
+        paths::simulate(&model, &spec, POLICY_THREADS).map_err(|e| invalid(e.to_string()))?;
+    let widths = POLICY_WIDTHS
+        .iter()
+        .map(|multiple| Some(multiple * band))
+        .chain([None]);
+    let mut unhedged = None;
+    let mut rows = Vec::new();
+    for width in widths {
+        if shell.latest_policy() != ticket {
+            return Err(IpcError::Superseded);
+        }
+        let rule = Policy {
+            half_width: width.unwrap_or(f64::INFINITY),
+            cost,
+        };
+        let result = policy::simulate(&table, &paths, &rule, POLICY_THREADS);
+        unhedged = Some(result.unhedged);
+        rows.push(PolicyRowView {
+            half_width: width,
+            mean_cost: result.mean_cost,
+            hedged_mean: result.hedged.mean,
+            hedged_variance: result.hedged.variance,
+            trades: result.trades as f64 / POLICY_PATHS as f64,
+        });
+    }
+    let unhedged = unhedged.expect("five widths were simulated");
+    Ok(PolicyView {
+        paths: POLICY_PATHS as u32,
+        steps: steps as u32,
+        unhedged_mean: unhedged.mean,
+        unhedged_variance: unhedged.variance,
+        half_width: band,
+        rows,
     })
 }

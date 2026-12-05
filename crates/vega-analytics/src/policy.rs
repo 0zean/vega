@@ -143,3 +143,65 @@ pub fn simulate(
         trades,
     }
 }
+
+/// A position tabulated ahead of a simulation: its value and delta at
+/// evenly spaced prices at every step, read linearly between them and held
+/// at the end values beyond them. Pricing a position at every step of every
+/// path is thousands of valuations a path; this is `points` a step.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Tabulated {
+    low: f64,
+    spacing: f64,
+    points: usize,
+    /// `points` values for each step, then the same of deltas.
+    values: Vec<f64>,
+    deltas: Vec<f64>,
+}
+
+impl Tabulated {
+    /// Tabulates `at(step, spot)`, which gives (value, delta), for steps 0
+    /// to `steps` at `points` prices from `low` to `high`. `at` returning
+    /// `None` stops the work, and so does this.
+    pub fn build(
+        steps: usize,
+        (low, high): (f64, f64),
+        points: usize,
+        mut at: impl FnMut(usize, f64) -> Option<(f64, f64)>,
+    ) -> Option<Self> {
+        let points = points.max(2);
+        let spacing = (high - low) / (points - 1) as f64;
+        let mut values = Vec::with_capacity((steps + 1) * points);
+        let mut deltas = Vec::with_capacity((steps + 1) * points);
+        for step in 0..=steps {
+            for i in 0..points {
+                let (value, delta) = at(step, low + spacing * i as f64)?;
+                values.push(value);
+                deltas.push(delta);
+            }
+        }
+        Some(Self {
+            low,
+            spacing,
+            points,
+            values,
+            deltas,
+        })
+    }
+
+    fn read(&self, table: &[f64], step: usize, spot: f64) -> f64 {
+        let row = &table[step * self.points..(step + 1) * self.points];
+        let x = ((spot - self.low) / self.spacing).clamp(0.0, (self.points - 1) as f64);
+        let i = (x.floor() as usize).min(self.points - 2);
+        row[i] + (x - i as f64) * (row[i + 1] - row[i])
+    }
+}
+
+impl Hedged for Tabulated {
+    fn value(&self, step: usize, spot: f64) -> f64 {
+        self.read(&self.values, step, spot)
+    }
+
+    fn delta(&self, step: usize, spot: f64) -> f64 {
+        self.read(&self.deltas, step, spot)
+    }
+}

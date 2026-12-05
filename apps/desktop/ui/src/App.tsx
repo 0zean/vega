@@ -4,6 +4,7 @@ import {
   type ChainView,
   type EnvironmentView,
   type FixtureView,
+  type HedgeRequest,
   type HedgeView,
   LIVE_CONFIRMATION,
   type ModelRequest,
@@ -30,7 +31,12 @@ import type { Ghost } from "./chart/model";
 import { DEFAULT_MODEL, DateControl, ModelControls, StrategyBar, SymbolBar } from "./screen/Bars";
 import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
-import { HedgeStrip } from "./screen/HedgeStrip";
+import {
+  DEFAULT_TIGHTNESS,
+  HedgeStrip,
+  type PolicyState,
+  riskAversionAt,
+} from "./screen/HedgeStrip";
 import { StatsColumn } from "./screen/StatsColumn";
 import type { PathFigures } from "./screen/stats";
 import { OpenOrders } from "./screen/OpenOrders";
@@ -62,7 +68,6 @@ type ChainStamp = {
 export const NO_LEGS = "No legs yet. Open Chain and add legs from it.";
 
 const HEDGE_COST = 0.002;
-const HEDGE_RISK_AVERSION = 0.001;
 const SPOT_VOL_PER_DOLLAR = 0;
 
 /**
@@ -110,6 +115,11 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // The session's fills, as the open orders last counted them.
   const [fills, setFills] = useState(0);
   const [hedgeHeld, setHedge] = useState<HedgeView | null>(null);
+  // The band's tightness, as a stop of the strip's control.
+  const [tightness, setTightness] = useState(DEFAULT_TIGHTNESS);
+  const [policy, setPolicy] = useState<PolicyState>({ status: "idle" });
+  // Counts band simulations asked for, so a late answer is dropped.
+  const policyAsked = useRef(0);
   const [explorerOpen, setExplorerOpen] = useState(false);
   // The adjustment selected, by its label: a refreshed strip may reorder.
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
@@ -548,21 +558,28 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
 
   // The hedge strip follows the strategy on screen: asked for on the same
   // grid as its analysis, so each candidate's change lines up with the curve.
+  const hedgeRequest = useMemo<HedgeRequest | null>(
+    () =>
+      analysis && source
+        ? {
+            source,
+            grid: Array.from(analysis.curves.grid),
+            cost: HEDGE_COST,
+            riskAversion: riskAversionAt(tightness),
+            spotVolPerDollar: SPOT_VOL_PER_DOLLAR,
+            hardToBorrow: false,
+          }
+        : null,
+    [analysis, source, tightness],
+  );
   useEffect(() => {
     const ask = ipc.hedge;
-    if (!ask || !analysis || !source) {
+    if (!ask || !hedgeRequest) {
       setHedge(null);
       return;
     }
     let current = true;
-    ask({
-      source,
-      grid: Array.from(analysis.curves.grid),
-      cost: HEDGE_COST,
-      riskAversion: HEDGE_RISK_AVERSION,
-      spotVolPerDollar: SPOT_VOL_PER_DOLLAR,
-      hardToBorrow: false,
-    }).then(
+    ask(hedgeRequest).then(
       (answer) => {
         if (current) setHedge(answer);
       },
@@ -573,7 +590,31 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     return () => {
       current = false;
     };
-  }, [ipc, analysis, source]);
+  }, [ipc, hedgeRequest]);
+
+  // A simulated table is of one request: a new strategy or a new band
+  // clears it, and whatever is still running is no longer waited for.
+  useEffect(() => {
+    policyAsked.current += 1;
+    setPolicy({ status: "idle" });
+  }, [hedgeRequest]);
+  const askPolicy = ipc.policy;
+  const onSimulate = useMemo(() => {
+    if (!askPolicy || !hedgeRequest) return undefined;
+    return () => {
+      policyAsked.current += 1;
+      const mine = policyAsked.current;
+      setPolicy({ status: "running" });
+      askPolicy(hedgeRequest).then(
+        (view) => {
+          if (policyAsked.current === mine) setPolicy({ status: "done", view });
+        },
+        () => {
+          if (policyAsked.current === mine) setPolicy({ status: "failed" });
+        },
+      );
+    };
+  }, [askPolicy, hedgeRequest]);
 
   // A new strategy closes the explorer and any selection.
   useEffect(() => {
@@ -710,6 +751,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         }}
         selected={selected}
         onSelect={onSelectCandidate}
+        tightness={tightness}
+        onTightness={setTightness}
+        policy={policy}
+        onSimulate={onSimulate}
       />
       <div className="workspace">
         <section className="chart-panel" aria-label="Risk profile">

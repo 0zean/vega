@@ -104,8 +104,27 @@ async fn hedge(
         && let Ok(underlying) = vega_domain::Symbol::parse(underlying.trim())
     {
         trading::refresh_asset(&shell, &underlying).await;
+        // The IV response is fitted on the underlying's history: have it
+        // loaded, as the analysis does.
+        if let Some(chain) = shell.live().latest(&underlying) {
+            shell
+                .load_history(&underlying, vega_domain::market_date(chain.as_of()))
+                .await;
+        }
     }
     hedging::hedge(&shell, &request)
+}
+
+/// The policy simulation prices the position on a grid at every step, on
+/// trees for a live chain: seconds, not milliseconds. An async command, so
+/// it runs on the runtime's threads and not the window's; and one asked
+/// for later stops it (`IpcError::Superseded`).
+#[tauri::command]
+async fn policy(
+    shell: tauri::State<'_, AppShell>,
+    request: HedgeRequest,
+) -> Result<dto::PolicyView, IpcError> {
+    hedging::policy(&shell, &request)
 }
 
 /// Path statistics take tens of milliseconds offline and longer on a live
@@ -476,6 +495,7 @@ pub fn run() {
             resolve_order,
             enable_live_trading,
             hedge,
+            policy,
             statistics,
             positions,
             group_lots,

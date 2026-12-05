@@ -345,7 +345,7 @@ pub fn account_view() -> AccountView {
     tauri::async_runtime::block_on(commands::load_account(&shell)).expect("a fixed account answers")
 }
 
-fn fixture_as_of() -> Timestamp {
+pub fn fixture_as_of() -> Timestamp {
     crate::fixtures::Fixtures::load()
         .get("test")
         .expect("the test fixture exists")
@@ -457,6 +457,15 @@ pub fn f4_hedge() -> HedgeView {
     .expect("F4 hedges on the fixture chain")
 }
 
+/// F4's policy table: the simulated bands of the hedge controls (M10-05).
+pub fn f4_policy() -> crate::dto::PolicyView {
+    crate::hedging::policy(
+        &Shell::new(StoppedClock(fixture_as_of())),
+        &f4_hedge_request(),
+    )
+    .expect("F4's bands simulate on the fixture chain")
+}
+
 /// The hedge request for F4 held in the account, on the live F3 chain: the
 /// same settings as [`f4_hedge_request`], on that analysis's own grid.
 pub fn f4_held_hedge_request(shell: &Shell<StoppedClock, FixedBroker>) -> HedgeRequest {
@@ -522,6 +531,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_hedge()).expect("a hedge view serialises");
     hedge_json.push('\n');
 
+    let mut policy_json =
+        serde_json::to_string_pretty(&f4_policy()).expect("a policy view serialises");
+    policy_json.push('\n');
+
     let mut held_hedge_json =
         serde_json::to_string_pretty(&f4_held_hedge()).expect("a hedge view serialises");
     held_hedge_json.push('\n');
@@ -565,6 +578,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/chain.json", chain_json.into_bytes()),
         ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
         ("fixtures/ipc/f4_hedge.json", hedge_json.into_bytes()),
+        ("fixtures/ipc/f4_policy.json", policy_json.into_bytes()),
         (
             "fixtures/ipc/f4_held_hedge.json",
             held_hedge_json.into_bytes(),

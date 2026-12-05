@@ -2,6 +2,7 @@
 //! called and tested without a window. `lib.rs` wraps them for Tauri.
 
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock, RwLock};
 
 use vega_analytics::baseline::{Baseline, baseline, baseline_on};
@@ -128,6 +129,9 @@ pub struct Shell<K, A = NoAccount> {
     bar_cache: OnceLock<Mutex<BarCache>>,
     /// Each live underlying's history, for the chain date it was built on.
     histories: Mutex<HashMap<Symbol, LiveHistory>>,
+    /// The number of the latest policy simulation asked for: an earlier one
+    /// still running stops when it sees a later number (M10-05).
+    policy_asked: AtomicU64,
 }
 
 impl<K: Clock> Shell<K> {
@@ -138,6 +142,17 @@ impl<K: Clock> Shell<K> {
 }
 
 impl<K, A> Shell<K, A> {
+    /// Takes the number of a new policy simulation, which supersedes every
+    /// one before it.
+    pub fn begin_policy(&self) -> u64 {
+        self.policy_asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The number of the latest policy simulation asked for.
+    pub fn latest_policy(&self) -> u64 {
+        self.policy_asked.load(Ordering::SeqCst)
+    }
+
     /// Reviews and the live-trading switch.
     pub fn trading(&self) -> &Trading {
         &self.trading
@@ -332,6 +347,7 @@ impl<K: Clock, A> Shell<K, A> {
             history_source: RwLock::new(None),
             bar_cache: OnceLock::new(),
             histories: Mutex::new(HashMap::new()),
+            policy_asked: AtomicU64::new(0),
         }
     }
 

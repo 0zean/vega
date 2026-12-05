@@ -1062,7 +1062,8 @@ pub struct HedgeRequest {
     pub cost: f64,
     /// Risk aversion: higher is a tighter band ("tight ↔ loose").
     pub risk_aversion: f64,
-    /// Expected change in IV per $1 move at the 30-day tenor (M5-02).
+    /// Expected change in IV per $1 move at the 30-day tenor (M5-02): what
+    /// is used when no response has been fitted for the underlying.
     pub spot_vol_per_dollar: f64,
     pub hard_to_borrow: bool,
 }
@@ -1091,6 +1092,73 @@ pub struct CandidateView {
     /// grid, cash included: the candidate's curve is the current one plus
     /// this.
     pub change: Vec<f64>,
+}
+
+/// The implied vol's response to spot as fitted for the underlying, from
+/// the archive's 30-day IV and the bar history (M10-05, M11-03).
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SpotVolView {
+    /// β: the change in 30-day IV for a rise of 100% in spot, after
+    /// shrinkage. What the adjusted delta uses, as β / spot per dollar.
+    pub beta: f64,
+    /// The fitted slope before shrinkage.
+    pub raw: f64,
+    /// Daily changes fitted.
+    pub days: u32,
+    /// The weight the fit keeps: days / (days + 60).
+    pub shrinkage: f64,
+    /// β / spot: the change in IV per $1 at today's spot.
+    pub per_dollar: f64,
+}
+
+/// The scenario grid (M5-01): the position's value with spot moved and IV
+/// shocked.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ScenarioView {
+    /// Spot moves as shares of today's spot: −0.20 is 20% lower.
+    pub spot_moves: Vec<f64>,
+    /// IV shocks at the 30-day tenor, in vol; each leg's is scaled by
+    /// √(30 / days to its expiry).
+    pub iv_shocks: Vec<f64>,
+    /// The underlying's price in each column.
+    pub spots: Vec<f64>,
+    /// `values[i][j]`: dollars under `ivShocks[i]` with spot at `spots[j]`.
+    pub values: Vec<Vec<f64>>,
+    /// The position's value now.
+    pub current: f64,
+}
+
+/// One band width in the policy simulation.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyRowView {
+    /// The band's half-width in shares; null is never hedging.
+    pub half_width: Option<f64>,
+    /// Mean dollars paid in trading costs per path.
+    pub mean_cost: f64,
+    /// Mean and variance of the hedged P&L to the first expiry.
+    pub hedged_mean: f64,
+    pub hedged_variance: f64,
+    /// Mean trades per path.
+    pub trades: f64,
+}
+
+/// The policy simulation (M5-05): the band replayed over simulated paths
+/// to the first expiry at five widths, narrowest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PolicyView {
+    pub paths: u32,
+    /// Times the hedge is looked at on each path.
+    pub steps: u32,
+    /// Mean and variance of the P&L left unhedged.
+    pub unhedged_mean: f64,
+    pub unhedged_variance: f64,
+    /// The band on the strip, for marking its row.
+    pub half_width: f64,
+    pub rows: Vec<PolicyRowView>,
 }
 
 /// The hedge strip: deltas, band, triggers and prompts, and the explorer's
@@ -1123,6 +1191,12 @@ pub struct HedgeView {
     /// stock says it is hard to borrow or cannot be sold short, or the
     /// request said so. No candidate sells shares short then.
     pub hard_to_borrow: bool,
+    /// The fitted IV response the adjusted delta used; null when there is
+    /// no archive or history to fit one on, and the request's own figure
+    /// was used.
+    pub spot_vol: Option<SpotVolView>,
+    /// Today's scenario grid.
+    pub scenarios: ScenarioView,
 }
 
 /// The most an order's position can lose, as the ticket states it.
