@@ -23,8 +23,14 @@
 //!
 //! **Drift and the term structure.** The decay depends on how steep the
 //! VIX futures curve is. Alpaca has no futures, so the slope is proxied by
-//! the price ratio of a short-term to a mid-term VIX futures ETP
-//! ([`term_structure_proxy`]); [`SlopeDrift`] maps it to a decay.
+//! a short-term VIX futures ETP against a mid-term one. Their price ratio
+//! ([`term_structure_proxy`]) will not do as the proxy: both decay, at
+//! different rates, so the ratio trends for ever and says more about how
+//! long the two have existed than about the curve today. The proxy is
+//! built from their relative returns instead ([`slope_proxy`]): how much
+//! faster the short one has been losing than the mid one, per year, over
+//! a recent window. [`SlopeDrift`] maps it to a decay, and
+//! [`fit_slope_drift`] fits that map.
 //!
 //! **Fitting** ([`fit`]) takes daily log prices. The trend and the
 //! reversion come from least squares of x(k+1) on 1, t(k) and x(k), solved
@@ -34,6 +40,20 @@
 //! normal days and days with a jump, normal plus exponential (the
 //! exponentially modified Gaussian); σ, λ and η are its maximum-likelihood
 //! fit, by Nelder–Mead.
+//!
+//! **What a fit refuses or gives up** (M11-05). A price that wanders has a
+//! fitted φ a little under 1 by chance, and κ read off it is a reversion
+//! the data never showed. So φ is tested against 1 by Dickey and Fuller's
+//! statistic for a regression with a trend, and unless a unit root is
+//! rejected at 5% the model takes κ = 0 and the fit says
+//! [`UNIT_ROOT_NOT_REJECTED`]. A φ at or below zero has no κ at all
+//! (its logarithm is not a number) and is an error. A mean jump η of 1 or
+//! more is refused, in a fit and in a model: the expected price after an
+//! exponential jump in the log is 1 / (1 − η), which has no value there.
+//! And jumps are fitted only where the days call for them: where the
+//! mixture's likelihood does not beat a plain normal's by a
+//! likelihood-ratio test at 5%, the fit has no jumps (λ = 0, η = 0)
+//! rather than a vanishing share of jumps of arbitrary size.
 
 use serde::Serialize;
 use vega_domain::{Decimal, NaiveDate};
@@ -62,6 +82,16 @@ pub enum EtpError {
     BadPrices,
     #[error("the prices do not vary about their trend")]
     Degenerate,
+    #[error(
+        "the deviation from trend flips sign from day to day (persistence {persistence}), which no reversion speed describes"
+    )]
+    NoPersistence { persistence: f64 },
+    #[error(
+        "a mean jump of {jump_mean} in the log price has no expected price: it must be under 1"
+    )]
+    JumpTooLarge { jump_mean: f64 },
+    #[error("the slopes and the prices differ in length")]
+    Mismatched,
     #[error(transparent)]
     Paths(#[from] PathError),
 }
@@ -98,6 +128,11 @@ impl EtpModel {
             && non_negative(self.jump_mean);
         if !ok {
             return Err(EtpError::BadParameters);
+        }
+        if self.jump_mean >= 1.0 {
+            return Err(EtpError::JumpTooLarge {
+                jump_mean: self.jump_mean,
+            });
         }
         Ok(())
     }
@@ -194,9 +229,50 @@ pub fn term_structure_proxy(short: &DailyBars, mid: &DailyBars) -> Vec<(NaiveDat
     out
 }
 
-/// The decay drift as a function of the term-structure proxy:
-/// d = base + sensitivity · ln(proxy / neutral). A proxy at `neutral`
-/// gives the base decay.
+/// The slope proxy: on each date both series have a close, from the
+/// `window`-th such date on, how much faster the short-term ETP has been
+/// losing than the mid-term one over the last `window` of those dates, per
+/// year of [`TRADING_DAYS`]:
+///
+/// ln((1 + R_short) / (1 + R_mid)) / (window / 252),
+///
+/// with R each one's relative return over the window. Two series decaying
+/// at constant rates a and b give a − b on every date, however far their
+/// prices have drifted apart. Negative is contango: the short end loses
+/// more. A date where either return cannot be formed (a zero close) is
+/// left out.
+pub fn slope_proxy(short: &DailyBars, mid: &DailyBars, window: usize) -> Vec<(NaiveDate, f64)> {
+    let window = window.max(1);
+    let mut common: Vec<(NaiveDate, f64, f64)> = Vec::new();
+    let (a, b) = (short.bars(), mid.bars());
+    let (mut i, mut j) = (0, 0);
+    while i < a.len() && j < b.len() {
+        match a[i].date.cmp(&b[j].date) {
+            std::cmp::Ordering::Less => i += 1,
+            std::cmp::Ordering::Greater => j += 1,
+            std::cmp::Ordering::Equal => {
+                common.push((a[i].date, a[i].close.as_f64(), b[j].close.as_f64()));
+                i += 1;
+                j += 1;
+            }
+        }
+    }
+    let years = window as f64 / TRADING_DAYS;
+    (window..common.len())
+        .filter_map(|k| {
+            let (_, s0, m0) = common[k - window];
+            let (day, s1, m1) = common[k];
+            let (short_return, mid_return) = ((s1 - s0) / s0, (m1 - m0) / m0);
+            let slope = ((1.0 + short_return) / (1.0 + mid_return)).ln() / years;
+            slope.is_finite().then_some((day, slope))
+        })
+        .collect()
+}
+
+/// The decay drift as a function of the slope proxy:
+/// d = base + sensitivity · (slope − neutral). A slope at `neutral` gives
+/// the base decay; with a positive sensitivity, a steeper contango (a
+/// lower slope) decays faster.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct SlopeDrift {
     pub base: f64,
@@ -205,9 +281,79 @@ pub struct SlopeDrift {
 }
 
 impl SlopeDrift {
-    pub fn decay(&self, proxy: f64) -> f64 {
-        self.base + self.sensitivity * (proxy / self.neutral).ln()
+    pub fn decay(&self, slope: f64) -> f64 {
+        self.base + self.sensitivity * (slope - self.neutral)
     }
+}
+
+/// A fitted [`SlopeDrift`] and how well the data pin it.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize)]
+pub struct SlopeFit {
+    /// `neutral` is the mean slope of the sample, so `base` is the mean
+    /// log return per year.
+    pub drift: SlopeDrift,
+    /// Daily returns used.
+    pub returns: usize,
+    /// One standard error of the base decay and of the sensitivity.
+    pub base_error: f64,
+    pub sensitivity_error: f64,
+}
+
+/// Fits [`SlopeDrift`] by least squares: each step's log return per year,
+/// (x(k+1) − x(k)) / dt, on the slope known at its start, `slopes[k]`.
+/// `slopes` has one value per price; the last has no return after it and
+/// is not used.
+pub fn fit_slope_drift(log_prices: &[f64], slopes: &[f64], dt: f64) -> Result<SlopeFit, EtpError> {
+    let n = log_prices.len();
+    if slopes.len() != n {
+        return Err(EtpError::Mismatched);
+    }
+    if n < MIN_PRICES {
+        return Err(EtpError::TooShort {
+            need: MIN_PRICES,
+            got: n,
+        });
+    }
+    if log_prices.iter().chain(slopes).any(|x| !x.is_finite()) || !(dt.is_finite() && dt > 0.0) {
+        return Err(EtpError::BadPrices);
+    }
+    let rates: Vec<f64> = log_prices.windows(2).map(|x| (x[1] - x[0]) / dt).collect();
+    let known = &slopes[..n - 1];
+    let count = rates.len() as f64;
+    let neutral = known.iter().sum::<f64>() / count;
+    let base = rates.iter().sum::<f64>() / count;
+    let spread: f64 = known.iter().map(|s| (s - neutral).powi(2)).sum();
+    // A slope that never moves, but for rounding, teaches nothing.
+    let still = 1e-9 * neutral.abs().max(1.0);
+    if spread.is_nan() || spread <= count * still * still {
+        return Err(EtpError::Degenerate);
+    }
+    let sensitivity = known
+        .iter()
+        .zip(&rates)
+        .map(|(s, r)| (s - neutral) * (r - base))
+        .sum::<f64>()
+        / spread;
+    let residual: f64 = known
+        .iter()
+        .zip(&rates)
+        .map(|(s, r)| (r - base - sensitivity * (s - neutral)).powi(2))
+        .sum::<f64>()
+        / (count - 2.0);
+    let fitted = SlopeFit {
+        drift: SlopeDrift {
+            base,
+            sensitivity,
+            neutral,
+        },
+        returns: rates.len(),
+        base_error: (residual / count).sqrt(),
+        sensitivity_error: (residual / spread).sqrt(),
+    };
+    if !(sensitivity.is_finite() && fitted.sensitivity_error.is_finite()) {
+        return Err(EtpError::Degenerate);
+    }
+    Ok(fitted)
 }
 
 // --- Fitting --------------------------------------------------------------------
@@ -215,14 +361,31 @@ impl SlopeDrift {
 /// Prices a fit needs.
 pub const MIN_PRICES: usize = 60;
 
+/// Why a fit took no reversion: a unit root in the deviation from trend
+/// was not rejected.
+pub const UNIT_ROOT_NOT_REJECTED: &str = "unit_root_not_rejected";
+
+/// Dickey and Fuller's 5% critical value for the t statistic of φ − 1 in
+/// a regression with a constant and a trend (the large-sample value; at
+/// 500 observations it is −3.42). A statistic above it does not reject a
+/// unit root.
+pub const UNIT_ROOT_CRITICAL: f64 = -3.41;
+
 /// A fitted model and what it was fitted on.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct EtpFit {
     /// Spot and deviation are the last price's.
     pub model: EtpModel,
     pub prices: usize,
-    /// φ = e^(−κ dt), the day-to-day persistence of the deviation.
+    /// φ = e^(−κ dt) as the model has it: 1 where it takes no reversion.
     pub persistence: f64,
+    /// φ as least squares gave it, whatever was then made of it.
+    pub fitted_persistence: f64,
+    /// (φ − 1) over its standard error: the unit-root statistic, read
+    /// against [`UNIT_ROOT_CRITICAL`].
+    pub unit_root_statistic: f64,
+    /// [`UNIT_ROOT_NOT_REJECTED`] where the model's κ is 0 for that reason.
+    pub reversion_note: Option<&'static str>,
 }
 
 /// L4 fitted to `log_prices`, spaced `dt` years apart.
@@ -261,7 +424,25 @@ pub fn fit(log_prices: &[f64], dt: f64) -> Result<EtpFit, EtpError> {
         .map(|(a, b)| a * b)
         .sum::<f64>()
         / squares;
-    let phi = raw_phi.min(1.0);
+    // Dickey–Fuller: is φ far enough under 1 to be a reversion at all?
+    let unexplained: f64 = dev_now
+        .iter()
+        .zip(&dev_next)
+        .map(|(a, b)| (b - raw_phi * a).powi(2))
+        .sum();
+    let freedom = (n - 1).saturating_sub(3).max(1) as f64;
+    let phi_error = (unexplained / freedom / squares).sqrt();
+    let statistic = (raw_phi - 1.0) / phi_error;
+    if !raw_phi.is_finite() || statistic.is_nan() {
+        return Err(EtpError::Degenerate);
+    }
+    let wandering = statistic > UNIT_ROOT_CRITICAL;
+    if !wandering && raw_phi <= 0.0 {
+        return Err(EtpError::NoPersistence {
+            persistence: raw_phi,
+        });
+    }
+    let phi = if wandering { 1.0 } else { raw_phi };
 
     // Then the intercept and time coefficient of x(k+1) − φ·x(k).
     let target: Vec<f64> = next.iter().zip(now).map(|(x1, x)| x1 - phi * x).collect();
@@ -285,20 +466,34 @@ pub fn fit(log_prices: &[f64], dt: f64) -> Result<EtpFit, EtpError> {
         .collect();
 
     let mixture = fit_mixture(&residuals).ok_or(EtpError::Degenerate)?;
+    if mixture.jump_mean >= 1.0 {
+        return Err(EtpError::JumpTooLarge {
+            jump_mean: mixture.jump_mean,
+        });
+    }
     let (_, sd_per_vol) = EtpModel { reversion, ..UNIT }.step_terms(dt);
     let last = log_prices[n - 1];
+    let model = EtpModel {
+        spot: last.exp(),
+        decay,
+        vol: mixture.sd / sd_per_vol,
+        reversion,
+        jump_rate: -(1.0 - mixture.share).ln() / dt,
+        jump_mean: mixture.jump_mean,
+        deviation: last - start - decay * times[n - 1],
+    };
+    // Whatever else went wrong, an `Ok` holds a model that can be run.
+    model.check().map_err(|e| match e {
+        EtpError::JumpTooLarge { .. } => e,
+        _ => EtpError::Degenerate,
+    })?;
     Ok(EtpFit {
-        model: EtpModel {
-            spot: last.exp(),
-            decay,
-            vol: mixture.sd / sd_per_vol,
-            reversion,
-            jump_rate: -(1.0 - mixture.share).ln() / dt,
-            jump_mean: mixture.jump_mean,
-            deviation: last - start - decay * times[n - 1],
-        },
+        model,
         prices: n,
         persistence: phi,
+        fitted_persistence: raw_phi,
+        unit_root_statistic: statistic,
+        reversion_note: wandering.then_some(UNIT_ROOT_NOT_REJECTED),
     })
 }
 
@@ -380,8 +575,30 @@ fn fit_mixture(residuals: &[f64]) -> Option<Mixture> {
     };
     let start = [mad.ln(), (0.02_f64 / 0.98).ln(), (4.0 * mad).ln()];
     let best = nelder_mead(&cost, start, [0.3, 1.0, 0.5], 4_000);
+
+    // Without jumps in the data the mixture's jump share runs to nothing
+    // and its jump size to anything at all. So the jumps are kept only
+    // where they explain the days better than a plain normal does, by a
+    // likelihood-ratio test at 5% on their three extra parameters.
+    let count = residuals.len() as f64;
+    let variance = residuals.iter().map(|u| u * u).sum::<f64>() / count;
+    let plain = -0.5 * count * ((2.0 * std::f64::consts::PI * variance).ln() + 1.0);
+    let gain = -cost(&best) - plain;
+    if gain.is_nan() || 2.0 * gain < JUMPS_WORTH_KEEPING {
+        return Some(Mixture {
+            sd: variance.sqrt(),
+            share: 0.0,
+            jump_mean: 0.0,
+        });
+    }
     Some(decode(&best))
 }
+
+/// Twice the log-likelihood the jumps must add to be kept: the 5% point
+/// of χ² on three degrees of freedom. (The share is on its boundary under
+/// no jumps, so the true size of the test is under 5%: jumps are dropped
+/// a little more readily than that.)
+const JUMPS_WORTH_KEEPING: f64 = 7.815;
 
 /// Nelder–Mead minimisation from `start`, with initial steps `steps`.
 fn nelder_mead(

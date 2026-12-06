@@ -216,12 +216,13 @@ fn m6_06_the_term_structure_proxy_is_the_ratio_of_the_two_series() {
     let back = proxy[0].1 * Decimal::new(3120, 2);
     assert!((back - Decimal::new(1537, 2)).abs() < Decimal::new(1, 25));
 
-    // The drift reads the proxy: at neutral, the base decay.
+    // The drift reads a slope (since M11-05 the one built from relative
+    // returns, not this ratio): at neutral, the base decay.
     let drift = SlopeDrift {
         base: -1.5,
         sensitivity: 2.0,
-        neutral: 0.5,
+        neutral: -0.5,
     };
-    assert_eq!(drift.decay(0.5), -1.5);
-    assert!(drift.decay(0.45) < -1.5, "steeper contango, faster decay");
+    assert_eq!(drift.decay(-0.5), -1.5);
+    assert!(drift.decay(-0.55) < -1.5, "steeper contango, faster decay");
 }

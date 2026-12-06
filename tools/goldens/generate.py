@@ -1050,6 +1050,51 @@ def etp_synthetic():
     }
 
 
+# --- M11-05: the slope drift fitted to seeded synthetic data --------------
+
+SLOPE_TRUE = {"base": -1.5, "sensitivity": 1.2, "vol": 0.30}
+# The slope itself: a mean, a standard deviation and a daily persistence.
+SLOPE_MEAN, SLOPE_SD, SLOPE_KEEP = -0.8, 1.0, 0.98
+SLOPE_DAYS = 5040
+SLOPE_SEED = 1105
+
+
+def slope_synthetic():
+    """M11-05 check 5: twenty years of daily log prices whose drift follows
+    a slope proxy, d = base + sensitivity * (slope - mean slope of the
+    sample). The slope is a seeded AR(1) (stream 1); the price's shocks are
+    stream 0. Each tolerance is four standard errors of the least-squares
+    estimate on this sample: vol / sqrt(years) for the base, and that over
+    the slope's standard deviation for the sensitivity."""
+    t = SLOPE_TRUE
+    dt = 1.0 / 252.0
+    shocks, wander = Normals(SLOPE_SEED, 0), Normals(SLOPE_SEED, 1)
+    innovation = SLOPE_SD * math.sqrt(1.0 - SLOPE_KEEP * SLOPE_KEEP)
+    slopes = [SLOPE_MEAN + SLOPE_SD * wander.next()]
+    for _ in range(SLOPE_DAYS):
+        slopes.append(SLOPE_MEAN + SLOPE_KEEP * (slopes[-1] - SLOPE_MEAN) + innovation * wander.next())
+    # The last slope has no return after it, so it is not in the mean.
+    neutral = plain_sum(slopes[:-1]) / SLOPE_DAYS
+    x = math.log(40.0)
+    logs = [x]
+    for k in range(SLOPE_DAYS):
+        decay = t["base"] + t["sensitivity"] * (slopes[k] - neutral)
+        x += decay * dt + t["vol"] * math.sqrt(dt) * shocks.next()
+        logs.append(x)
+    spread = math.sqrt(plain_sum((s - neutral) ** 2 for s in slopes[:-1]) / SLOPE_DAYS)
+    years = SLOPE_DAYS * dt
+    base_error = t["vol"] / math.sqrt(years)
+    return {
+        "true": {"base": t["base"], "sensitivity": t["sensitivity"], "neutral": neutral},
+        "tolerance": {"base": 4.0 * base_error, "sensitivity": 4.0 * base_error / spread},
+        "vol": t["vol"],
+        "dt": dt,
+        "seed": SLOPE_SEED,
+        "slopes": slopes,
+        "log_prices": logs,
+    }
+
+
 def anchors():
     reference = (100.0, 100.0, 0.05, 0.0, 0.2, 1.0)
     call_greeks = bs_greeks(*reference, True)
@@ -1122,6 +1167,7 @@ def generate(out: Path) -> list[str]:
         "goldens/anchors.json": anchors(),
         "goldens/essvi_noisy.json": essvi_noisy(),
         "goldens/etp_synthetic.json": etp_synthetic(),
+        "goldens/slope_synthetic.json": slope_synthetic(),
     }
     for relative, value in files.items():
         write_json(out / relative, value)
