@@ -280,14 +280,47 @@ reason: string | null, };
  */
 export type ScoreRowView = { key: DistributionKey, label: string, 
 /**
- * Mean CRPS over origins, as a share of the price at each origin;
- * lower is better.
+ * 1 for the best CRPS; rows that tie have the same rank.
+ */
+rank: number, 
+/**
+ * Whether another row has this rank.
+ */
+tied: boolean, 
+/**
+ * Mean CRPS over the origins every row was scored on (the board's
+ * `common_origins`), as a share of the price at each origin; lower is
+ * better.
  */
 crps: number, crpsError: number, 
 /**
- * Mean log score, per unit of relative price; higher is better.
+ * Mean log score over the same origins, per unit of relative price;
+ * higher is better.
  */
-logScore: number, origins: number, 
+logScore: number, 
+/**
+ * Every origin this model was scored on.
+ */
+origins: number, 
+/**
+ * Of those, the origins the best row was scored on too.
+ */
+sharedOrigins: number, 
+/**
+ * Origins where a forecast was due and the model could not be fitted.
+ */
+unfitted: number, 
+/**
+ * How many of this model's outcomes fell in each tenth of its own
+ * forecast distribution, lowest first, over all its origins. Even
+ * counts are a calibrated model's.
+ */
+pitTenths: Array<number>, 
+/**
+ * The Kolmogorov–Smirnov statistic of those PITs against uniform: the
+ * largest gap between their share and the diagonal.
+ */
+ks: number, 
 /**
  * `YYYY-MM-DD` of the first scored origin, for implied-based models,
  * which can only be scored from when option history begins.
@@ -295,13 +328,20 @@ logScore: number, origins: number,
 scoredFrom: string | null, };
 
 /**
- * Every model's past forecasts scored on what happened, best CRPS first.
+ * Every model's past forecasts scored on what happened, best CRPS first,
+ * on the origins all of them were scored on.
  */
 export type ScoreboardView = { 
 /**
  * Trading days between a forecast and its outcome.
  */
 horizonDays: number, 
+/**
+ * Origins every row was scored on: what each row's CRPS and log score
+ * are over. Zero when the rows have none in common; the scores are
+ * then each row's own and the ranks compare different periods.
+ */
+commonOrigins: number, 
 /**
  * Where the scored prices came from: "synthetic history" for a
  * fixture, or the live underlying's own closes and their first day.

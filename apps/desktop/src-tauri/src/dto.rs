@@ -587,24 +587,47 @@ pub struct ModelPopView {
 pub struct ScoreRowView {
     pub key: DistributionKey,
     pub label: String,
-    /// Mean CRPS over origins, as a share of the price at each origin;
-    /// lower is better.
+    /// 1 for the best CRPS; rows that tie have the same rank.
+    pub rank: u32,
+    /// Whether another row has this rank.
+    pub tied: bool,
+    /// Mean CRPS over the origins every row was scored on (the board's
+    /// `common_origins`), as a share of the price at each origin; lower is
+    /// better.
     pub crps: f64,
     pub crps_error: f64,
-    /// Mean log score, per unit of relative price; higher is better.
+    /// Mean log score over the same origins, per unit of relative price;
+    /// higher is better.
     pub log_score: f64,
+    /// Every origin this model was scored on.
     pub origins: u32,
+    /// Of those, the origins the best row was scored on too.
+    pub shared_origins: u32,
+    /// Origins where a forecast was due and the model could not be fitted.
+    pub unfitted: u32,
+    /// How many of this model's outcomes fell in each tenth of its own
+    /// forecast distribution, lowest first, over all its origins. Even
+    /// counts are a calibrated model's.
+    pub pit_tenths: Vec<u32>,
+    /// The Kolmogorov–Smirnov statistic of those PITs against uniform: the
+    /// largest gap between their share and the diagonal.
+    pub ks: f64,
     /// `YYYY-MM-DD` of the first scored origin, for implied-based models,
     /// which can only be scored from when option history begins.
     pub scored_from: Option<String>,
 }
 
-/// Every model's past forecasts scored on what happened, best CRPS first.
+/// Every model's past forecasts scored on what happened, best CRPS first,
+/// on the origins all of them were scored on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
 pub struct ScoreboardView {
     /// Trading days between a forecast and its outcome.
     pub horizon_days: u32,
+    /// Origins every row was scored on: what each row's CRPS and log score
+    /// are over. Zero when the rows have none in common; the scores are
+    /// then each row's own and the ranks compare different periods.
+    pub common_origins: u32,
     /// Where the scored prices came from: "synthetic history" for a
     /// fixture, or the live underlying's own closes and their first day.
     pub source: String,
@@ -771,18 +794,31 @@ impl AnalysisView {
 
 impl ScoreboardView {
     pub fn of(rows: &[crate::history::ScoreRow], horizon_days: usize, source: &str) -> Self {
+        let count = |n: usize| u32::try_from(n).unwrap_or(u32::MAX);
         Self {
-            horizon_days: u32::try_from(horizon_days).unwrap_or(u32::MAX),
+            horizon_days: count(horizon_days),
+            common_origins: count(rows.first().map_or(0, |row| row.common)),
             source: source.into(),
             rows: rows
                 .iter()
                 .map(|row| ScoreRowView {
                     key: DistributionKey::of(row.distribution),
                     label: distribution_label(row.distribution).into(),
-                    crps: row.record.crps().value,
-                    crps_error: row.record.crps().error,
-                    log_score: row.record.log_score().value,
-                    origins: u32::try_from(row.record.scores.len()).unwrap_or(u32::MAX),
+                    rank: count(row.standing.rank),
+                    tied: row.standing.tied,
+                    crps: row.standing.crps.value,
+                    crps_error: row.standing.crps.error,
+                    log_score: row.standing.log_score.value,
+                    origins: count(row.record.scores.len()),
+                    shared_origins: count(row.standing.shared_with_best),
+                    unfitted: count(row.record.unfitted.len()),
+                    pit_tenths: row
+                        .record
+                        .pit_histogram(10)
+                        .into_iter()
+                        .map(count)
+                        .collect(),
+                    ks: row.record.ks_statistic(),
                     scored_from: row
                         .distribution
                         .implied_based()

@@ -33,6 +33,15 @@
 //!   it is scored only from there, as a real implied model would be. A
 //!   live underlying has no past surfaces to score, so no L1 row.
 //! - L2: refitted at every origin on the returns before it, then simulated.
+//!
+//! **Shared origins** (M11-06). The rows are not scored over the same
+//! years: L1 starts in 2024, and L2 can fail to fit at an origin. So each
+//! row's CRPS and log score are means over the origins every row has, the
+//! rows are ranked on those, equal scores tie, and each row says how many
+//! origins it shares with the best. A row's PIT histogram and KS statistic
+//! are over all its own origins: calibration is the model's own affair.
+//! An origin past the warm-up where a model could not be fitted is counted
+//! on its row.
 
 use std::collections::HashMap;
 use std::future::Future;
@@ -41,7 +50,7 @@ use std::sync::{Arc, Mutex, OnceLock};
 
 use vega_analytics::distribution::{Lognormal, TerminalDistribution};
 use vega_analytics::historical::{FilteredHistory, HistoricalModel, TRADING_DAYS};
-use vega_analytics::scoring::{ModelRecord, score_model};
+use vega_analytics::scoring::{Attempt, ModelRecord, Standing, board, score_attempts};
 use vega_app::analysis::Distribution;
 pub use vega_app::history::PriceHistory;
 use vega_app::history::{Fetched, fetch};
@@ -99,8 +108,8 @@ pub struct LiveHistory {
     /// The chain date it was built for: its closes are the days before.
     pub day: NaiveDate,
     pub prices: Stat<Arc<PriceHistory>>,
-    /// L2's place on the scoreboard, scored the first time it is asked for.
-    l2: Arc<OnceLock<ScoreRow>>,
+    /// L2's record on the scoreboard, scored the first time it is asked for.
+    l2: Arc<OnceLock<Scored>>,
 }
 
 impl LiveHistory {
@@ -128,10 +137,11 @@ impl LiveHistory {
             .l2
             .get_or_init(|| score_one(Distribution::L2, prices, vol, rate))
             .clone();
-        let rows = vec![score_one(Distribution::L0, prices, vol, rate), l2];
-        rows.iter()
+        let scored = vec![score_one(Distribution::L0, prices, vol, rate), l2];
+        scored
+            .iter()
             .all(|row| !row.record.scores.is_empty())
-            .then(|| ranked(rows))
+            .then(|| ranked(scored))
     }
 }
 
@@ -245,13 +255,27 @@ pub fn synthetic(fixture: &Fixture) -> Arc<PriceHistory> {
     cached(&CACHE, fixture, |f| Arc::new(synthesise(f)))
 }
 
+/// One model's forecasts scored, before it is set beside the others.
+#[derive(Debug, Clone, PartialEq)]
+struct Scored {
+    distribution: Distribution,
+    record: ModelRecord,
+    scored_from: Option<NaiveDate>,
+}
+
 /// One model's place on the scoreboard.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ScoreRow {
     pub distribution: Distribution,
+    /// Every origin the model was scored on, and those it could not be
+    /// fitted at.
     pub record: ModelRecord,
     /// The first scored origin's date.
     pub scored_from: Option<NaiveDate>,
+    /// Its rank and scores on the origins every row has.
+    pub standing: Standing,
+    /// How many origins that is: the same on every row of a board.
+    pub common: usize,
 }
 
 /// Every model scored on `fixture`'s history, best CRPS first.
@@ -284,15 +308,33 @@ fn score(fixture: &Fixture) -> Vec<ScoreRow> {
     )
 }
 
-/// Best CRPS first.
-fn ranked(mut rows: Vec<ScoreRow>) -> Vec<ScoreRow> {
-    rows.sort_by(|a, b| a.record.crps().value.total_cmp(&b.record.crps().value));
-    rows
+/// The rows, best CRPS on their common origins first.
+fn ranked(scored: Vec<Scored>) -> Vec<ScoreRow> {
+    let records: Vec<&ModelRecord> = scored.iter().map(|s| &s.record).collect();
+    let board = board(&records);
+    board
+        .standings
+        .iter()
+        .map(|standing| {
+            let Scored {
+                distribution,
+                record,
+                scored_from,
+            } = scored[standing.index].clone();
+            ScoreRow {
+                distribution,
+                record,
+                scored_from,
+                standing: *standing,
+                common: board.common,
+            }
+        })
+        .collect()
 }
 
 /// One model's forecasts scored on `history`: the lognormal models at
 /// `vol`, every model on the forward at `rate`.
-fn score_one(distribution: Distribution, history: &PriceHistory, vol: f64, rate: f64) -> ScoreRow {
+fn score_one(distribution: Distribution, history: &PriceHistory, vol: f64, rate: f64) -> Scored {
     let PriceHistory {
         dates,
         closes,
@@ -300,34 +342,45 @@ fn score_one(distribution: Distribution, history: &PriceHistory, vol: f64, rate:
         ..
     } = history;
     let years = SCORE_HORIZON as f64 / TRADING_DAYS;
+    // A forecast that was due: made, or counted as one the model could
+    // not be fitted for.
+    fn due(forecast: Option<Box<dyn TerminalDistribution>>) -> Attempt {
+        forecast.map_or(Attempt::Unfitted, Attempt::Forecast)
+    }
     let lognormal = |t: usize| -> Option<Box<dyn TerminalDistribution>> {
         let forward = closes[t] * (rate * years).exp();
         Some(Box::new(Lognormal::new(forward, vol, years).ok()?))
     };
+    let historical = |t: usize| -> Option<Box<dyn TerminalDistribution>> {
+        let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
+        let model = HistoricalModel::from_history(&fitted, closes[t], rate, SCORE_HORIZON).ok()?;
+        let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
+        Some(Box::new(forecast))
+    };
     let start = implied_history_start();
     let record = match distribution {
-        Distribution::L0 => score_model("L0", closes, SCORE_HORIZON, |t| {
-            (t >= WARM_UP).then(|| lognormal(t)).flatten()
-        }),
-        Distribution::L1 => score_model("L1", closes, SCORE_HORIZON, |t| {
-            (t >= WARM_UP && dates[t] >= start)
-                .then(|| lognormal(t))
-                .flatten()
-        }),
-        Distribution::L2 => score_model("L2", closes, SCORE_HORIZON, |t| {
+        Distribution::L0 => score_attempts("L0", closes, SCORE_HORIZON, |t| {
             if t < WARM_UP {
-                return None;
+                return Attempt::NotOffered;
             }
-            let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
-            let model =
-                HistoricalModel::from_history(&fitted, closes[t], rate, SCORE_HORIZON).ok()?;
-            let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
-            Some(Box::new(forecast) as Box<dyn TerminalDistribution>)
+            due(lognormal(t))
+        }),
+        Distribution::L1 => score_attempts("L1", closes, SCORE_HORIZON, |t| {
+            if t < WARM_UP || dates[t] < start {
+                return Attempt::NotOffered;
+            }
+            due(lognormal(t))
+        }),
+        Distribution::L2 => score_attempts("L2", closes, SCORE_HORIZON, |t| {
+            if t < WARM_UP {
+                return Attempt::NotOffered;
+            }
+            due(historical(t))
         }),
     };
     let record = relative(record, closes);
     let scored_from = record.scores.first().map(|s| dates[s.origin]);
-    ScoreRow {
+    Scored {
         distribution,
         record,
         scored_from,

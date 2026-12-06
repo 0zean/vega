@@ -27,7 +27,7 @@ use vega_quant::paths::Normals;
 use vega_quant::roots;
 
 use crate::distribution::TerminalDistribution;
-use crate::scoring::ModelRecord;
+use crate::scoring::{ModelRecord, compare};
 
 /// Why a calibrated distribution cannot be built.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
@@ -384,22 +384,29 @@ impl TerminalDistribution for Pool<'_> {
 
 // --- Default gating ---------------------------------------------------------
 
-/// When L3 takes over as an underlying's default model.
+/// When L3 takes over as an underlying's default model: when it has
+/// scored better than the incumbent by more than chance explains.
+///
+/// The test is Diebold and Mariano's on the CRPS differences at the
+/// origins both were scored on, incumbent minus candidate
+/// ([`crate::scoring::compare`]): their mean over its standard error,
+/// against a one-sided critical value. A margin on the means (the rule
+/// before M11-06) promoted a model that was better by luck over a few
+/// volatile origins and refused one that was a little better every time.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
 pub struct Gate {
-    /// How far below the incumbent's mean CRPS L3's must be, as a share of
-    /// the incumbent's: 0.05 is 5% lower.
-    pub margin: f64,
+    /// What the statistic must exceed: 1.645 is one-sided 5%.
+    pub critical: f64,
     /// Origins both models must have been scored on.
     pub min_origins: usize,
 }
 
 impl Default for Gate {
-    /// 5% better, over at least 12 shared origins: about a year of
+    /// One-sided 5%, over at least 12 shared origins: about a year of
     /// non-overlapping 21-day forecasts.
     fn default() -> Self {
         Self {
-            margin: 0.05,
+            critical: 1.645,
             min_origins: 12,
         }
     }
@@ -415,36 +422,24 @@ pub struct GateDecision {
     /// Mean CRPS over those origins; `None` with none.
     pub incumbent_crps: Option<f64>,
     pub candidate_crps: Option<f64>,
+    /// The Diebold–Mariano statistic, positive where the candidate scored
+    /// better; `None` where there is none to compute (fewer than two
+    /// shared origins, or the same score at every one). Infinite where the
+    /// candidate differs by the same amount at every origin.
+    pub statistic: Option<f64>,
 }
 
 impl Gate {
     /// Whether `candidate` (L3) should replace `incumbent` as the default.
     pub fn decide(&self, incumbent: &ModelRecord, candidate: &ModelRecord) -> GateDecision {
-        let pairs: Vec<(f64, f64)> = incumbent
-            .scores
-            .iter()
-            .filter_map(|i| {
-                candidate
-                    .scores
-                    .iter()
-                    .find(|c| c.origin == i.origin)
-                    .map(|c| (i.crps, c.crps))
-            })
-            .collect();
-        let n = pairs.len();
-        let mean = |pick: fn(&(f64, f64)) -> f64| {
-            (n > 0).then(|| pairs.iter().map(pick).sum::<f64>() / n as f64)
-        };
-        let (incumbent_crps, candidate_crps) = (mean(|p| p.0), mean(|p| p.1));
-        let beats = match (incumbent_crps, candidate_crps) {
-            (Some(i), Some(c)) => c <= (1.0 - self.margin) * i,
-            _ => false,
-        };
+        let compared = compare(incumbent, candidate);
+        let beats = compared.statistic.is_some_and(|dm| dm > self.critical);
         GateDecision {
-            candidate_is_default: n >= self.min_origins && beats,
-            origins: n,
-            incumbent_crps,
-            candidate_crps,
+            candidate_is_default: compared.origins >= self.min_origins && beats,
+            origins: compared.origins,
+            incumbent_crps: compared.first_crps,
+            candidate_crps: compared.second_crps,
+            statistic: compared.statistic,
         }
     }
 }

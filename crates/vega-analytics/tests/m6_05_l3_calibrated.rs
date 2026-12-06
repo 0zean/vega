@@ -195,33 +195,50 @@ fn record(name: &str, crps: &[f64]) -> ModelRecord {
                 pit: 0.5,
             })
             .collect(),
+        unfitted: Vec::new(),
     }
 }
 
 /// (case, gate, incumbent CRPS per origin, L3 CRPS per origin, L3 default?)
 type Case = (&'static str, Gate, Vec<f64>, Vec<f64>, bool);
 
+/// Since M11-06 the gate's rule is Diebold and Mariano's test on the CRPS
+/// differences, not a margin on the means; `m11_06_gate.rs` has its table.
+/// These are the cases this unit named, under that rule.
 #[test]
 fn m6_05_l3_becomes_default_only_when_it_beats_the_incumbent_by_the_margin() {
     let gate = Gate::default();
-    assert_eq!((gate.margin, gate.min_origins), (0.05, 12));
+    assert_eq!((gate.critical, gate.min_origins), (1.645, 12));
     let strict = Gate {
-        margin: 0.10,
+        critical: 3.0,
         min_origins: 3,
+    };
+    // Better by 0.06 on average, with a wobble from origin to origin.
+    let wobbling = |n: usize, by: f64, swing: f64| -> Vec<f64> {
+        (0..n)
+            .map(|i| 1.0 - by + if i.is_multiple_of(2) { swing } else { -swing })
+            .collect()
     };
     let table: Vec<Case> = vec![
         (
-            "6% better over 12",
+            "6% better at every origin, over 12",
             gate,
             vec![1.0; 12],
             vec![0.94; 12],
             true,
         ),
         (
-            "4% better over 12",
+            "6% better on average, steadily, over 12",
             gate,
             vec![1.0; 12],
-            vec![0.96; 12],
+            wobbling(12, 0.06, 0.05),
+            true,
+        ),
+        (
+            "6% better on average, but by luck, over 12",
+            gate,
+            vec![1.0; 12],
+            wobbling(12, 0.06, 0.30),
             false,
         ),
         (
@@ -233,11 +250,18 @@ fn m6_05_l3_becomes_default_only_when_it_beats_the_incumbent_by_the_margin() {
         ),
         ("worse over 30", gate, vec![1.0; 30], vec![1.2; 30], false),
         (
+            "the same over 30",
+            gate,
+            vec![1.0; 30],
+            vec![1.0; 30],
+            false,
+        ),
+        (
             "better on average, not on each origin",
             gate,
             [vec![1.0; 6], vec![2.0; 6]].concat(),
             [vec![1.2; 6], vec![1.6; 6]].concat(),
-            true,
+            false,
         ),
         (
             "12 origins, but L3 scored on only 11 of them",
@@ -247,17 +271,17 @@ fn m6_05_l3_becomes_default_only_when_it_beats_the_incumbent_by_the_margin() {
             false,
         ),
         (
-            "11% better, margin 10%, over 3",
+            "steadily better, a stricter gate, over 3",
             strict,
             vec![1.0; 3],
-            vec![0.89; 3],
+            vec![0.89, 0.90, 0.88],
             true,
         ),
         (
-            "8% better, margin 10%, over 3",
+            "better by luck, a stricter gate, over 3",
             strict,
             vec![1.0; 3],
-            vec![0.92; 3],
+            vec![0.60, 1.10, 0.97],
             false,
         ),
         ("no history", gate, vec![], vec![], false),

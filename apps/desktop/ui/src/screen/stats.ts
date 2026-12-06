@@ -185,9 +185,24 @@ export function comparisonText(view: AnalysisView): string {
     .join(" · ");
 }
 
-/** The scoreboard's rows, best (lowest) CRPS first. */
+/** The scoreboard's rows, best (lowest) CRPS first; ties keep their order. */
 export function scoreboardRows(view: AnalysisView): ScoreRowView[] {
-  return [...(view.scoreboard?.rows ?? [])].sort((a, b) => a.crps - b.crps);
+  return [...(view.scoreboard?.rows ?? [])].sort((a, b) => a.rank - b.rank);
+}
+
+/** A row's rank as shown: `1`, or `=2` where rows tie. */
+export function rankText(row: ScoreRowView): string {
+  return `${row.tied ? "=" : ""}${row.rank}`;
+}
+
+/** What a row's PIT histogram says, for its tooltip. */
+export function pitText(row: ScoreRowView): string {
+  return `Where ${row.origins} outcomes fell in this model's own forecasts, by tenth: ${row.pitTenths.join(", ")}. Even counts are a calibrated model's; a hump says its forecasts were too wide, a U too narrow. KS statistic ${row.ks.toFixed(3)} (0 is perfectly even).`;
+}
+
+/** `3 not fitted` where the model could not be fitted at some origins. */
+export function unfittedText(row: ScoreRowView): string | null {
+  return row.unfitted > 0 ? `${row.unfitted} not fitted` : null;
 }
 
 /** `scored from 2024` for a model whose scores start when option history does. */

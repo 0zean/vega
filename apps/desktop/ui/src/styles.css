@@ -323,6 +323,36 @@ table.scoreboard td {
   white-space: nowrap;
 }
 
+table.scoreboard th[scope="row"],
+table.scoreboard thead th:nth-child(2) {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 400;
+  padding-left: 0;
+}
+
+table.scoreboard td:first-child {
+  text-align: left;
+  padding-left: 0;
+  padding-right: 6px;
+  color: var(--muted);
+}
+
+table.scoreboard .pit {
+  display: inline-flex;
+  align-items: flex-end;
+  gap: 1px;
+  height: 14px;
+  vertical-align: middle;
+}
+
+table.scoreboard .pit i {
+  display: block;
+  width: 3px;
+  min-height: 1px;
+  background: var(--muted);
+}
+
 table.scoreboard .scored-from {
   font-size: 10px;
   color: var(--muted);

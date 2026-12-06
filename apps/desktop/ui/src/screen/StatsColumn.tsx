@@ -8,8 +8,11 @@ import {
   marketLine,
   pathRows,
   ratesLine,
+  pitText,
+  rankText,
   scoreboardRows,
   scoredFrom,
+  unfittedText,
   statGroups,
 } from "./stats";
 
@@ -122,10 +125,13 @@ function Scoreboard({ view }: { view: AnalysisView }) {
       <table
         className="scoreboard"
         aria-label="Scoreboard"
-        title={`${board.horizonDays}-trading-day forecasts on ${board.source}, scored on non-overlapping origins. CRPS is a share of the price at each origin; lower is better. Log score: higher is better.`}
+        title={`${board.horizonDays}-trading-day forecasts on ${board.source}, scored on non-overlapping origins. CRPS and log score are over the ${board.commonOrigins} origins every model was scored on, so no model is ranked on years another did not see. CRPS is a share of the price at each origin; lower is better. Log score: higher is better.`}
       >
         <thead>
           <tr>
+            <th scope="col" title="Rank by CRPS; = marks a tie">
+              #
+            </th>
             <th scope="col">Model</th>
             <th
               scope="col"
@@ -136,29 +142,68 @@ function Scoreboard({ view }: { view: AnalysisView }) {
             <th scope="col" title="Log score: higher is better">
               Log
             </th>
-            <th scope="col" title="Forecasts scored">
+            <th scope="col" title="Forecasts of this model that were scored, over all its years">
               N
+            </th>
+            <th scope="col" title="Of those, the origins the best model was scored on too">
+              Shared
+            </th>
+            <th
+              scope="col"
+              title="Calibration: where outcomes fell in the model's own forecasts, by tenth. Flat is calibrated."
+            >
+              PIT
             </th>
           </tr>
         </thead>
         <tbody>
           {scoreboardRows(view).map((row) => {
             const from = scoredFrom(row);
+            const unfitted = unfittedText(row);
+            const tallest = Math.max(1, ...row.pitTenths);
             return (
               <tr key={row.key}>
+                <td data-score="rank">{rankText(row)}</td>
                 <th scope="row">
                   {row.label}
                   {from && <span className="scored-from"> {from}</span>}
+                  {unfitted && (
+                    <span
+                      className="scored-from"
+                      data-score="unfitted"
+                      title="Origins where a forecast was due and this model could not be fitted. They are not scored."
+                    >
+                      {" "}
+                      {unfitted}
+                    </span>
+                  )}
                 </th>
-                <td>{(row.crps * 100).toFixed(2)}%</td>
+                <td data-score="crps">{(row.crps * 100).toFixed(2)}%</td>
                 <td>{row.logScore.toFixed(2)}</td>
-                <td>{row.origins}</td>
+                <td data-score="origins">{row.origins}</td>
+                <td data-score="shared">{row.sharedOrigins}</td>
+                <td data-score="pit">
+                  <span className="pit" role="img" aria-label={pitText(row)} title={pitText(row)}>
+                    {row.pitTenths.map((count, tenth) => (
+                      <i
+                        // Ten fixed bins: the index is the tenth.
+                        key={tenth}
+                        style={{ height: `${Math.round((count / tallest) * 100)}%` }}
+                      />
+                    ))}
+                  </span>
+                </td>
               </tr>
             );
           })}
         </tbody>
       </table>
-      <p className="muted">On {board.source}.</p>
+      <p className="muted" data-score="common">
+        On {board.source}.{" "}
+        {board.commonOrigins > 0
+          ? `Scores are over the ${board.commonOrigins} origins every model has.`
+          : "The models share no origin, so each is scored on its own and the ranks compare different periods."}
+      </p>
     </section>
   );
 }
