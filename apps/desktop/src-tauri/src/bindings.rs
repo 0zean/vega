@@ -190,6 +190,14 @@ pub fn render() -> String {
     declare::<HedgeView>(&cfg, &mut out);
     declare::<crate::dto::PolicyRowView>(&cfg, &mut out);
     declare::<crate::dto::PolicyView>(&cfg, &mut out);
+    declare::<crate::dto::BacktestRequest>(&cfg, &mut out);
+    declare::<crate::dto::BacktestProgress>(&cfg, &mut out);
+    declare::<crate::dto::FidelityView>(&cfg, &mut out);
+    declare::<crate::dto::BacktestTradeView>(&cfg, &mut out);
+    declare::<crate::dto::BacktestView>(&cfg, &mut out);
+    declare::<crate::dto::CalibrationRowView>(&cfg, &mut out);
+    declare::<crate::dto::CalibrationView>(&cfg, &mut out);
+    declare::<crate::dto::JournalReportView>(&cfg, &mut out);
     declare::<StatisticsRequest>(&cfg, &mut out);
     declare::<EstimateView>(&cfg, &mut out);
     declare::<TouchView>(&cfg, &mut out);
@@ -247,6 +255,9 @@ pub fn render() -> String {
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
     out.push_str("  policy: \"policy\",\n");
+    out.push_str("  backtest: \"backtest\",\n");
+    out.push_str("  cancelBacktest: \"cancel_backtest\",\n");
+    out.push_str("  journalReport: \"journal_report\",\n");
     out.push_str("  statistics: \"statistics\",\n");
     out.push_str("  positions: \"positions\",\n");
     out.push_str("  groupLots: \"group_lots\",\n");

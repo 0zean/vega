@@ -1,0 +1,737 @@
+{
+  "fidelity": "synthetic",
+  "underlying": "TEST",
+  "from": "2023-12-27",
+  "to": "2026-11-18",
+  "days": 756,
+  "skipped": 20,
+  "ratio": 1.1627662932201386,
+  "realisedDays": 20,
+  "closed": 20,
+  "wins": 12,
+  "winRate": 0.6,
+  "averagePnl": "-18.62",
+  "totalPnl": "-372.4575",
+  "best": "121.6935",
+  "worst": "-324.1945",
+  "maxDrawdown": "749.504",
+  "couldNotExit": 0,
+  "couldNotEnter": 74,
+  "caveats": [],
+  "trades": [
+    {
+      "entered": "2024-01-30",
+      "exited": "2024-02-14",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-03-15",
+          "strike": 110.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-03-15",
+          "strike": 117.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-03-15",
+          "strike": 130.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-03-15",
+          "strike": 135.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-133.5932",
+      "pnl": "90.4528"
+    },
+    {
+      "entered": "2024-04-02",
+      "exited": "2024-04-18",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-05-17",
+          "strike": 110.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-05-17",
+          "strike": 117.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-05-17",
+          "strike": 130.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-05-17",
+          "strike": 135.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-89.8323",
+      "pnl": "46.9962"
+    },
+    {
+      "entered": "2024-06-06",
+      "exited": "2024-06-28",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-07-19",
+          "strike": 115.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-07-19",
+          "strike": 120.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-07-19",
+          "strike": 135.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-07-19",
+          "strike": 140.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-51.3658",
+      "pnl": "-50.8012"
+    },
+    {
+      "entered": "2024-07-02",
+      "exited": "2024-07-26",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-08-16",
+          "strike": 115.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-08-16",
+          "strike": 120.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-08-16",
+          "strike": 132.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-08-16",
+          "strike": 140.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-222.9161",
+      "pnl": "-148.4395"
+    },
+    {
+      "entered": "2024-08-06",
+      "exited": "2024-08-30",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-09-20",
+          "strike": 112.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-09-20",
+          "strike": 120.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-09-20",
+          "strike": 132.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-09-20",
+          "strike": 137.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-396.3881",
+      "pnl": "-232.0563"
+    },
+    {
+      "entered": "2024-09-03",
+      "exited": "2024-09-27",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-10-18",
+          "strike": 97.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-10-18",
+          "strike": 102.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-10-18",
+          "strike": 115.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-10-18",
+          "strike": 120.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-317.2293",
+      "pnl": "22.9234"
+    },
+    {
+      "entered": "2024-10-01",
+      "exited": "2024-10-25",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-11-15",
+          "strike": 95.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-11-15",
+          "strike": 100.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-11-15",
+          "strike": 110.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-11-15",
+          "strike": 115.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-306.2513",
+      "pnl": "-176.5202"
+    },
+    {
+      "entered": "2024-11-05",
+      "exited": "2024-11-27",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2024-12-20",
+          "strike": 107.5,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-12-20",
+          "strike": 115.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2024-12-20",
+          "strike": 127.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2024-12-20",
+          "strike": 132.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-227.2428",
+      "pnl": "121.6935"
+    },
+    {
+      "entered": "2024-12-03",
+      "exited": "2024-12-20",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-01-17",
+          "strike": 105.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-01-17",
+          "strike": 110.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-01-17",
+          "strike": 122.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-01-17",
+          "strike": 127.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-99.4176",
+      "pnl": "50.8408"
+    },
+    {
+      "entered": "2025-03-06",
+      "exited": "2025-03-27",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-04-18",
+          "strike": 105.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-04-18",
+          "strike": 110.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-04-18",
+          "strike": 122.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-04-18",
+          "strike": 127.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-31.2013",
+      "pnl": "18.9237"
+    },
+    {
+      "entered": "2025-04-01",
+      "exited": "2025-04-25",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-05-16",
+          "strike": 105.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-05-16",
+          "strike": 110.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-05-16",
+          "strike": 122.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-05-16",
+          "strike": 127.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-32.4778",
+      "pnl": "-38.8038"
+    },
+    {
+      "entered": "2025-05-06",
+      "exited": "2025-05-13",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-06-20",
+          "strike": 100.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-06-20",
+          "strike": 105.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-06-20",
+          "strike": 117.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-06-20",
+          "strike": 122.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-45.8583",
+      "pnl": "26.7842"
+    },
+    {
+      "entered": "2025-06-03",
+      "exited": "2025-06-27",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-07-18",
+          "strike": 100.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-07-18",
+          "strike": 105.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-07-18",
+          "strike": 117.5,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-07-18",
+          "strike": 122.5,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-65.3361",
+      "pnl": "-324.1945"
+    },
+    {
+      "entered": "2025-07-01",
+      "exited": "2025-07-25",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-08-15",
+          "strike": 90.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-08-15",
+          "strike": 95.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-08-15",
+          "strike": 105.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-08-15",
+          "strike": 110.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-306.1411",
+      "pnl": "-19.8541"
+    },
+    {
+      "entered": "2025-08-05",
+      "exited": "2025-08-29",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-09-19",
+          "strike": 83.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-09-19",
+          "strike": 87.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-09-19",
+          "strike": 96.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-09-19",
+          "strike": 101.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-246.5187",
+      "pnl": "10.4707"
+    },
+    {
+      "entered": "2025-09-02",
+      "exited": "2025-09-11",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2025-10-17",
+          "strike": 78.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-10-17",
+          "strike": 82.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2025-10-17",
+          "strike": 90.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2025-10-17",
+          "strike": 95.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-217.1085",
+      "pnl": "111.6608"
+    },
+    {
+      "entered": "2026-02-09",
+      "exited": "2026-02-27",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2026-03-20",
+          "strike": 78.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-03-20",
+          "strike": 82.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-03-20",
+          "strike": 91.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2026-03-20",
+          "strike": 95.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-41.8822",
+      "pnl": "-22.5955"
+    },
+    {
+      "entered": "2026-03-03",
+      "exited": "2026-03-06",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2026-04-17",
+          "strike": 80.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-04-17",
+          "strike": 85.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-04-17",
+          "strike": 93.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2026-04-17",
+          "strike": 98.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-58.5506",
+      "pnl": "30.6887"
+    },
+    {
+      "entered": "2026-08-04",
+      "exited": "2026-08-28",
+      "reason": "daysToExpiry",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2026-09-18",
+          "strike": 87.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-09-18",
+          "strike": 92.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-09-18",
+          "strike": 102.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2026-09-18",
+          "strike": 107.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-94.7691",
+      "pnl": "10.6699"
+    },
+    {
+      "entered": "2026-09-01",
+      "exited": "2026-09-14",
+      "reason": "profitTarget",
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2026-10-16",
+          "strike": 86.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-10-16",
+          "strike": 91.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-10-16",
+          "strike": 100.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2026-10-16",
+          "strike": 105.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-176.1474",
+      "pnl": "98.7029"
+    },
+    {
+      "entered": "2026-11-03",
+      "exited": null,
+      "reason": null,
+      "approximate": false,
+      "legs": [
+        {
+          "quantity": 1,
+          "expiry": "2026-12-18",
+          "strike": 85.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-12-18",
+          "strike": 90.0,
+          "right": "put"
+        },
+        {
+          "quantity": -1,
+          "expiry": "2026-12-18",
+          "strike": 99.0,
+          "right": "call"
+        },
+        {
+          "quantity": 1,
+          "expiry": "2026-12-18",
+          "strike": 104.0,
+          "right": "call"
+        }
+      ],
+      "entryCost": "-220.9672",
+      "pnl": "10.3249"
+    }
+  ]
+}

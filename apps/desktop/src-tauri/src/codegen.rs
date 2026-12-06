@@ -466,6 +466,27 @@ pub fn f4_policy() -> crate::dto::PolicyView {
     .expect("F4's bands simulate on the fixture chain")
 }
 
+/// "Enter at 45 DTE, exit at 50% or 21 DTE" for F1's iron condor.
+pub fn f1_backtest_request() -> crate::dto::BacktestRequest {
+    crate::dto::BacktestRequest {
+        source: fixture_request("test", "iron_condor").source,
+        entry_dte: 45,
+        profit_target: Some(0.5),
+        exit_dte: Some(21),
+        lookback_days: Some(BACKTEST_DAYS),
+    }
+}
+
+/// Closes the golden backtest replays: about three years.
+pub const BACKTEST_DAYS: u32 = 756;
+
+/// The golden backtest (M11-08): [`f1_backtest_request`] on model replay
+/// over the test fixture's synthetic history.
+pub fn f1_backtest() -> crate::dto::BacktestView {
+    crate::backtests::backtest(&fixture_shell(), &f1_backtest_request())
+        .expect("F1's rule replays on the fixture's history")
+}
+
 /// The hedge request for F4 held in the account, on the live F3 chain: the
 /// same settings as [`f4_hedge_request`], on that analysis's own grid.
 pub fn f4_held_hedge_request(shell: &Shell<StoppedClock, FixedBroker>) -> HedgeRequest {
@@ -535,6 +556,10 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_policy()).expect("a policy view serialises");
     policy_json.push('\n');
 
+    let mut backtest_json =
+        serde_json::to_string_pretty(&f1_backtest()).expect("a backtest view serialises");
+    backtest_json.push('\n');
+
     let mut held_hedge_json =
         serde_json::to_string_pretty(&f4_held_hedge()).expect("a hedge view serialises");
     held_hedge_json.push('\n');
@@ -579,6 +604,7 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
         ("fixtures/ipc/f4_hedge.json", hedge_json.into_bytes()),
         ("fixtures/ipc/f4_policy.json", policy_json.into_bytes()),
+        ("fixtures/ipc/f1_backtest.json", backtest_json.into_bytes()),
         (
             "fixtures/ipc/f4_held_hedge.json",
             held_hedge_json.into_bytes(),

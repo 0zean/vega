@@ -1,10 +1,13 @@
 // The UI's only door to the shell. Components receive an `Ipc` rather than
 // calling Tauri directly, so tests can hand them a fake.
 
-import { invoke } from "@tauri-apps/api/core";
+import { Channel, invoke } from "@tauri-apps/api/core";
 import {
   type AccountView,
   type AnalyzeRequest,
+  type BacktestProgress,
+  type BacktestRequest,
+  type BacktestView,
   type ChainRequest,
   type ChainView,
   COMMANDS,
@@ -12,6 +15,7 @@ import {
   type HedgeRequest,
   type HedgeView,
   type IpcError,
+  type JournalReportView,
   type OpenOrdersView,
   type OrderStatusView,
   type PolicyView,
@@ -47,6 +51,24 @@ export interface Ipc {
   statistics?(request: StatisticsRequest): Promise<StatisticsView>;
   /** API keys and the environment; absent where there is no Settings drawer. */
   settings?: SettingsIpc;
+  /** Backtests and the journal's calibration; absent where there is no
+   * History view. */
+  history?: HistoryIpc;
+}
+
+/** The History view's commands. */
+export interface HistoryIpc {
+  /** Replays a rule over the underlying's history, telling `onProgress`
+   * how far it is. A later run, or `cancelBacktest`, stops it, and it then
+   * rejects as superseded. */
+  backtest(
+    request: BacktestRequest,
+    onProgress: (progress: BacktestProgress) => void,
+  ): Promise<BacktestView>;
+  /** Stops the run in hand, if there is one. */
+  cancelBacktest(): Promise<void>;
+  /** The journal's closed trades against what was predicted at entry. */
+  journalReport(): Promise<JournalReportView>;
 }
 
 /** The Settings drawer's commands. No reply carries a key. */
@@ -112,6 +134,15 @@ export const tauriIpc: Ipc = {
   hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
   policy: (request) => invoke<PolicyView>(COMMANDS.policy, { request }),
   statistics: (request) => invoke<StatisticsView>(COMMANDS.statistics, { request }),
+  history: {
+    backtest: (request, onProgress) => {
+      const channel = new Channel<BacktestProgress>();
+      channel.onmessage = onProgress;
+      return invoke<BacktestView>(COMMANDS.backtest, { request, onProgress: channel });
+    },
+    cancelBacktest: () => invoke<void>(COMMANDS.cancelBacktest),
+    journalReport: () => invoke<JournalReportView>(COMMANDS.journalReport),
+  },
   settings: {
     get: () => invoke<SettingsView>(COMMANDS.settings),
     saveKeys: (request) => invoke<SettingsView>(COMMANDS.saveKeys, { request }),

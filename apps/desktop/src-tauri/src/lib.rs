@@ -7,6 +7,7 @@
 
 pub mod activities;
 pub mod archive;
+pub mod backtests;
 pub mod bars;
 pub mod bindings;
 pub mod codegen;
@@ -192,6 +193,40 @@ async fn resolve_order(
 #[tauri::command]
 fn open_orders(shell: tauri::State<'_, AppShell>) -> Result<OpenOrdersView, IpcError> {
     trading::open_orders(&shell)
+}
+
+/// A backtest prices a chain at every close of the history: seconds. An
+/// async command, so it runs on the runtime's threads and the window stays
+/// responsive; it reports how far it is on `on_progress`, and
+/// `cancel_backtest` or a later run stops it (`IpcError::Superseded`).
+#[tauri::command]
+async fn backtest(
+    shell: tauri::State<'_, AppShell>,
+    request: dto::BacktestRequest,
+    on_progress: tauri::ipc::Channel<dto::BacktestProgress>,
+) -> Result<dto::BacktestView, IpcError> {
+    if let dto::AnalysisSource::Live { underlying, .. } = &request.source
+        && let Ok(underlying) = vega_domain::Symbol::parse(underlying.trim())
+        && let Some(chain) = shell.live().latest(&underlying)
+    {
+        shell
+            .load_history(&underlying, vega_domain::market_date(chain.as_of()))
+            .await;
+    }
+    backtests::backtest_watched(&shell, &request, &|progress| {
+        // A window that has gone away is no reason to stop.
+        let _ = on_progress.send(progress);
+    })
+}
+
+#[tauri::command]
+fn cancel_backtest(shell: tauri::State<'_, AppShell>) {
+    backtests::cancel(&shell);
+}
+
+#[tauri::command]
+fn journal_report(shell: tauri::State<'_, AppShell>) -> Result<dto::JournalReportView, IpcError> {
+    backtests::journal_report(&shell)
 }
 
 #[tauri::command]
@@ -496,6 +531,9 @@ pub fn run() {
             enable_live_trading,
             hedge,
             policy,
+            backtest,
+            cancel_backtest,
+            journal_report,
             statistics,
             positions,
             group_lots,

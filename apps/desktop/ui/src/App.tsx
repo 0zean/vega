@@ -40,6 +40,7 @@ import {
 import { StatsColumn } from "./screen/StatsColumn";
 import type { PathFigures } from "./screen/stats";
 import { OpenOrders } from "./screen/OpenOrders";
+import { History } from "./screen/History";
 import { Positions } from "./screen/Positions";
 import { Settings } from "./screen/Settings";
 import { Ticket } from "./screen/Ticket";
@@ -103,6 +104,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // An adjustment's trades pre-fill the ticket instead of opening the strategy.
   const [ticketTrades, setTicketTrades] = useState<TradeRequest[] | undefined>(undefined);
   const [positionsOpen, setPositionsOpen] = useState(false);
+  const [historyOpen, setHistoryOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [settingsProblem, setSettingsProblem] = useState<string | null>(null);
@@ -667,9 +669,19 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         state={account}
         onEnableLive={onEnableLive}
         orders={
-          trading && (
+          (trading || ipc.history) && (
             <>
-              {trading.positions && (
+              {ipc.history && (
+                <button
+                  type="button"
+                  className="history-toggle"
+                  aria-expanded={historyOpen}
+                  onClick={() => setHistoryOpen((o) => !o)}
+                >
+                  History
+                </button>
+              )}
+              {trading?.positions && (
                 <button
                   type="button"
                   className="positions-toggle"
@@ -679,11 +691,13 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
                   Positions
                 </button>
               )}
-              <OpenOrders
-                trading={trading}
-                refresh={`${ticketOpen}:${positionTicket !== null}`}
-                onFills={onFills}
-              />
+              {trading && (
+                <OpenOrders
+                  trading={trading}
+                  refresh={`${ticketOpen}:${positionTicket !== null}`}
+                  onFills={onFills}
+                />
+              )}
             </>
           )
         }
@@ -810,6 +824,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           onView={onSettings}
           onClose={() => setSettingsOpen(false)}
         />
+      )}
+      {ipc.history && historyOpen && (
+        <History ipc={ipc.history} source={source} onClose={() => setHistoryOpen(false)} />
       )}
       {trading?.positions && positionsOpen && (
         <Positions

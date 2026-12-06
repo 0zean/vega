@@ -1768,3 +1768,141 @@ impl StatisticsView {
         }
     }
 }
+
+/// A rule to replay over the underlying's history (M11-08): the source's
+/// strategy, opened `entry_dte` days before its first expiry and closed at
+/// the first exit that fires.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BacktestRequest {
+    pub source: AnalysisSource,
+    /// Days to the first expiry at entry: 45 for "enter at 45 DTE".
+    pub entry_dte: u32,
+    /// Close at this share of max profit: 0.5 for 50%. Null for no target.
+    pub profit_target: Option<f64>,
+    /// Close this many days before the first expiry. Null to hold to it.
+    pub exit_dte: Option<u32>,
+    /// Replay only this many of the latest closes. Null for all of them.
+    pub lookback_days: Option<u32>,
+}
+
+/// How far a backtest has got, in closes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BacktestProgress {
+    pub done: u32,
+    pub total: u32,
+}
+
+/// Where a backtest's option prices came from (DESIGN section 10).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum FidelityView {
+    /// Recorded quotes.
+    Quoted,
+    /// Closing trades from daily option bars.
+    TradeBased,
+    /// A vol model driven by realised vol: no option was ever quoted at
+    /// these prices.
+    Synthetic,
+}
+
+/// One trade of a backtest.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BacktestTradeView {
+    /// `YYYY-MM-DD`.
+    pub entered: String,
+    /// `YYYY-MM-DD`; null while still open at the end of the history.
+    pub exited: Option<String>,
+    /// `profitTarget`, `stopLoss`, `daysToExpiry`, `signal` or `expiry`.
+    pub reason: Option<String>,
+    /// A settlement that did not have the closing spot.
+    pub approximate: bool,
+    pub legs: Vec<LegView>,
+    /// Decimal text, in dollars: negative is a credit.
+    pub entry_cost: String,
+    /// Decimal text: the closed profit and loss, or for a trade still
+    /// open what closing at the last fills would give. Null when an open
+    /// trade cannot be valued.
+    pub pnl: Option<String>,
+}
+
+/// A backtest (M11-08). Amounts are decimal text, in dollars.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct BacktestView {
+    pub fidelity: FidelityView,
+    pub underlying: String,
+    /// The first and last close replayed, `YYYY-MM-DD`.
+    pub from: String,
+    pub to: String,
+    /// Closes replayed, and how many of them had no chain.
+    pub days: u32,
+    pub skipped: u32,
+    /// Implied vol over trailing realised vol, held constant.
+    pub ratio: f64,
+    /// Closes the realised vol is taken over.
+    pub realised_days: u32,
+    pub closed: u32,
+    pub wins: u32,
+    /// Wins over closed trades; null with none closed.
+    pub win_rate: Option<f64>,
+    /// Per closed trade, to the cent; null with none closed.
+    pub average_pnl: Option<String>,
+    pub total_pnl: String,
+    pub best: Option<String>,
+    pub worst: Option<String>,
+    /// The largest fall of cumulative closed profit from an earlier high.
+    pub max_drawdown: String,
+    /// Closes at which an exit was called for and could not be filled.
+    pub could_not_exit: u32,
+    /// Closes at which the rule wanted to open and could not be filled.
+    pub could_not_enter: u32,
+    /// What must be read before the totals, in words.
+    pub caveats: Vec<String>,
+    pub trades: Vec<BacktestTradeView>,
+}
+
+/// One bin of a calibration table.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationRowView {
+    /// Mean forecast in the bin.
+    pub predicted: f64,
+    /// Share that came true.
+    pub realised: f64,
+    pub count: u32,
+}
+
+/// Forecasts against what happened (M6-04).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct CalibrationView {
+    pub rows: Vec<CalibrationRowView>,
+    /// Mean squared error of the forecasts; null with none scored.
+    pub brier: Option<f64>,
+}
+
+/// The journal's closed trades against what the screen showed at entry.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct JournalReportView {
+    /// Closed strategies with a price for every fill.
+    pub trades: u32,
+    /// Closed with a profit above zero.
+    pub wins: u32,
+    /// Decimal text, in dollars.
+    pub realised_pnl: String,
+    /// POP against profit at the horizon.
+    pub pop: CalibrationView,
+    /// P50 against reaching the target before any other exit.
+    pub p50: CalibrationView,
+    /// Closed trades with no analysis stored at entry: not scored.
+    pub no_forecast: u32,
+    /// Closed before the horizon, so what POP predicted is not known: not
+    /// scored.
+    pub closed_early: u32,
+    /// Closed strategies left out because a fill has no price.
+    pub unpriced: u32,
+}

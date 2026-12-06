@@ -1069,6 +1069,16 @@ table.scoreboard .scored-from {
   margin-left: 0;
 }
 
+.history-toggle {
+  margin-left: auto;
+  font: inherit;
+}
+
+.history-toggle + .positions-toggle,
+.history-toggle + .open-orders {
+  margin-left: 0;
+}
+
 /* The Settings drawer (M10-06), on the right, under the top bar. */
 .badge.unknown {
   background: #e5e7eb;
@@ -1164,4 +1174,158 @@ table.scoreboard .scored-from {
 .settings .problem {
   margin: 0;
   color: var(--short);
+}
+
+/* The history view (M11-08): a panel like Positions, on the other side. */
+.history {
+  position: fixed;
+  top: 56px;
+  right: 16px;
+  width: 600px;
+  max-width: calc(100vw - 32px);
+  max-height: calc(100vh - 72px);
+  overflow: auto;
+  padding: 12px 16px;
+  background: var(--panel, #ffffff);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 8px 24px rgb(0 0 0 / 12%);
+  z-index: 15;
+  font-variant-numeric: tabular-nums;
+  font-size: 13px;
+}
+
+.history > header {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.history h2 {
+  margin: 0 0 8px;
+  font-size: 15px;
+}
+
+.history h3 {
+  margin: 16px 0 4px;
+  padding-top: 10px;
+  border-top: 1px solid var(--line);
+  font-size: 13px;
+}
+
+.history h4 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.history p {
+  margin: 6px 0;
+}
+
+.history-rule {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 6px 10px;
+}
+
+.history-rule label {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+}
+
+.history-rule input {
+  width: 3.5em;
+  font: inherit;
+  padding: 2px 6px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  text-align: right;
+}
+
+.history-rule select,
+.history-rule button {
+  font: inherit;
+  padding: 2px 10px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: #fff;
+}
+
+.history progress {
+  display: block;
+  width: 100%;
+  margin-top: 4px;
+}
+
+/* Synthetic prices are not the market's: the label is not to be missed. */
+.badge.fidelity {
+  background: #e0e7ff;
+  color: #3730a3;
+}
+
+.badge.fidelity.synthetic {
+  background: #fef3c7;
+  color: #92400e;
+}
+
+.history dl {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 8px;
+  margin: 8px 0;
+}
+
+.history dt {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+}
+
+.history dd {
+  margin: 0;
+  font-size: 15px;
+}
+
+.history table {
+  width: 100%;
+  border-collapse: collapse;
+}
+
+.history th,
+.history td {
+  padding: 2px 8px 2px 0;
+  text-align: right;
+  font-weight: normal;
+  white-space: nowrap;
+}
+
+.history th:first-child,
+.history td:first-child {
+  text-align: left;
+}
+
+.history thead th {
+  font-size: 12px;
+  color: var(--muted, #6b7280);
+  border-bottom: 1px solid var(--line);
+}
+
+.history table.calibration {
+  width: auto;
+  min-width: 50%;
+}
+
+.history .unavailable dd {
+  color: #92400e;
+  font-weight: 600;
+}
+
+.history .warning {
+  color: #92400e;
+  background: #fef3c7;
+  padding: 2px 8px;
+  border-radius: 4px;
 }

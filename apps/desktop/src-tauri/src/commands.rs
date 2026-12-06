@@ -132,6 +132,10 @@ pub struct Shell<K, A = NoAccount> {
     /// The number of the latest policy simulation asked for: an earlier one
     /// still running stops when it sees a later number (M10-05).
     policy_asked: AtomicU64,
+    /// The number of the latest backtest asked for, or of the latest call to
+    /// stop one: a run still going stops when it sees a later number
+    /// (M11-08).
+    backtest_asked: AtomicU64,
 }
 
 impl<K: Clock> Shell<K> {
@@ -151,6 +155,16 @@ impl<K, A> Shell<K, A> {
     /// The number of the latest policy simulation asked for.
     pub fn latest_policy(&self) -> u64 {
         self.policy_asked.load(Ordering::SeqCst)
+    }
+
+    /// Takes the number of a new backtest, which stops every one before it.
+    pub fn begin_backtest(&self) -> u64 {
+        self.backtest_asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The number of the latest backtest asked for or stopped.
+    pub fn latest_backtest(&self) -> u64 {
+        self.backtest_asked.load(Ordering::SeqCst)
     }
 
     /// Reviews and the live-trading switch.
@@ -348,6 +362,7 @@ impl<K: Clock, A> Shell<K, A> {
             bar_cache: OnceLock::new(),
             histories: Mutex::new(HashMap::new()),
             policy_asked: AtomicU64::new(0),
+            backtest_asked: AtomicU64::new(0),
         }
     }
 

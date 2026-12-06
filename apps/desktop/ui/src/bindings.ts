@@ -1133,6 +1133,175 @@ unhedgedMean: number, unhedgedVariance: number,
 halfWidth: number, rows: Array<PolicyRowView>, };
 
 /**
+ * A rule to replay over the underlying's history (M11-08): the source's
+ * strategy, opened `entry_dte` days before its first expiry and closed at
+ * the first exit that fires.
+ */
+export type BacktestRequest = { source: AnalysisSource, 
+/**
+ * Days to the first expiry at entry: 45 for "enter at 45 DTE".
+ */
+entryDte: number, 
+/**
+ * Close at this share of max profit: 0.5 for 50%. Null for no target.
+ */
+profitTarget: number | null, 
+/**
+ * Close this many days before the first expiry. Null to hold to it.
+ */
+exitDte: number | null, 
+/**
+ * Replay only this many of the latest closes. Null for all of them.
+ */
+lookbackDays: number | null, };
+
+/**
+ * How far a backtest has got, in closes.
+ */
+export type BacktestProgress = { done: number, total: number, };
+
+/**
+ * Where a backtest's option prices came from (DESIGN section 10).
+ */
+export type FidelityView = "quoted" | "tradeBased" | "synthetic";
+
+/**
+ * One trade of a backtest.
+ */
+export type BacktestTradeView = { 
+/**
+ * `YYYY-MM-DD`.
+ */
+entered: string, 
+/**
+ * `YYYY-MM-DD`; null while still open at the end of the history.
+ */
+exited: string | null, 
+/**
+ * `profitTarget`, `stopLoss`, `daysToExpiry`, `signal` or `expiry`.
+ */
+reason: string | null, 
+/**
+ * A settlement that did not have the closing spot.
+ */
+approximate: boolean, legs: Array<LegView>, 
+/**
+ * Decimal text, in dollars: negative is a credit.
+ */
+entryCost: string, 
+/**
+ * Decimal text: the closed profit and loss, or for a trade still
+ * open what closing at the last fills would give. Null when an open
+ * trade cannot be valued.
+ */
+pnl: string | null, };
+
+/**
+ * A backtest (M11-08). Amounts are decimal text, in dollars.
+ */
+export type BacktestView = { fidelity: FidelityView, underlying: string, 
+/**
+ * The first and last close replayed, `YYYY-MM-DD`.
+ */
+from: string, to: string, 
+/**
+ * Closes replayed, and how many of them had no chain.
+ */
+days: number, skipped: number, 
+/**
+ * Implied vol over trailing realised vol, held constant.
+ */
+ratio: number, 
+/**
+ * Closes the realised vol is taken over.
+ */
+realisedDays: number, closed: number, wins: number, 
+/**
+ * Wins over closed trades; null with none closed.
+ */
+winRate: number | null, 
+/**
+ * Per closed trade, to the cent; null with none closed.
+ */
+averagePnl: string | null, totalPnl: string, best: string | null, worst: string | null, 
+/**
+ * The largest fall of cumulative closed profit from an earlier high.
+ */
+maxDrawdown: string, 
+/**
+ * Closes at which an exit was called for and could not be filled.
+ */
+couldNotExit: number, 
+/**
+ * Closes at which the rule wanted to open and could not be filled.
+ */
+couldNotEnter: number, 
+/**
+ * What must be read before the totals, in words.
+ */
+caveats: Array<string>, trades: Array<BacktestTradeView>, };
+
+/**
+ * One bin of a calibration table.
+ */
+export type CalibrationRowView = { 
+/**
+ * Mean forecast in the bin.
+ */
+predicted: number, 
+/**
+ * Share that came true.
+ */
+realised: number, count: number, };
+
+/**
+ * Forecasts against what happened (M6-04).
+ */
+export type CalibrationView = { rows: Array<CalibrationRowView>, 
+/**
+ * Mean squared error of the forecasts; null with none scored.
+ */
+brier: number | null, };
+
+/**
+ * The journal's closed trades against what the screen showed at entry.
+ */
+export type JournalReportView = { 
+/**
+ * Closed strategies with a price for every fill.
+ */
+trades: number, 
+/**
+ * Closed with a profit above zero.
+ */
+wins: number, 
+/**
+ * Decimal text, in dollars.
+ */
+realisedPnl: string, 
+/**
+ * POP against profit at the horizon.
+ */
+pop: CalibrationView, 
+/**
+ * P50 against reaching the target before any other exit.
+ */
+p50: CalibrationView, 
+/**
+ * Closed trades with no analysis stored at entry: not scored.
+ */
+noForecast: number, 
+/**
+ * Closed before the horizon, so what POP predicted is not known: not
+ * scored.
+ */
+closedEarly: number, 
+/**
+ * Closed strategies left out because a fill has no price.
+ */
+unpriced: number, };
+
+/**
  * Asks for the path statistics of the strategy `analysis` names, on the
  * same model. They take longer than the curves, so the screen asks for
  * them once the curves are drawn.
@@ -1272,6 +1441,9 @@ export const COMMANDS = {
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
   policy: "policy",
+  backtest: "backtest",
+  cancelBacktest: "cancel_backtest",
+  journalReport: "journal_report",
   statistics: "statistics",
   positions: "positions",
   groupLots: "group_lots",
