@@ -242,6 +242,20 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
 
     /// The chain at the close of bar `index`, from bars up to it alone.
     pub fn day(&self, index: usize) -> Result<ReplayedChain, SkippedDay> {
+        self.day_holding(index, &[])
+    }
+
+    /// [`Self::day`], with each of the contracts `held` that has not yet
+    /// expired in the chain too, priced as the rest are at its own
+    /// expiry's vol. The grid follows spot and its step changes with it
+    /// (from 1 to 2.5 as spot passes 100), so a strike a trade was opened
+    /// on can leave the grid while the trade is open: without this the
+    /// trade could not be valued or closed.
+    pub fn day_holding(
+        &self,
+        index: usize,
+        held: &[Contract],
+    ) -> Result<ReplayedChain, SkippedDay> {
         let bar = &self.bars.bars()[index];
         let skip = |code: &str| SkippedDay {
             date: bar.date,
@@ -258,6 +272,27 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
         // Returns up to and including today's: indices 0..index.
         let known = &self.variances[..index];
         let realised = self.realised(known, bar.date, &expiries).map_err(skip)?;
+
+        // One contract's entry, at its expiry's implied vol.
+        let priced = |contract: Contract, implied: f64| -> Result<ChainEntry, SkippedDay> {
+            let terms = OptionTerms {
+                right: contract.right,
+                style: contract.style,
+                strike: contract.strike.as_f64(),
+                years: contract.expiry.year_fraction(bar.date),
+            };
+            let point = MarketPoint {
+                spot: s,
+                rate: self.model.rate,
+                carry_yield: self.model.carry_yield,
+                vol: implied,
+            };
+            let value = self.pricer.value(&terms, &point);
+            let quote = self
+                .quote(value, as_of)
+                .ok_or_else(|| skip(PRICING_FAILED))?;
+            Ok(ChainEntry { contract, quote })
+        };
 
         let mut vols = Vec::with_capacity(expiries.len());
         let mut entries = Vec::new();
@@ -283,25 +318,34 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
                 for right in [Right::Call, Right::Put] {
                     let contract =
                         Contract::standard(self.bars.symbol().clone(), expiry, strike, right);
-                    let terms = OptionTerms {
-                        right,
-                        style: contract.style,
-                        strike: strike.as_f64(),
-                        years,
-                    };
-                    let point = MarketPoint {
-                        spot: s,
-                        rate: self.model.rate,
-                        carry_yield: self.model.carry_yield,
-                        vol: implied,
-                    };
-                    let value = self.pricer.value(&terms, &point);
-                    let quote = self
-                        .quote(value, as_of)
-                        .ok_or_else(|| skip(PRICING_FAILED))?;
-                    entries.push(ChainEntry { contract, quote });
+                    entries.push(priced(contract, implied)?);
                 }
             }
+        }
+        // What a trade holds stays until it expires: on its expiry day it
+        // is settled, not quoted.
+        for contract in held {
+            let listed = entries.iter().any(|e: &ChainEntry| &e.contract == contract);
+            if listed
+                || contract.expiry.date() <= bar.date
+                || &contract.underlying != self.bars.symbol()
+            {
+                continue;
+            }
+            let implied = match vols.iter().find(|v| v.expiry == contract.expiry) {
+                Some(vol) => vol.implied,
+                // An expiry the grid no longer lists: its own vol.
+                None => {
+                    let rv = self
+                        .realised(known, bar.date, &[contract.expiry])
+                        .map_err(skip)?[0];
+                    self.model.ratio * rv
+                }
+            };
+            if !(implied.is_finite() && implied > 0.0) {
+                return Err(skip(NO_VOL));
+            }
+            entries.push(priced(contract.clone(), implied)?);
         }
         let snapshot = ChainSnapshot::new(self.bars.symbol().clone(), as_of, spot, entries)
             .expect("one underlying, each contract once");
@@ -325,14 +369,20 @@ impl<'a, P: Pricer> ModelReplay<'a, P> {
         config: &Config,
     ) -> Result<ReplayReport, BacktestError> {
         let mut skipped = Vec::new();
-        let snapshots = self.chains().filter_map(|day| match day {
-            Ok(chain) => Some(chain.snapshot),
-            Err(day) => {
-                skipped.push(day);
-                None
+        let mut index = 0;
+        // Each close's chain, with what the open trade holds kept in it.
+        let next = |held: &[Contract]| {
+            while index < self.len() {
+                let day = self.day_holding(index, held);
+                index += 1;
+                match day {
+                    Ok(chain) => return Some(chain.snapshot),
+                    Err(day) => skipped.push(day),
+                }
             }
-        });
-        let backtest = backtest::run(snapshots, Fidelity::Synthetic, rule, config)?;
+            None
+        };
+        let backtest = backtest::run_fed(next, Fidelity::Synthetic, rule, config)?;
         Ok(ReplayReport {
             fidelity: Fidelity::Synthetic,
             model: self.model,

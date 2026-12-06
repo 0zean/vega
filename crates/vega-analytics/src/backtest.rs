@@ -11,15 +11,28 @@
 //! trader by a share of the half-spread: buys at mid + s × (ask − bid) / 2,
 //! sells at mid − s × (ask − bid) / 2. The default share is 1, the full
 //! half-spread, so buys fill at the ask and sells at the bid. A leg fills
-//! only on a two-sided quote no older than the configured age. Shares fill
-//! at the snapshot's spot.
+//! only on a quote no older than the configured age. Shares fill at the
+//! snapshot's spot. To open, the quote must be two-sided. To close, a
+//! quote with an ask and no bid will also do (M11-07): a short leg is
+//! bought back at the ask, and a long leg, which nobody bids for, is sold
+//! at zero, whatever the share of the half-spread. A far wing worth a cent
+//! has no bid, and a trade must not be stuck open because of it.
 //!
 //! **Exits.** While a trade is open the rule is shown its profit and loss
 //! if closed at that snapshot's fills, its max profit at expiry and the
 //! days left to its front expiry, and may close it. A trade still open at
-//! or after its front expiry's close (16:00 New York) is settled there:
-//! the expired options at intrinsic value against the snapshot's spot, any
-//! other leg at its closing fill.
+//! or after its front expiry's close (16:00 New York) is settled as of
+//! that close: the expired options at intrinsic value against the last
+//! spot seen at or before the close, any other leg at its closing fill in
+//! the snapshot in hand. Only a snapshot at the close itself gives the
+//! closing spot; settled on an earlier one, or with legs closed on a
+//! later one, the exit is marked `approximate`. A close that could not be
+//! filled leaves the trade open, and the summary counts those.
+//!
+//! **Held contracts.** A source that builds its chains as it goes (a
+//! model replay) is told which contracts the open trade holds
+//! ([`run_fed`]), so it can keep quoting them until they expire, wherever
+//! its grid of strikes has moved to.
 //!
 //! **Fidelity.** Every report carries the fidelity of the history it ran
 //! on: quoted snapshots, chains reconstructed from trades, or synthetic
@@ -33,7 +46,7 @@ use std::borrow::Borrow;
 use chrono::{NaiveTime, TimeZone};
 use serde::Serialize;
 use vega_domain::{
-    ChainSnapshot, Decimal, Expiry, Instrument, Leg, Money, NaiveDate, Price, Quantity,
+    ChainSnapshot, Contract, Decimal, Expiry, Instrument, Leg, Money, NaiveDate, Price, Quantity,
     QuoteQuality, Reason, Right, Stat, Strategy, Symbol, TimeDelta, Timestamp, market_date,
 };
 
@@ -258,8 +271,15 @@ pub struct TradeLeg {
 /// How a trade was closed.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct TradeExit {
+    /// When it closed: the snapshot's time, or for a settlement the front
+    /// expiry's close.
     pub at: Timestamp,
     pub reason: ExitReason,
+    /// A settlement that did not have the closing spot: the last snapshot
+    /// at or before the expiry's close was earlier than the close, or the
+    /// legs that had not expired were closed on a later snapshot. Never
+    /// set on an exit the rule called.
+    pub approximate: bool,
     /// Received to close: positive when closing brings cash in.
     pub value: Money,
     /// `value − entry_cost`.
@@ -294,6 +314,13 @@ pub struct Summary {
     /// previous high (zero included as the starting high), as a
     /// non-negative amount.
     pub max_drawdown: Money,
+    /// Snapshots at which a close was called for and could not be filled.
+    /// The trade stayed open past its rule each time, so its result is not
+    /// the rule's.
+    pub could_not_exit: usize,
+    /// What a reader of the totals must know first, in words: empty when
+    /// there is nothing.
+    pub caveats: Vec<String>,
 }
 
 /// Everything a backtest produced.
@@ -314,6 +341,23 @@ struct Open {
     front: Option<Expiry>,
     /// Its profit and loss if closed at the latest snapshot's fills.
     pnl: Stat<Money>,
+    /// The spot of the last snapshot at or before the front expiry's
+    /// close, and whether that snapshot was at the close itself.
+    settle: (Price, bool),
+    /// The option contracts it holds.
+    contracts: Vec<Contract>,
+}
+
+impl Open {
+    /// Notes `snapshot`'s spot if it is at or before the front's close.
+    fn see(&mut self, snapshot: &ChainSnapshot) {
+        if let Some(front) = self.front {
+            let close = expiry_close(front);
+            if snapshot.as_of() <= close {
+                self.settle = (snapshot.spot(), snapshot.as_of() == close);
+            }
+        }
+    }
 }
 
 /// Replays `rule` over `history`, which must be one underlying's snapshots
@@ -328,6 +372,20 @@ where
     I: IntoIterator,
     I::Item: Borrow<ChainSnapshot>,
 {
+    let mut history = history.into_iter();
+    run_fed(|_| history.next(), fidelity, rule, config)
+}
+
+/// [`run`] over a source asked for one snapshot at a time and told the
+/// option contracts the open trade holds, so that it can keep them in the
+/// chain it builds. It sees nothing else of the run, and what it is told
+/// was decided on earlier snapshots alone.
+pub fn run_fed<S: Borrow<ChainSnapshot>>(
+    mut next: impl FnMut(&[Contract]) -> Option<S>,
+    fidelity: Fidelity,
+    rule: &impl Rule,
+    config: &Config,
+) -> Result<Report, BacktestError> {
     let share = config.fills.share_of_half_spread;
     if share < Decimal::ZERO || share > Decimal::ONE {
         return Err(BacktestError::BadFills);
@@ -337,7 +395,7 @@ where
     let mut open: Option<Open> = None;
     let mut last: Option<(Timestamp, Symbol)> = None;
 
-    for item in history {
+    while let Some(item) = next(open.as_ref().map_or(&[], |held| &held.contracts)) {
         let snapshot: &ChainSnapshot = item.borrow();
         if let Some((at, symbol)) = &last {
             if snapshot.as_of() <= *at {
@@ -364,19 +422,31 @@ where
                     Ok(filled) => {
                         let index = trades.len();
                         let trade = new_trade(&filled, snapshot.as_of());
-                        let pnl = match closing_prices(&filled, snapshot, config, false) {
+                        let pnl = match closing_prices(&filled, snapshot, config, None) {
                             Ok(prices) => {
                                 Stat::Value(close_value(&filled, &prices) - trade.entry_cost)
                             }
                             Err(why) => Stat::Unavailable(why),
                         };
                         trades.push(trade);
-                        open = Some(Open {
+                        let contracts = filled
+                            .legs()
+                            .iter()
+                            .filter_map(|leg| match &leg.instrument {
+                                Instrument::Option(contract) => Some(contract.clone()),
+                                Instrument::Shares(_) => None,
+                            })
+                            .collect();
+                        let mut held = Open {
                             index,
                             front: filled.expiries().first().copied(),
                             strategy: filled,
                             pnl,
-                        });
+                            settle: (snapshot.spot(), false),
+                            contracts,
+                        };
+                        held.see(snapshot);
+                        open = Some(held);
                         Action::Entered { trade: index }
                     }
                     Err(why) => Action::CouldNotEnter { why },
@@ -393,7 +463,7 @@ where
     if let Some(held) = open {
         trades[held.index].open_pnl = Some(held.pnl);
     }
-    let summary = summarise(&trades);
+    let summary = summarise(&trades, &decisions);
     Ok(Report {
         fidelity,
         fills: config.fills,
@@ -412,10 +482,19 @@ fn step_open(
     trades: &mut [Trade],
 ) -> (Action, Option<Open>) {
     let trade = held.index;
-    let expired = held
+    held.see(snapshot);
+    // Past the front's close: settle, on the last spot at or before it.
+    let settlement = held
         .front
-        .is_some_and(|front| snapshot.as_of() >= expiry_close(front));
-    let closing = closing_prices(&held.strategy, snapshot, config, expired);
+        .filter(|front| snapshot.as_of() >= expiry_close(*front))
+        .map(|front| Settlement {
+            front,
+            spot: held.settle.0,
+            // The closing spot, and every leg closed at that same moment.
+            exact: held.settle.1 && snapshot.as_of() == expiry_close(front),
+        });
+    let expired = settlement.is_some();
+    let closing = closing_prices(&held.strategy, snapshot, config, settlement.as_ref());
     let entry_cost = trades[trade].entry_cost;
     let pnl = match &closing {
         Ok(prices) => Stat::Value(close_value(&held.strategy, prices) - entry_cost),
@@ -449,14 +528,26 @@ fn step_open(
                 leg.exit = Some(*price);
             }
             record.exit = Some(TradeExit {
-                at: snapshot.as_of(),
+                at: settlement
+                    .as_ref()
+                    .map_or(snapshot.as_of(), |s| expiry_close(s.front)),
                 reason,
+                approximate: settlement.as_ref().is_some_and(|s| !s.exact),
                 value,
                 pnl: value - entry_cost,
             });
             (Action::Exited { trade, reason }, None)
         }
     }
+}
+
+/// A trade's front expiry being settled.
+struct Settlement {
+    front: Expiry,
+    /// The spot the expired legs are worth their intrinsic value against.
+    spot: Price,
+    /// Whether that is the spot at the close itself.
+    exact: bool,
 }
 
 /// 16:00 New York on the expiry date: when the expiry's options stop
@@ -488,45 +579,50 @@ fn fill_entry(
         .legs()
         .iter()
         .map(|leg| {
-            let price = fill(leg, leg.quantity.is_long(), snapshot, config)?;
+            let price = fill(leg, leg.quantity.is_long(), snapshot, config, false)?;
             Ok(Leg::new(leg.instrument.clone(), leg.quantity).with_entry(price))
         })
         .collect::<Result<Vec<_>, Reason>>()?;
     Ok(Strategy::new(legs).expect("the legs of a valid strategy, refilled, are valid"))
 }
 
-/// The price each leg closes at, in leg order: its closing fill, or, once
-/// the front expiry has passed, an expired option's intrinsic value.
+/// The price each leg closes at, in leg order: its closing fill, or, at a
+/// settlement, the intrinsic value of an option of the expiry settled (or
+/// an earlier one) against the settlement's spot.
 fn closing_prices(
     strategy: &Strategy,
     snapshot: &ChainSnapshot,
     config: &Config,
-    expired: bool,
+    settlement: Option<&Settlement>,
 ) -> Result<Vec<Price>, Reason> {
-    let today = market_date(snapshot.as_of());
     strategy
         .legs()
         .iter()
-        .map(|leg| match &leg.instrument {
-            Instrument::Option(contract) if expired && contract.expiry.date() <= today => {
-                let (spot, strike) = (snapshot.spot().value(), contract.strike.value());
+        .map(|leg| match (&leg.instrument, settlement) {
+            (Instrument::Option(contract), Some(settled))
+                if contract.expiry.date() <= settled.front.date() =>
+            {
+                let (spot, strike) = (settled.spot.value(), contract.strike.value());
                 let intrinsic = match contract.right {
                     Right::Call => spot - strike,
                     Right::Put => strike - spot,
                 };
                 Ok(Price::new(intrinsic.max(Decimal::ZERO)).expect("not negative"))
             }
-            _ => fill(leg, leg.quantity.is_short(), snapshot, config),
+            _ => fill(leg, leg.quantity.is_short(), snapshot, config, true),
         })
         .collect()
 }
 
 /// The price a trade in `leg`'s instrument fills at: a buy when `buying`.
+/// A trade that closes a leg (`closing`) also fills on a fresh quote with
+/// an ask and no bid: a buy at the ask, a sale at zero.
 fn fill(
     leg: &Leg,
     buying: bool,
     snapshot: &ChainSnapshot,
     config: &Config,
+    closing: bool,
 ) -> Result<Price, Reason> {
     let contract = match &leg.instrument {
         Instrument::Shares(_) => return Ok(snapshot.spot()),
@@ -539,6 +635,13 @@ fn fill(
     let quote = row.quote;
     match quote.quality(snapshot.as_of(), config.stale_after) {
         QuoteQuality::TwoSided => {}
+        QuoteQuality::OneSided
+            if closing
+                && quote.bid() == Price::ZERO
+                && snapshot.as_of() - quote.at() <= config.stale_after =>
+        {
+            return Ok(if buying { quote.ask() } else { Price::ZERO });
+        }
         other => return Err(Reason::new(other.reason_code())),
     }
     let half = (quote.ask().value() - quote.bid().value()) / Decimal::TWO;
@@ -587,7 +690,27 @@ fn new_trade(filled: &Strategy, at: Timestamp) -> Trade {
     }
 }
 
-fn summarise(trades: &[Trade]) -> Summary {
+fn summarise(trades: &[Trade], decisions: &[Decision]) -> Summary {
+    let could_not_exit = decisions
+        .iter()
+        .filter(|d| matches!(d.action, Action::CouldNotExit { .. }))
+        .count();
+    let mut caveats = Vec::new();
+    if could_not_exit > 0 {
+        let stuck = decisions
+            .iter()
+            .filter_map(|d| match d.action {
+                Action::CouldNotExit { trade, .. } => Some(trade),
+                _ => None,
+            })
+            .collect::<std::collections::BTreeSet<usize>>()
+            .len();
+        caveats.push(format!(
+            "A close could not be filled at {could_not_exit} {} ({stuck} {}). Those trades stayed open past their rule, so these totals are not the rule's.",
+            if could_not_exit == 1 { "snapshot" } else { "snapshots" },
+            if stuck == 1 { "trade" } else { "trades" },
+        ));
+    }
     let mut closed: Vec<&TradeExit> = trades.iter().filter_map(|t| t.exit.as_ref()).collect();
     closed.sort_by_key(|exit| exit.at);
     let pnls: Vec<Money> = closed.iter().map(|exit| exit.pnl).collect();
@@ -604,5 +727,7 @@ fn summarise(trades: &[Trade]) -> Summary {
         best: pnls.iter().copied().max(),
         worst: pnls.iter().copied().min(),
         max_drawdown: drawdown,
+        could_not_exit,
+        caveats,
     }
 }

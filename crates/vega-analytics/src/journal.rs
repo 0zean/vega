@@ -2,9 +2,18 @@
 //! (docs/DESIGN.md section 10, "Predicted against realised").
 //!
 //! Each closed trade in the journal carries the POP and P50 its analysis
-//! showed at entry, and what happened: its realised profit and loss, and
-//! whether it reached half its max profit at a close before it was closed.
-//! A trade is a win for POP when it closed with a profit above zero.
+//! showed at entry, and what happened.
+//!
+//! **Each forecast is scored against the event it predicted** (M11-07).
+//! POP is the probability of a profit at the analysis's horizon, so it is
+//! scored against the profit and loss the position would have had there,
+//! whether or not it was still held: a trade closed early at its target
+//! says nothing about where it would have finished, and scoring POP on
+//! such closes flatters it. P50 is the probability of reaching the profit
+//! target, so it is scored against the target being reached before any
+//! other exit: a trade stopped out, timed out or expired first did not
+//! reach it, even if the price came back afterwards. A trade with no
+//! record of the event is left out of that forecast's score.
 //!
 //! **Calibration** sorts the forecasts into ten bins of width 0.1 (the
 //! last including 1) and gives, for each bin that has any, the mean
@@ -30,11 +39,15 @@ pub struct ClosedTrade {
     pub pop: Option<f64>,
     /// The P50 shown at entry, if there was one.
     pub p50: Option<f64>,
-    /// Realised profit and loss.
+    /// Realised profit and loss, as closed.
     pub pnl: Money,
-    /// Whether it reached half its max profit at a close before it was
-    /// closed, if known.
-    pub reached_half_profit: Option<bool>,
+    /// The profit and loss at the analysis's horizon, had it been held
+    /// (as it was, if it was): what POP predicted. `None` when it is not
+    /// known.
+    pub horizon_pnl: Option<Money>,
+    /// Whether the profit target was reached before any other exit: what
+    /// P50 predicted. `None` when it is not known.
+    pub target_first: Option<bool>,
 }
 
 /// Why the journal cannot be analysed.
@@ -73,9 +86,9 @@ pub struct JournalReport {
     /// Trades closed with a profit above zero.
     pub wins: usize,
     pub realised_pnl: Money,
-    /// POP against closing with a profit.
+    /// POP against a profit at the horizon.
     pub pop: Calibration,
-    /// P50 against reaching half the max profit.
+    /// P50 against the target being reached before any other exit.
     pub p50: Calibration,
 }
 
@@ -97,11 +110,11 @@ pub fn report(trades: &[ClosedTrade]) -> Result<JournalReport, JournalError> {
     let won = |t: &ClosedTrade| t.pnl > Money::ZERO;
     let pop: Vec<(f64, bool)> = trades
         .iter()
-        .filter_map(|t| t.pop.map(|p| (p, won(t))))
+        .filter_map(|t| Some((t.pop?, t.horizon_pnl? > Money::ZERO)))
         .collect();
     let p50: Vec<(f64, bool)> = trades
         .iter()
-        .filter_map(|t| Some((t.p50?, t.reached_half_profit?)))
+        .filter_map(|t| Some((t.p50?, t.target_first?)))
         .collect();
     Ok(JournalReport {
         trades: trades.len(),

@@ -14,7 +14,8 @@ fn closed(pop: f64, pnl: i64) -> ClosedTrade {
         pop: Some(pop),
         p50: None,
         pnl: Money::new(pnl.into()),
-        reached_half_profit: None,
+        horizon_pnl: Some(Money::new(pnl.into())),
+        target_first: None,
     }
 }
 
@@ -95,7 +96,8 @@ fn m6_04_p50_is_scored_against_reaching_half_the_max_profit() {
         pop: None,
         p50,
         pnl: Money::new(10.into()),
-        reached_half_profit: reached,
+        horizon_pnl: None,
+        target_first: reached,
     };
     let trades = [
         trade(Some(0.55), Some(true)),

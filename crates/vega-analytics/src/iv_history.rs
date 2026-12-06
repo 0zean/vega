@@ -137,11 +137,18 @@ pub enum Excluded {
     EarlyLastTrade,
     /// A close of zero is no price.
     NoPrice,
+    /// Not a standard contract: one adjusted for a split or a merger
+    /// delivers something other than 100 shares, and its price is not
+    /// comparable with the rest of the chain.
+    NonStandard,
 }
 
 impl BarRules {
     /// Whether `bar`, for the session on `date`, is usable.
     pub fn check(&self, bar: &OptionBar, date: NaiveDate) -> Result<(), Excluded> {
+        if !bar.contract.is_standard() {
+            return Err(Excluded::NonStandard);
+        }
         if bar.volume < self.min_volume {
             return Err(Excluded::ThinVolume);
         }
