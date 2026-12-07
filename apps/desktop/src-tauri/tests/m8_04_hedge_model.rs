@@ -96,11 +96,39 @@ fn m8_04_the_fixtures_strip_is_unchanged() {
     assert_eq!(format!("{:+.2}", view.delta), "+6.26");
     assert_eq!(format!("{:.2}", view.half_width), "5.69");
     assert!(!view.hard_to_borrow);
-    // To the last bit: the offline strip still prices in closed form on
-    // the fixture's stated vol, rate and carry.
-    let committed: HedgeView =
+    // The offline strip still prices in closed form on the fixture's
+    // stated vol, rate and carry: it is the committed file. Numbers are
+    // compared within 1e-9, since the file is generated on Windows and
+    // another platform's maths library may differ in the last bit;
+    // `bindings --check` holds Windows to the exact text.
+    let committed: serde_json::Value =
         serde_json::from_str(include_str!("../../../../fixtures/ipc/f4_hedge.json")).unwrap();
-    assert_eq!(view, committed);
+    assert_same(&serde_json::to_value(&view).unwrap(), &committed, "");
+}
+
+/// Fails unless `got` is `want`, with numbers within 1e-9 of each other.
+fn assert_same(got: &serde_json::Value, want: &serde_json::Value, at: &str) {
+    use serde_json::Value;
+    match (got, want) {
+        (Value::Number(a), Value::Number(b)) => {
+            let (a, b) = (a.as_f64().unwrap(), b.as_f64().unwrap());
+            assert!((a - b).abs() <= 1e-9, "{at}: {a} against {b}");
+        }
+        (Value::Array(a), Value::Array(b)) => {
+            assert_eq!(a.len(), b.len(), "{at}: lengths differ");
+            for (i, (a, b)) in a.iter().zip(b).enumerate() {
+                assert_same(a, b, &format!("{at}/{i}"));
+            }
+        }
+        (Value::Object(a), Value::Object(b)) => {
+            let names = |m: &serde_json::Map<String, Value>| m.keys().cloned().collect::<Vec<_>>();
+            assert_eq!(names(a), names(b), "{at}: members differ");
+            for (name, a) in a {
+                assert_same(a, &b[name], &format!("{at}/{name}"));
+            }
+        }
+        _ => assert_eq!(got, want, "{at}"),
+    }
 }
 
 // Check 3
