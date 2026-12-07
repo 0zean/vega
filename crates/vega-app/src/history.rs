@@ -9,16 +9,19 @@
 //!
 //! - [`NO_HISTORY`]: there are no bars at all.
 //! - [`HISTORY_UNUSABLE`]: there are bars, and the filter cannot use them:
-//!   out of date order, a close that is not a positive price, or too few
-//!   days for the fit.
+//!   out of date order, a close that is not a positive price, or a fit
+//!   that does not come out.
+//! - [`HISTORY_TOO_SHORT`]: fewer than about a year of returns (M11-04).
 
 use std::sync::Arc;
 
-use vega_analytics::historical::FilteredHistory;
+/// Returns a history needs before L2 will fit it.
+pub use vega_analytics::historical::MIN_RETURNS;
+use vega_analytics::historical::{FilteredHistory, HistoricalError};
 use vega_analytics::history::DailyBars;
 use vega_domain::{Bar, Decimal, NaiveDate, Split, Stat, Symbol};
 
-pub use crate::analysis::{HISTORY_UNUSABLE, NO_HISTORY};
+pub use crate::analysis::{HISTORY_TOO_SHORT, HISTORY_UNUSABLE, NO_HISTORY};
 use crate::ports::{History, PortError};
 
 /// The first day asked for: Alpaca's stock bars begin in 2016
@@ -52,8 +55,12 @@ pub fn price_history(symbol: &Symbol, bars: Vec<Bar>, splits: &[Split]) -> Stat<
         return Stat::unavailable(HISTORY_UNUSABLE);
     };
     let adjusted = series.adjusted(splits);
-    let Ok(filtered) = FilteredHistory::from_bars(&adjusted) else {
-        return Stat::unavailable(HISTORY_UNUSABLE);
+    let filtered = match FilteredHistory::from_bars(&adjusted) {
+        Ok(filtered) => filtered,
+        Err(HistoricalError::HistoryTooShort { .. }) => {
+            return Stat::unavailable(HISTORY_TOO_SHORT);
+        }
+        Err(_) => return Stat::unavailable(HISTORY_UNUSABLE),
     };
     let bars = adjusted.bars();
     Stat::Value(PriceHistory {

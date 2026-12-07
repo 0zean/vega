@@ -5,7 +5,7 @@ use std::str::FromStr;
 use std::sync::Mutex;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use vega_app::history::price_history;
+use vega_app::history::{MIN_RETURNS, price_history};
 use vega_app::ports::{History, PortError};
 use vega_domain::{Bar, Decimal, NaiveDate, Price, Split, Symbol, TimeDelta};
 
@@ -55,12 +55,13 @@ pub fn clustered_returns(seed: u64, count: usize) -> Vec<f64> {
 /// `splits`' ex-dates the shares trade at the price the split's factor
 /// implies. Prices have four decimals.
 ///
-/// With 100 days or more the seed is the first, counting up from one fixed
-/// here, whose series the HAR filter accepts and whose last month is an
-/// ordinary one, within a factor of 1.5 of the long-run variance. About
-/// one seeded series in seven is refused by the filter (some day's fitted
-/// variance is not positive), and one ending in a storm makes L2 show that
-/// accident and not the model's shape.
+/// With enough days for L2's filter ([`MIN_RETURNS`] returns, so one more
+/// bar than that) the seed is the first, counting up from one fixed here,
+/// whose series the filter accepts and whose last month is an ordinary
+/// one, within a factor of 1.5 of the long-run variance: a series ending
+/// in a storm makes L2 show that accident and not the model's shape. With
+/// fewer days no seed could be accepted, and the series is the fixed
+/// seed's.
 pub fn as_traded(
     symbol: &Symbol,
     last: NaiveDate,
@@ -91,7 +92,7 @@ pub fn as_traded(
             })
             .collect()
     };
-    if days < 100 {
+    if days <= MIN_RETURNS {
         return build(20261202);
     }
     (20261202..)

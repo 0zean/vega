@@ -10,7 +10,7 @@ use std::sync::Arc;
 
 use vega_analytics::distribution::{Lognormal, TerminalDistribution};
 use vega_analytics::scoring::score_model;
-use vega_app::analysis::{HISTORY_UNUSABLE, NO_HISTORY};
+use vega_app::analysis::{HISTORY_TOO_SHORT, NO_HISTORY};
 use vega_app::history::{Fetched, history_start, price_history};
 use vega_desktop::bars::BarCache;
 use vega_desktop::codegen::{
@@ -308,7 +308,7 @@ fn m10_02_a_split_reported_later_reaches_the_bars_already_held() {
 // Check 5
 
 #[tokio::test]
-async fn m10_02_no_bars_is_no_history_and_too_few_are_unusable() {
+async fn m10_02_no_bars_is_no_history_and_too_few_are_too_short() {
     // A source with nothing for this symbol.
     let empty = Arc::new(FixedHistory::default());
     let shell = shell_with(&empty).await;
@@ -319,14 +319,14 @@ async fn m10_02_no_bars_is_no_history_and_too_few_are_unusable() {
     analysis(&shell, &live_request(LIVE_LEGS)).await;
     assert_eq!(empty.asked().len(), 2);
 
-    // Ten days of bars: too few for the filter.
+    // Ten days of bars: too short for the filter, which says so (M11-04).
     let few = Arc::new(FixedHistory::new(
         as_traded(&uvxy(), yesterday(), 10, 23.0, &[]),
         Vec::new(),
     ));
     let shell = shell_with(&few).await;
     let view = analysis(&shell, &live_request(LIVE_LEGS)).await;
-    assert_eq!(l2(&view), (None, Some(HISTORY_UNUSABLE)));
+    assert_eq!(l2(&view), (None, Some(HISTORY_TOO_SHORT)));
     assert_eq!(view.scoreboard, None);
     // The rest of the analysis stands, and choosing L2 says why it cannot.
     assert!(view.comparison[0].pop.is_some());
@@ -335,7 +335,7 @@ async fn m10_02_no_bars_is_no_history_and_too_few_are_unusable() {
     let Err(IpcError::Invalid { message }) = refused else {
         panic!("L2 cannot be chosen: {refused:?}");
     };
-    assert!(message.contains("cannot be built from"), "{message}");
+    assert!(message.contains("about a year"), "{message}");
 }
 
 #[tokio::test]
@@ -450,8 +450,9 @@ async fn m10_02_the_live_scoreboard_scores_l0_and_l2_on_the_underlyings_own_clos
 
 #[tokio::test]
 async fn m10_02_a_history_too_short_to_score_has_l2_and_no_scoreboard() {
-    // Six months: enough for the filter, short of the year of warm-up.
-    let history = source(130);
+    // A year and three days: enough for the filter's 250 returns (M11-04),
+    // and no day after the year of warm-up with a month still ahead of it.
+    let history = source(255);
     let shell = shell_with(&history).await;
     let view = analysis(&shell, &live_request(LIVE_LEGS)).await;
     assert!(l2(&view).0.is_some());

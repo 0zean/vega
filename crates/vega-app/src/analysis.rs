@@ -131,6 +131,9 @@ pub const NO_HISTORY: &str = "no_history";
 /// too short for the filter, a close that is not a price, or a model that
 /// does not come out of it at this horizon.
 pub const HISTORY_UNUSABLE: &str = "history_unusable";
+/// Reason code: the price history has fewer returns than L2 is fitted to
+/// (`vega_analytics::historical::MIN_RETURNS`).
+pub const HISTORY_TOO_SHORT: &str = vega_analytics::historical::HISTORY_TOO_SHORT;
 /// How a refusal begins when the first expiry's close has passed: there
 /// is no time left to analyse over.
 pub const FRONT_EXPIRED: &str = "front_expired";
@@ -400,6 +403,9 @@ pub(crate) fn no_model(chosen: Distribution, reason: &str) -> AppError {
     invalid(match (chosen, reason) {
         (Distribution::L2, NO_HISTORY) => {
             "L2 needs the underlying's price history, and there is none".to_string()
+        }
+        (Distribution::L2, HISTORY_TOO_SHORT) => {
+            "L2 needs about a year of the underlying's price history, and there is less".to_string()
         }
         (Distribution::L2, HISTORY_UNUSABLE) => {
             "L2 cannot be built from this underlying's price history".to_string()

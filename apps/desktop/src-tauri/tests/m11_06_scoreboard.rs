@@ -160,12 +160,17 @@ fn unfittable(returns: &[f64]) -> Vec<usize> {
 }
 
 /// A live history, the first by seed that filters as a whole and has some
-/// origin L2 cannot be fitted at, but not most of them.
+/// origin L2 cannot be fitted at, but not most of them. Since M11-04's
+/// guarded fit a spike no longer breaks one, so this is a listing whose
+/// price did not move for its first [`STILL`] days: there is no variance
+/// to fit until it does.
 fn patchy_history() -> (PriceHistory, Vec<usize>) {
     const DAYS: usize = 1_200;
+    const STILL: usize = 340;
     (0..400)
         .find_map(|seed| {
-            let returns = spiky_returns(seed, DAYS);
+            let mut returns = spiky_returns(seed, DAYS);
+            returns[..STILL].fill(0.0);
             let filtered = FilteredHistory::from_returns(&returns).ok()?;
             let failed = unfittable(&returns);
             let due = origins(DAYS + 1, SCORE_HORIZON)

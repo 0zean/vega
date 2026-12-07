@@ -547,15 +547,25 @@ def fhs_bootstrap():
     the Rust code's order, so every value is the exact double the Rust code
     must produce; they are written as bit patterns, which rounding to 12
     decimals would destroy. Inputs: 41 skewed raw residuals, standardised
-    to mean 0 and variance 1 (divisor n), and ten daily variances. Day k of
-    path i adds (drift / 252 - v(k) / 2) + sqrt(v(k)) * z[j], with j the
-    high word of stream i's next 64 bits times the number of residuals."""
+    to mean 0 and variance 1 (divisor n), a HAR model and the month of
+    variance proxies the simulation starts from.
+
+    As of M11-04 this is the simulation with variance feedback. Day k of
+    path i has the variance v the model forecasts from the path's last 22
+    proxies (intercept + daily * newest + weekly * mean of the last 5 +
+    monthly * mean of all 22, floored at zero), and adds
+    drift / 252 + sqrt(v) * z[j], with j the high word of stream i's next
+    64 bits times the number of residuals; the square of sqrt(v) * z[j] is
+    then the newest proxy and the oldest is dropped. `drift` is the mean
+    log return per year."""
     raw = []
     for i in range(41):
         t = ((i * 17) % 41) / 8.0 - 2.5
         raw.append(t + 0.15 * t * t - 0.04 * t * t * t)
-    variances = [1e-4 * (2.0 - 0.07 * k) for k in range(10)]
-    spot, drift, seed, paths = 100.0, 0.05, 20261129, 4000
+    model = [2e-5, 0.35, 0.30, 0.25]
+    recent = [1e-4 * (1.0 + 0.04 * ((i * 7) % 22 - 10)) for i in range(22)]
+    steps = 10
+    spot, drift, seed, paths = 100.0, -0.35, 20261129, 4000
     percents = [1, 5, 25, 50, 75, 95, 99]
 
     n = float(len(raw))
@@ -570,14 +580,30 @@ def fhs_bootstrap():
     sd = math.sqrt(squares / n)
     z = [d / sd for d in centred]
 
+    def average(values):
+        total = 0.0
+        for v in values:
+            total += v
+        return total / float(len(values))
+
+    intercept, daily, weekly, monthly = model
     daily_drift = drift / 252.0
-    days = [(daily_drift - 0.5 * v, math.sqrt(v)) for v in variances]
     terminal = []
     for i in range(paths):
         stream = Xoshiro(seed, i)
+        window = list(recent)
         cumulative = 0.0
-        for step_drift, step_sd in days:
-            cumulative += step_drift + step_sd * z[stream.index(len(z))]
+        for _ in range(steps):
+            forecast = (
+                intercept
+                + daily * window[-1]
+                + weekly * average(window[-5:])
+                + monthly * average(window)
+            )
+            variance = forecast if forecast > 0.0 else 0.0
+            shock = math.sqrt(variance) * z[stream.index(len(z))]
+            cumulative += daily_drift + shock
+            window = window[1:] + [shock * shock]
         terminal.append(cumulative)
     ordered = sorted(terminal)
     quantiles = []
@@ -586,7 +612,9 @@ def fhs_bootstrap():
         quantiles.append(ordered[min(max(k, 1), paths) - 1])
     return {
         "raw_residuals": [float_bits(v) for v in raw],
-        "variances": [float_bits(v) for v in variances],
+        "model": [float_bits(v) for v in model],
+        "recent": [float_bits(v) for v in recent],
+        "days": steps,
         "spot": spot,
         "drift": float_bits(drift),
         "seed": seed,

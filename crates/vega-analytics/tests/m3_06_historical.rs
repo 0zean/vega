@@ -5,7 +5,7 @@
 
 use vega_analytics::distribution::{Lognormal, TerminalDistribution, ks_distance};
 use vega_analytics::historical::{
-    FilteredHistory, HistoricalError, HistoricalModel, Innovations, Residuals, TRADING_DAYS,
+    Drift, FilteredHistory, HistoricalError, HistoricalModel, Innovations, Residuals, TRADING_DAYS,
     order_index,
 };
 use vega_quant::har::{Har, MONTH};
@@ -49,10 +49,21 @@ fn m3_06_seeded_terminal_quantiles_equal_the_golden_bitwise() {
     let a = anchors();
     let residuals = Residuals::standardised(&a.bits("m3_06.raw_residuals")).unwrap();
     let spot = a.number("m3_06.spot");
-    let model = HistoricalModel::new(
+    // As of M11-04 the golden is the simulation with variance feedback.
+    let [intercept, daily, weekly, monthly] = a.bits("m3_06.model")[..] else {
+        panic!("a HAR model has four coefficients")
+    };
+    let model = HistoricalModel::with_feedback(
         spot,
-        f64::from_bits(a.integer("m3_06.drift")),
-        &a.bits("m3_06.variances"),
+        Drift::Log(f64::from_bits(a.integer("m3_06.drift"))),
+        Har {
+            intercept,
+            daily,
+            weekly,
+            monthly,
+        },
+        &a.bits("m3_06.recent"),
+        a.integer("m3_06.days") as usize,
         Innovations::Bootstrap(residuals),
     )
     .unwrap();
@@ -208,7 +219,7 @@ fn m3_06_bad_inputs_are_refused() {
     );
     assert!(matches!(
         FilteredHistory::from_returns(&[0.01; 10]),
-        Err(HistoricalError::Har(_))
+        Err(HistoricalError::HistoryTooShort { need: 250, got: 10 })
     ));
     assert_eq!(
         Residuals::standardised(&[1.0, 1.0, 1.0]),

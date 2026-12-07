@@ -269,8 +269,8 @@ export type ModelPopView = { key: DistributionKey, label: string,
 pop: number | null, 
 /**
  * Why it is unavailable: `no_surface` for L1; for L2 `no_history`
- * (no bars), `history_unusable` (bars the filter cannot use) or
- * `history_failed` (the bars could not be fetched; asked again at the
+ * (no bars), `history_too_short` (fewer than 250 daily returns),
+ * `history_unusable` (bars the filter cannot use) or `history_failed` (the bars could not be fetched; asked again at the
  * next analysis).
  */
 reason: string | null, };

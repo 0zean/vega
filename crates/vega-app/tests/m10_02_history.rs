@@ -8,8 +8,8 @@ use std::str::FromStr;
 
 use vega_analytics::history::DailyBars;
 use vega_app::analysis::{
-    AnalysisRequest, Distribution, Entry, HISTORY_UNUSABLE, MarketParams, ModelChoice, NO_HISTORY,
-    analyze,
+    AnalysisRequest, Distribution, Entry, HISTORY_TOO_SHORT, HISTORY_UNUSABLE, MarketParams,
+    ModelChoice, NO_HISTORY, analyze,
 };
 use vega_app::history::{Fetched, PriceHistory, fetch, history_start, price_history};
 use vega_domain::{Bar, Decimal, Money, NaiveDate, Price, Split, Stat, Symbol, TimeDelta};
@@ -108,9 +108,14 @@ fn m10_02_a_reverse_split_adjusts_earlier_closes_as_m3_04_does() {
 fn m10_02_no_bars_is_no_history_and_bars_the_filter_cannot_use_are_unusable() {
     assert_eq!(reason(&price_history(&test(), Vec::new(), &[])), NO_HISTORY);
 
-    // Ten days: too few for the HAR fit.
-    let few = as_traded(&test(), last(), 10, 100.0, &[]);
-    assert_eq!(reason(&price_history(&test(), few, &[])), HISTORY_UNUSABLE);
+    // Ten days, or a day short of 250 returns: too short, which since
+    // M11-04 has a reason of its own.
+    for days in [10, 250] {
+        let few = as_traded(&test(), last(), days, 100.0, &[]);
+        assert_eq!(reason(&price_history(&test(), few, &[])), HISTORY_TOO_SHORT);
+    }
+    let enough = as_traded(&test(), last(), 251, 100.0, &[]);
+    assert!(price_history(&test(), enough, &[]).is_available());
 
     // Out of date order.
     let mut swapped = as_traded(&test(), last(), 600, 100.0, &[]);
@@ -193,6 +198,19 @@ fn m10_02_an_analysis_with_bars_lists_l2_with_a_value_and_without_says_why() {
         ),
         (
             price_history(&test(), as_traded(&test(), last(), 10, 100.0, &[]), &[]),
+            HISTORY_TOO_SHORT,
+            "about a year",
+        ),
+        (
+            price_history(
+                &test(),
+                {
+                    let mut swapped = as_traded(&test(), last(), 600, 100.0, &[]);
+                    swapped.swap(100, 101);
+                    swapped
+                },
+                &[],
+            ),
             HISTORY_UNUSABLE,
             "cannot be built from",
         ),
