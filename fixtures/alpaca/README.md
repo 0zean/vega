@@ -15,7 +15,8 @@ and the same tests then run against those.
   and an unparseable symbol.
 - `account.json`: `GET /v2/account` with every identifier blanked.
 - `asset.json` (plan unit M8-04): `GET /v2/assets/UVXY`, from the documented
-  schema, shortable but not easy to borrow. No probe has recorded a real one.
+  schema, shortable but not easy to borrow. The M10-07 probe recorded a real
+  one into `recorded/`.
 - `positions.json` (plan unit M7-01): `GET /v2/positions`, from the documented
   schema. F4 as held (short 2 Dec 25 calls, long 3 Jan 30 calls) and 100 UVXY
   shares, with placeholder asset ids. The M7-07 probe records a real one.
@@ -31,7 +32,7 @@ and the same tests then run against those.
   documented schema. Five days as traded around the reverse split in
   `corporate_actions.json`: closes near 2 before 2024-04-11 and near 21 from
   it, the prices of M3-04's first check. Each bar is stamped midnight in New
-  York as a UTC time. No probe has recorded real ones; M10-07 does.
+  York as a UTC time. The M10-07 probe recorded real ones into `recorded/`.
 - `chain_snapshots.json`, `chain_contracts.json` and `stock_snapshot.json`
   (plan unit M1-07): one consistent UVXY chain. It has two expiries and
   strikes 20, 25 and 30, calls and puts, plus an adjusted `UVXY1` call that
@@ -49,6 +50,16 @@ the change log records. `account.json` has `id` and `account_number`
 replaced. A rerun replaces that underlying's files. The recorder refuses to
 write a body that contains either key or anything the scan in
 `vega_alpaca::record` flags, and the M1-10 tests scan every file again.
+
+The M10-07 probe (`cargo run -p vega-alpaca --example record_history --
+UVXY`, run by the account owner) adds `history_<SYMBOL>_bars_raw_<n>.json`
+(daily bars asked for with `adjustment=raw`),
+`history_<SYMBOL>_bars_unasked_<n>.json` (the same days with no `adjustment`
+parameter), `history_<SYMBOL>_corporate_actions_<n>.json` (the splits),
+`history_<SYMBOL>_asset.json` and `history_<SYMBOL>_summary.json`. Each page
+is as sent, except that a CUSIP made only of digits would be replaced. The
+files recorded on 2026-12-06 are UVXY's bars for 2024 from the IEX feed. A
+rerun replaces that symbol's history files and nothing else.
 
 The M1-11 probe (`cargo run -p vega-alpaca --example calendar_order --
 --submit`, run by the account owner) adds `order_request.json` (the F4

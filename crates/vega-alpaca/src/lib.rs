@@ -6,6 +6,7 @@
 mod dto;
 pub mod fill_probe;
 pub mod gateway;
+pub mod history_probe;
 pub mod http;
 pub mod limiter;
 pub mod mapping;

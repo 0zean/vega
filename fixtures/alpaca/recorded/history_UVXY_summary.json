@@ -1,0 +1,33 @@
+{
+  "asset": {
+    "easy_to_borrow": false,
+    "shortable": false
+  },
+  "bars_without_adjustment_parameter": "raw",
+  "corporate_action_pages": 1,
+  "days_before_a_split_compared": 69,
+  "days_matching_raw": 69,
+  "days_matching_split_adjusted": 0,
+  "errors": [],
+  "first_bar": "2024-01-02",
+  "from": "2024-01-01",
+  "last_bar": "2024-12-31",
+  "raw_bar_pages": 1,
+  "raw_bars": 252,
+  "splits": [
+    {
+      "ex_date": "2024-04-11",
+      "new_rate": "1",
+      "old_rate": "5",
+      "price_factor": "5",
+      "raw_close_before": "6.9",
+      "raw_close_from": "33.36",
+      "raw_close_ratio": "4.8348"
+    }
+  ],
+  "stock_feed": "iex",
+  "symbol": "UVXY",
+  "to": "2024-12-31",
+  "unasked_bar_pages": 1,
+  "unasked_bars": 252
+}

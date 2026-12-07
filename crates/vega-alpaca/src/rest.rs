@@ -254,16 +254,42 @@ impl<T: Transport> RestClient<T> {
         from: NaiveDate,
         to: NaiveDate,
     ) -> Result<Vec<Bar>, RestError> {
+        self.bars(symbol, from, to, Some("raw")).await
+    }
+
+    /// [`Self::daily_bars`] without the `adjustment` parameter: whatever
+    /// Alpaca sends when it is not asked. Only the M10-07 probe calls it, to
+    /// find out what that default is; nothing else should.
+    pub async fn daily_bars_unasked(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+    ) -> Result<Vec<Bar>, RestError> {
+        self.bars(symbol, from, to, None).await
+    }
+
+    async fn bars(
+        &self,
+        symbol: &Symbol,
+        from: NaiveDate,
+        to: NaiveDate,
+        adjustment: Option<&str>,
+    ) -> Result<Vec<Bar>, RestError> {
         let path = format!("/v2/stocks/{symbol}/bars");
-        let query = [
+        let mut query = vec![
             ("timeframe", "1Day".to_string()),
             ("start", format!("{from}T00:00:00Z")),
             ("end", format!("{to}T23:59:59Z")),
-            ("adjustment", "raw".to_string()),
+        ];
+        if let Some(adjustment) = adjustment {
+            query.push(("adjustment", adjustment.to_string()));
+        }
+        query.extend([
             ("feed", self.config.stock_feed.as_str().to_string()),
             ("sort", "asc".to_string()),
             ("limit", BAR_PAGE_LIMIT.to_string()),
-        ];
+        ]);
         let mut bars = self
             .paged(Api::Data, &path, &query, mapping::daily_bars_page)
             .await?
