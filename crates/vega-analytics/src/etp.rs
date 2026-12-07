@@ -60,6 +60,7 @@ use vega_domain::{Decimal, NaiveDate};
 use vega_quant::normal;
 use vega_quant::paths::{PathError, PathSpec, Paths, Uniforms, draws, simulate_with};
 
+use crate::empirical::Empirical;
 use crate::history::DailyBars;
 
 /// The key mixed into a run's seed for its jump streams, so they share
@@ -92,6 +93,8 @@ pub enum EtpError {
     JumpTooLarge { jump_mean: f64 },
     #[error("the slopes and the prices differ in length")]
     Mismatched,
+    #[error("a distribution needs at least two paths")]
+    TooFewPaths,
     #[error(transparent)]
     Paths(#[from] PathError),
 }
@@ -186,6 +189,25 @@ impl EtpModel {
     ) -> Result<Vec<f64>, EtpError> {
         let paths = self.paths(spec, threads)?;
         Ok(paths.terminal().map(|s| (s / self.spot).ln()).collect())
+    }
+
+    /// L4 `days` trading days on: the distribution of the terminal prices
+    /// of `paths` paths stepped a day at a time.
+    pub fn distribution(
+        &self,
+        days: usize,
+        paths: usize,
+        seed: u64,
+    ) -> Result<Empirical, EtpError> {
+        let spec = PathSpec {
+            paths,
+            steps: days,
+            years: days as f64 / TRADING_DAYS,
+            seed,
+            antithetic: false,
+        };
+        Empirical::of_log_returns(self.spot, self.terminal_log_returns(&spec, 1)?)
+            .ok_or(EtpError::TooFewPaths)
     }
 }
 

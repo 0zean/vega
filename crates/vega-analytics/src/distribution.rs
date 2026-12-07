@@ -41,6 +41,42 @@ pub trait TerminalDistribution {
     }
 }
 
+/// A borrowed distribution is the distribution, so one can be wrapped or
+/// pooled without being moved.
+impl<T: TerminalDistribution + ?Sized> TerminalDistribution for &T {
+    fn pdf(&self, x: f64) -> f64 {
+        (**self).pdf(x)
+    }
+
+    fn log_pdf(&self, x: f64) -> f64 {
+        (**self).log_pdf(x)
+    }
+
+    fn cdf(&self, x: f64) -> f64 {
+        (**self).cdf(x)
+    }
+
+    fn sf(&self, x: f64) -> f64 {
+        (**self).sf(x)
+    }
+
+    fn quantile(&self, p: f64) -> f64 {
+        (**self).quantile(p)
+    }
+
+    fn mean(&self) -> f64 {
+        (**self).mean()
+    }
+
+    fn sample(&self, seed: u64, n: usize) -> Vec<f64> {
+        (**self).sample(seed, n)
+    }
+
+    fn crps(&self, y: f64) -> f64 {
+        (**self).crps(y)
+    }
+}
+
 /// L0: lognormal, centred on the forward.
 impl TerminalDistribution for Lognormal {
     fn pdf(&self, x: f64) -> f64 {

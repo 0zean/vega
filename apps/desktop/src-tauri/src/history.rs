@@ -33,6 +33,16 @@
 //!   it is scored only from there, as a real implied model would be. A
 //!   live underlying has no past surfaces to score, so no L1 row.
 //! - L2: refitted at every origin on the returns before it, then simulated.
+//! - L3 (M11-09): at each origin, the implied lognormal with its vol
+//!   rescaled to that origin's HAR forecast, pooled with that origin's L2
+//!   as the analysis pools them. Implied-based, so scored from February
+//!   2024 as L1 is, and like L1 it has no row for a live underlying.
+//! - L4 (M11-09), for an underlying marked a volatility ETP: refitted at
+//!   every origin on the closes up to it, then simulated.
+//!
+//! **The default model** (M11-09). L3 is an underlying's default only when
+//! M11-06's gate says so on this board: enough origins shared with L0 and
+//! a Diebold-Mariano statistic past its critical value. Otherwise L0 is.
 //!
 //! **Shared origins** (M11-06). The rows are not scored over the same
 //! years: L1 starts in 2024, and L2 can fail to fit at an origin. So each
@@ -43,17 +53,20 @@
 //! An origin past the warm-up where a model could not be fitted is counted
 //! on its row.
 
+use std::cell::RefCell;
 use std::collections::HashMap;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex, OnceLock};
 
+use vega_analytics::calibrated::{Gate, GateDecision, Pool};
 use vega_analytics::distribution::{Lognormal, TerminalDistribution};
-use vega_analytics::historical::{FilteredHistory, HistoricalModel, TRADING_DAYS};
+use vega_analytics::etp::{self, EtpFit};
+use vega_analytics::historical::{FilteredHistory, Historical, HistoricalModel, TRADING_DAYS};
 use vega_analytics::scoring::{Attempt, ModelRecord, Standing, board, score_attempts};
-use vega_app::analysis::Distribution;
+use vega_app::analysis::{Distribution, L3_IMPLIED_WEIGHT, is_volatility_etp};
 pub use vega_app::history::PriceHistory;
-use vega_app::history::{Fetched, fetch};
+use vega_app::history::{Fetched, etp_fit, fetch};
 use vega_app::ports::{History, PortError};
 use vega_domain::{NaiveDate, Stat, Symbol, TimeDelta, market_date};
 use vega_quant::har::{Har, MONTH};
@@ -108,8 +121,14 @@ pub struct LiveHistory {
     /// The chain date it was built for: its closes are the days before.
     pub day: NaiveDate,
     pub prices: Stat<Arc<PriceHistory>>,
+    /// Whose it is, when that is known: what marks it a volatility ETP.
+    underlying: Option<Symbol>,
     /// L2's record on the scoreboard, scored the first time it is asked for.
     l2: Arc<OnceLock<Scored>>,
+    /// L4's, for a volatility ETP.
+    l4: Arc<OnceLock<Scored>>,
+    /// L4 fitted to the closes, the first time it is asked for.
+    etp: Arc<OnceLock<Stat<Arc<EtpFit>>>>,
 }
 
 impl LiveHistory {
@@ -117,8 +136,34 @@ impl LiveHistory {
         Self {
             day,
             prices,
+            underlying: None,
             l2: Arc::default(),
+            l4: Arc::default(),
+            etp: Arc::default(),
         }
+    }
+
+    /// The history of `underlying`.
+    pub fn of(underlying: &Symbol, day: NaiveDate, prices: Stat<Arc<PriceHistory>>) -> Self {
+        Self {
+            underlying: Some(underlying.clone()),
+            ..Self::new(day, prices)
+        }
+    }
+
+    fn volatility_etp(&self) -> bool {
+        self.underlying.as_ref().is_some_and(is_volatility_etp)
+    }
+
+    /// L4 fitted to these closes, or why there is none: the underlying is
+    /// not marked a volatility ETP, or its history's own reason.
+    pub fn etp(&self) -> Stat<Arc<EtpFit>> {
+        self.etp
+            .get_or_init(|| match &self.underlying {
+                Some(underlying) => etp_fit(underlying, &self.prices),
+                None => Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
+            })
+            .clone()
     }
 
     /// Whether it stands for a fetch that failed, to be tried again.
@@ -129,19 +174,51 @@ impl LiveHistory {
     }
 
     /// The scoreboard on these closes: L0 at `vol` and L2, both on the
-    /// forward at `rate`, best CRPS first. `None` without a history, or
-    /// with one too short to hold a scored origin.
+    /// forward at `rate`, and L4 for a volatility ETP it could be scored
+    /// for, best CRPS first. `None` without a history, or with one too
+    /// short to hold a scored origin.
     pub fn scoreboard(&self, vol: f64, rate: f64) -> Option<Vec<ScoreRow>> {
         let prices = self.prices.value()?;
+        let forecasts = Forecasts::on(prices, vol, rate);
         let l2 = self
             .l2
-            .get_or_init(|| score_one(Distribution::L2, prices, vol, rate))
+            .get_or_init(|| forecasts.score(Distribution::L2))
             .clone();
-        let scored = vec![score_one(Distribution::L0, prices, vol, rate), l2];
-        scored
-            .iter()
-            .all(|row| !row.record.scores.is_empty())
-            .then(|| ranked(scored))
+        let mut scored = vec![forecasts.score(Distribution::L0), l2];
+        if !scored.iter().all(|row| !row.record.scores.is_empty()) {
+            return None;
+        }
+        if self.volatility_etp() {
+            let l4 = self
+                .l4
+                .get_or_init(|| forecasts.score(Distribution::L4))
+                .clone();
+            if !l4.record.scores.is_empty() {
+                scored.push(l4);
+            }
+        }
+        Some(ranked(scored))
+    }
+}
+
+/// Whether M11-06's gate makes L3 the default on `rows`, and on what: the
+/// decision of [`Gate::default`] between L0's record and L3's. `None`
+/// where the board has no L3 row.
+pub fn gate(rows: &[ScoreRow]) -> Option<GateDecision> {
+    let record = |level: Distribution| {
+        rows.iter()
+            .find(|row| row.distribution == level)
+            .map(|row| &row.record)
+    };
+    Some(Gate::default().decide(record(Distribution::L0)?, record(Distribution::L3)?))
+}
+
+/// The model an underlying's analysis starts on: L3 where [`gate`] says
+/// so, and otherwise L0.
+pub fn default_distribution(rows: &[ScoreRow]) -> Distribution {
+    match gate(rows) {
+        Some(decision) if decision.candidate_is_default => Distribution::L3,
+        _ => Distribution::L0,
     }
 }
 
@@ -255,6 +332,15 @@ pub fn synthetic(fixture: &Fixture) -> Arc<PriceHistory> {
     cached(&CACHE, fixture, |f| Arc::new(synthesise(f)))
 }
 
+/// L4 fitted to `fixture`'s synthetic history, where its underlying is
+/// marked a volatility ETP.
+pub fn synthetic_etp(fixture: &Fixture) -> Stat<Arc<EtpFit>> {
+    static CACHE: Cache<Stat<Arc<EtpFit>>> = OnceLock::new();
+    cached(&CACHE, fixture, |f| {
+        etp_fit(f.chain.underlying(), &Stat::Value(synthetic(f)))
+    })
+}
+
 /// One model's forecasts scored, before it is set beside the others.
 #[derive(Debug, Clone, PartialEq)]
 struct Scored {
@@ -300,10 +386,28 @@ fn score(fixture: &Fixture) -> Vec<ScoreRow> {
     let history = synthetic(fixture);
     let vol = fixture.market.vol;
     let rate = fixture.market.rate - fixture.market.carry_yield;
+    let forecasts = Forecasts::on(&history, vol, rate);
+    let marked = is_volatility_etp(fixture.chain.underlying());
     ranked(
         Distribution::ALL
             .iter()
-            .map(|&distribution| score_one(distribution, &history, vol, rate))
+            .filter(|level| **level != Distribution::L4 || marked)
+            .map(|&level| forecasts.score(level))
+            .collect(),
+    )
+}
+
+/// A board of records scored elsewhere, set beside each other as a
+/// fixture's or a live underlying's are.
+pub fn board_of(records: Vec<(Distribution, ModelRecord)>) -> Vec<ScoreRow> {
+    ranked(
+        records
+            .into_iter()
+            .map(|(distribution, record)| Scored {
+                distribution,
+                record,
+                scored_from: None,
+            })
             .collect(),
     )
 }
@@ -332,57 +436,166 @@ fn ranked(scored: Vec<Scored>) -> Vec<ScoreRow> {
         .collect()
 }
 
-/// One model's forecasts scored on `history`: the lognormal models at
-/// `vol`, every model on the forward at `rate`.
-fn score_one(distribution: Distribution, history: &PriceHistory, vol: f64, rate: f64) -> Scored {
-    let PriceHistory {
-        dates,
-        closes,
-        returns,
-        ..
-    } = history;
-    let years = SCORE_HORIZON as f64 / TRADING_DAYS;
-    // A forecast that was due: made, or counted as one the model could
-    // not be fitted for.
-    fn due(forecast: Option<Box<dyn TerminalDistribution>>) -> Attempt {
-        forecast.map_or(Attempt::Unfitted, Attempt::Forecast)
+/// L3 at one origin of a board: the implied lognormal at the forecast
+/// vol, pooled with L2 as the analysis pools them.
+struct Calibrated {
+    implied: Lognormal,
+    historical: Historical,
+}
+
+impl Calibrated {
+    fn pool(&self) -> Pool<'_> {
+        Pool::new(vec![
+            (
+                L3_IMPLIED_WEIGHT,
+                &self.implied as &dyn TerminalDistribution,
+            ),
+            (
+                1.0 - L3_IMPLIED_WEIGHT,
+                &self.historical as &dyn TerminalDistribution,
+            ),
+        ])
+        .expect("two components at fixed weights")
     }
-    let lognormal = |t: usize| -> Option<Box<dyn TerminalDistribution>> {
-        let forward = closes[t] * (rate * years).exp();
-        Some(Box::new(Lognormal::new(forward, vol, years).ok()?))
-    };
-    let historical = |t: usize| -> Option<Box<dyn TerminalDistribution>> {
-        let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
-        let model = HistoricalModel::from_history(&fitted, closes[t], rate, SCORE_HORIZON).ok()?;
-        let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
-        Some(Box::new(forecast))
-    };
-    let start = implied_history_start();
-    let record = match distribution {
-        Distribution::L0 => score_attempts("L0", closes, SCORE_HORIZON, |t| {
-            if t < WARM_UP {
+}
+
+impl TerminalDistribution for Calibrated {
+    fn pdf(&self, x: f64) -> f64 {
+        self.pool().pdf(x)
+    }
+
+    fn cdf(&self, x: f64) -> f64 {
+        self.pool().cdf(x)
+    }
+
+    fn sf(&self, x: f64) -> f64 {
+        self.pool().sf(x)
+    }
+
+    fn quantile(&self, p: f64) -> f64 {
+        self.pool().quantile(p)
+    }
+
+    fn mean(&self) -> f64 {
+        self.pool().mean()
+    }
+
+    fn sample(&self, seed: u64, n: usize) -> Vec<f64> {
+        self.pool().sample(seed, n)
+    }
+}
+
+/// L2 at one origin, and the vol its history forecasts over the horizon.
+type Fitted = Option<(f64, Historical)>;
+
+/// Every model's forecasts on one history: the lognormal models at `vol`,
+/// every model on the forward at `rate`.
+struct Forecasts<'a> {
+    history: &'a PriceHistory,
+    vol: f64,
+    rate: f64,
+    /// L2 by origin, fitted once for its own row and for L3's.
+    fitted: RefCell<HashMap<usize, Fitted>>,
+}
+
+impl<'a> Forecasts<'a> {
+    fn on(history: &'a PriceHistory, vol: f64, rate: f64) -> Self {
+        Self {
+            history,
+            vol,
+            rate,
+            fitted: RefCell::default(),
+        }
+    }
+
+    fn years() -> f64 {
+        SCORE_HORIZON as f64 / TRADING_DAYS
+    }
+
+    fn lognormal(&self, t: usize, vol: f64) -> Option<Lognormal> {
+        let forward = self.history.closes[t] * (self.rate * Self::years()).exp();
+        Lognormal::new(forward, vol, Self::years()).ok()
+    }
+
+    /// L2 refitted on the returns before origin `t`, then simulated.
+    fn historical(&self, t: usize) -> Fitted {
+        if let Some(held) = self.fitted.borrow().get(&t) {
+            return held.clone();
+        }
+        let PriceHistory {
+            closes, returns, ..
+        } = self.history;
+        let made = (|| {
+            let fitted = FilteredHistory::from_returns(&returns[..t]).ok()?;
+            let variance: f64 = fitted.forecast_variances(SCORE_HORIZON).iter().sum();
+            let model =
+                HistoricalModel::from_history(&fitted, closes[t], self.rate, SCORE_HORIZON).ok()?;
+            let forecast = model.distribution(t as u64, SCORE_PATHS).ok()?;
+            Some(((variance / Self::years()).sqrt(), forecast))
+        })();
+        self.fitted.borrow_mut().insert(t, made.clone());
+        made
+    }
+
+    /// L3 at origin `t`: what `vega_app::analysis` builds, where the
+    /// implied distribution is the lognormal at `vol`, whose rescaling is
+    /// the lognormal at the forecast vol.
+    fn calibrated(&self, t: usize) -> Option<Calibrated> {
+        let (forecast_vol, historical) = self.historical(t)?;
+        Some(Calibrated {
+            implied: self.lognormal(t, forecast_vol)?,
+            historical,
+        })
+    }
+
+    /// L4 refitted on the closes up to origin `t`, then simulated.
+    fn etp(&self, t: usize) -> Option<impl TerminalDistribution + use<>> {
+        let logs: Vec<f64> = self.history.closes[..=t].iter().map(|c| c.ln()).collect();
+        let fit = etp::fit(&logs, 1.0 / etp::TRADING_DAYS).ok()?;
+        fit.model
+            .distribution(SCORE_HORIZON, SCORE_PATHS, t as u64)
+            .ok()
+    }
+
+    /// One model's forecasts scored.
+    fn score(&self, distribution: Distribution) -> Scored {
+        let PriceHistory { dates, closes, .. } = self.history;
+        // A forecast that was due: made, or counted as one the model could
+        // not be fitted for.
+        fn due<D: TerminalDistribution + 'static>(forecast: Option<D>) -> Attempt {
+            match forecast {
+                Some(forecast) => Attempt::Forecast(Box::new(forecast)),
+                None => Attempt::Unfitted,
+            }
+        }
+        let start = implied_history_start();
+        // Implied-based models are scored only where implied vols exist.
+        let offered =
+            |t: usize| t >= WARM_UP && (!distribution.implied_based() || dates[t] >= start);
+        let name = match distribution {
+            Distribution::L0 => "L0",
+            Distribution::L1 => "L1",
+            Distribution::L2 => "L2",
+            Distribution::L3 => "L3",
+            Distribution::L4 => "L4",
+        };
+        let record = score_attempts(name, closes, SCORE_HORIZON, |t| {
+            if !offered(t) {
                 return Attempt::NotOffered;
             }
-            due(lognormal(t))
-        }),
-        Distribution::L1 => score_attempts("L1", closes, SCORE_HORIZON, |t| {
-            if t < WARM_UP || dates[t] < start {
-                return Attempt::NotOffered;
+            match distribution {
+                Distribution::L0 | Distribution::L1 => due(self.lognormal(t, self.vol)),
+                Distribution::L2 => due(self.historical(t).map(|(_, forecast)| forecast)),
+                Distribution::L3 => due(self.calibrated(t)),
+                Distribution::L4 => due(self.etp(t)),
             }
-            due(lognormal(t))
-        }),
-        Distribution::L2 => score_attempts("L2", closes, SCORE_HORIZON, |t| {
-            if t < WARM_UP {
-                return Attempt::NotOffered;
-            }
-            due(historical(t))
-        }),
-    };
-    let record = relative(record, closes);
-    let scored_from = record.scores.first().map(|s| dates[s.origin]);
-    Scored {
-        distribution,
-        record,
-        scored_from,
+        });
+        let record = relative(record, closes);
+        let scored_from = record.scores.first().map(|s| dates[s.origin]);
+        Scored {
+            distribution,
+            record,
+            scored_from,
+        }
     }
 }

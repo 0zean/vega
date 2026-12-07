@@ -7,8 +7,11 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::Serialize;
+use vega_analytics::calibrated::{Pool, Rescaled};
 use vega_analytics::distribution::TerminalDistribution;
 use vega_analytics::dynamics::{self, ImpliedVols, VolFn};
+use vega_analytics::empirical::Empirical;
+use vega_analytics::etp::{EtpFit, EtpModel};
 use vega_analytics::forward::CarryCurve;
 use vega_analytics::grid::SpotGrid;
 use vega_analytics::historical::{FilteredHistory, Historical, HistoricalModel, TRADING_DAYS};
@@ -73,6 +76,10 @@ pub struct AnalysisRequest {
     /// is built from. Without it L2 is unavailable, for the reason given:
     /// [`NO_HISTORY`] or [`HISTORY_UNUSABLE`].
     pub history: Stat<Arc<FilteredHistory>>,
+    /// L4 fitted to the underlying's closes, for an underlying marked a
+    /// volatility ETP ([`is_volatility_etp`]). For any other it is
+    /// unavailable as [`NOT_VOLATILITY_ETP`], and L4 is not offered.
+    pub etp: Stat<Arc<EtpFit>>,
 }
 
 /// The default IV band: 15 vol points either side.
@@ -110,18 +117,39 @@ pub enum Distribution {
     L1,
     /// Historical: HAR scale and filtered historical residuals.
     L2,
+    /// Calibrated: L1 with its variance rescaled to the forecast realised
+    /// vol, pooled with L2.
+    L3,
+    /// The volatility-ETP model: a decaying trend, reversion to it and
+    /// upward jumps, fitted to the underlying's closes.
+    L4,
 }
 
 impl Distribution {
     /// Every level, in order.
-    pub const ALL: [Self; 3] = [Self::L0, Self::L1, Self::L2];
+    pub const ALL: [Self; 5] = [Self::L0, Self::L1, Self::L2, Self::L3, Self::L4];
 
     /// Whether the level is read from option prices, which exist only from
     /// 2024, so its scores start there.
     pub fn implied_based(&self) -> bool {
-        matches!(self, Self::L1)
+        matches!(self, Self::L1 | Self::L3)
     }
 }
+
+/// The underlyings marked volatility ETPs, the ones L4 is offered for:
+/// long VIX-futures products, whose price decays in contango and spikes
+/// upward. Inverse products are not among them: their jumps are down,
+/// which L4 does not have.
+pub const VOLATILITY_ETPS: [&str; 6] = ["UVXY", "UVIX", "VXX", "VIXY", "VIXM", "VXZ"];
+
+/// Whether `symbol` is marked a volatility ETP.
+pub fn is_volatility_etp(symbol: &Symbol) -> bool {
+    VOLATILITY_ETPS.contains(&symbol.as_str())
+}
+
+/// L3's weight on the rescaled implied distribution; the rest is on L2.
+/// Equal until the archive has the history to estimate one.
+pub const L3_IMPLIED_WEIGHT: f64 = 0.5;
 
 /// Reason code: no vol surface could be fitted, so L1 is unavailable.
 pub const NO_SURFACE: &str = "no_surface";
@@ -134,6 +162,9 @@ pub const HISTORY_UNUSABLE: &str = "history_unusable";
 /// Reason code: the price history has fewer returns than L2 is fitted to
 /// (`vega_analytics::historical::MIN_RETURNS`).
 pub const HISTORY_TOO_SHORT: &str = vega_analytics::historical::HISTORY_TOO_SHORT;
+/// Reason code: the underlying is not marked a volatility ETP, so L4 is not
+/// offered for it.
+pub const NOT_VOLATILITY_ETP: &str = "not_volatility_etp";
 /// How a refusal begins when the first expiry's close has passed: there
 /// is no time left to analyse over.
 pub const FRONT_EXPIRED: &str = "front_expired";
@@ -141,6 +172,9 @@ pub const FRONT_EXPIRED: &str = "front_expired";
 /// L2's simulation: paths, and the seed that makes it reproducible.
 pub const L2_PATHS: usize = 10_000;
 pub const L2_SEED: u64 = 20261129;
+/// L4's simulation: as many paths, on a seed of its own.
+pub const L4_PATHS: usize = L2_PATHS;
+pub const L4_SEED: u64 = 20261206;
 
 /// Probability of profit under one distribution.
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -397,23 +431,111 @@ pub(crate) fn historical(request: &AnalysisRequest, frame: &Frame) -> Stat<Histo
     }
 }
 
+/// The forecast realised vol over the horizon, per year: the history's HAR
+/// forecast variances, summed and annualised.
+fn forecast_vol(history: &FilteredHistory, days: usize) -> f64 {
+    let variance: f64 = history.forecast_variances(days).iter().sum();
+    (variance * TRADING_DAYS / days as f64).sqrt()
+}
+
+/// L3's implied half: L1 with its variance rescaled by (forecast realised
+/// vol / the analysis vol)², about the forward. `None` without L1 or the
+/// history the forecast comes from.
+pub(crate) fn rescaled<'a>(
+    request: &AnalysisRequest,
+    l1: Option<&'a MarketImplied<'a>>,
+    frame: &Frame,
+) -> Option<Rescaled<&'a MarketImplied<'a>>> {
+    let history = request.history.value()?;
+    let days = trading_days(frame.first.days_from(frame.today));
+    Rescaled::new(
+        l1?,
+        frame.forward,
+        request.market.vol,
+        forecast_vol(history, days),
+    )
+    .ok()
+}
+
+/// L3: the rescaled implied distribution and L2, pooled at
+/// [`L3_IMPLIED_WEIGHT`].
+pub(crate) fn calibrated<'a>(
+    rescaled: Option<&'a Rescaled<&'a MarketImplied<'a>>>,
+    l2: Option<&'a Historical>,
+) -> Option<Pool<'a>> {
+    Pool::new(vec![
+        (L3_IMPLIED_WEIGHT, rescaled? as &dyn TerminalDistribution),
+        (1.0 - L3_IMPLIED_WEIGHT, l2? as &dyn TerminalDistribution),
+    ])
+    .ok()
+}
+
+/// L4 at the horizon, when the request carries the fit; otherwise why not.
+/// The fitted model is started at the chain's spot and stepped a trading
+/// day at a time.
+pub(crate) fn etp(request: &AnalysisRequest, frame: &Frame) -> Stat<Empirical> {
+    let fit = match &request.etp {
+        Stat::Value(fit) => fit,
+        Stat::Unavailable(reason) => return Stat::Unavailable(reason.clone()),
+    };
+    let days = trading_days(frame.first.days_from(frame.today));
+    let model = EtpModel {
+        spot: frame.spot,
+        ..fit.model
+    };
+    match model.distribution(days, L4_PATHS, L4_SEED) {
+        Ok(l4) => Stat::Value(l4),
+        Err(_) => Stat::unavailable(HISTORY_UNUSABLE),
+    }
+}
+
+/// Why L3 cannot be built: it needs L1 and L2, and gives the first of
+/// their reasons. With both, it is the rescaling that failed, on a
+/// forecast vol the history does not give.
+pub(crate) fn why_no_l3(l1: bool, l2: &Stat<Historical>) -> &str {
+    match l2.reason() {
+        _ if !l1 => NO_SURFACE,
+        Some(reason) => reason.code(),
+        None => HISTORY_UNUSABLE,
+    }
+}
+
 /// The refusal for a chosen distribution that cannot be built here, for
 /// `reason`.
 pub(crate) fn no_model(chosen: Distribution, reason: &str) -> AppError {
-    invalid(match (chosen, reason) {
-        (Distribution::L2, NO_HISTORY) => {
-            "L2 needs the underlying's price history, and there is none".to_string()
+    let name = match chosen {
+        Distribution::L0 => "L0",
+        Distribution::L1 => "L1",
+        Distribution::L2 => "L2",
+        Distribution::L3 => "L3",
+        Distribution::L4 => "L4",
+    };
+    invalid(match reason {
+        NO_SURFACE => {
+            format!("{name} needs a vol surface, and none could be fitted to this chain")
         }
-        (Distribution::L2, HISTORY_TOO_SHORT) => {
-            "L2 needs about a year of the underlying's price history, and there is less".to_string()
+        NOT_VOLATILITY_ETP => {
+            format!("{name} is a model of volatility ETPs, and this underlying is not marked one")
         }
-        (Distribution::L2, HISTORY_UNUSABLE) => {
-            "L2 cannot be built from this underlying's price history".to_string()
+        NO_HISTORY => {
+            format!("{name} needs the underlying's price history, and there is none")
         }
-        (Distribution::L2, other) => {
-            format!("L2 needs the underlying's price history, and it could not be had ({other})")
+        HISTORY_TOO_SHORT if chosen == Distribution::L4 => {
+            format!("{name} needs more of the underlying's price history than there is")
         }
-        _ => "L1 needs a vol surface, and none could be fitted to this chain".to_string(),
+        HISTORY_TOO_SHORT => {
+            format!(
+                "{name} needs about a year of the underlying's price history, and there is less"
+            )
+        }
+        HISTORY_UNUSABLE => {
+            format!("{name} cannot be built from this underlying's price history")
+        }
+        other => {
+            format!(
+                "{name} needs the underlying's price history, and it could not be had ({other})"
+            )
+        }
     })
 }
 
@@ -446,6 +568,9 @@ pub fn analyze(
     let european = european_model(request, chain);
     let l1 = implied(request, european.as_ref(), &frame);
     let l2 = historical(request, &frame);
+    let l3_implied = rescaled(request, l1.as_ref(), &frame);
+    let l3 = calibrated(l3_implied.as_ref(), l2.value());
+    let l4 = etp(request, &frame);
     let models: Vec<(Distribution, Option<&dyn TerminalDistribution>)> = vec![
         (Distribution::L0, Some(&l0)),
         (
@@ -456,11 +581,20 @@ pub fn analyze(
             Distribution::L2,
             l2.value().map(|d| d as &dyn TerminalDistribution),
         ),
+        (
+            Distribution::L3,
+            l3.as_ref().map(|d| d as &dyn TerminalDistribution),
+        ),
+        (
+            Distribution::L4,
+            l4.value().map(|d| d as &dyn TerminalDistribution),
+        ),
     ];
-    let l2_reason = l2.reason().map_or(NO_HISTORY, |r| r.code()).to_string();
     let why_not = |d: Distribution| match d {
-        Distribution::L2 => l2_reason.as_str(),
-        _ => NO_SURFACE,
+        Distribution::L2 => l2.reason().map_or(NO_HISTORY, |r| r.code()),
+        Distribution::L3 => why_no_l3(l1.is_some(), &l2),
+        Distribution::L4 => l4.reason().map_or(HISTORY_UNUSABLE, |r| r.code()),
+        Distribution::L0 | Distribution::L1 => NO_SURFACE,
     };
     let chosen = request.model.distribution;
     let Some(chosen_index) = models

@@ -23,6 +23,7 @@ fn request(entry: Entry, evaluate_on: Option<NaiveDate>) -> AnalysisRequest {
         model: ModelChoice::default(),
         market_model: None,
         history: vega_domain::Stat::unavailable(vega_app::analysis::NO_HISTORY),
+        etp: vega_domain::Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
     }
 }
 

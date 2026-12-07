@@ -170,6 +170,7 @@ fn request(distribution: Distribution, history: Stat<PriceHistory>) -> AnalysisR
         },
         market_model: None,
         history: history.map(|h| h.filtered),
+        etp: vega_domain::Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
     }
 }
 

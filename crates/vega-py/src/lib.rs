@@ -164,6 +164,7 @@ pub fn analyze_json(request: &str) -> Result<String, String> {
         },
         market_model: None,
         history: vega_domain::Stat::unavailable(vega_app::analysis::NO_HISTORY),
+        etp: vega_domain::Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
     };
     let analysis = analyze(&analysis_request, &chain, request.as_of).map_err(|e| e.to_string())?;
     serde_json::to_string(&analysis).map_err(|e| e.to_string())

@@ -67,7 +67,7 @@ fn m11_06_l0_and_l1_are_one_model_over_different_periods_and_tie() {
     );
     assert!((own_of("L0") - own_of("L1")).abs() > 1e-4);
 
-    // Every row's score is over the origins all three have, and each row
+    // Every row's score is over the origins all of them have, and each row
     // states the origins it shares with the best row.
     assert_eq!(board.common_origins, l1.origins);
     let best = &board.rows[0];
@@ -77,9 +77,16 @@ fn m11_06_l0_and_l1_are_one_model_over_different_periods_and_tie() {
         assert_eq!(r.shared_origins, r.origins.min(best.origins), "{:?}", r.key);
         assert!(r.shared_origins >= board.common_origins);
     }
-    // Best first, ties sharing a rank and the next rank skipping.
+    // Best first, ties sharing a rank and the next rank skipping: a row's
+    // rank is the one before it where they tie, and its place otherwise.
+    // Five rows since M11-09 added L3 and L4.
     let ranks: Vec<u32> = board.rows.iter().map(|r| r.rank).collect();
-    assert!(ranks == [1, 2, 2] || ranks == [1, 1, 3], "{ranks:?}");
+    assert_eq!(ranks.len(), 5);
+    for (place, pair) in board.rows.windows(2).enumerate() {
+        let tie = pair[0].crps == pair[1].crps;
+        let want = if tie { pair[0].rank } else { place as u32 + 2 };
+        assert_eq!(pair[1].rank, want, "{ranks:?}");
+    }
     assert!(board.rows.windows(2).all(|w| w[0].crps <= w[1].crps));
 }
 
@@ -88,7 +95,7 @@ fn m11_06_l0_and_l1_are_one_model_over_different_periods_and_tie() {
 #[test]
 fn m11_06_each_row_carries_its_pit_tenths_and_ks_statistic() {
     let (rows, board) = uvxy_board();
-    assert_eq!(board.rows.len(), 3);
+    assert_eq!(board.rows.len(), 5);
     for (scored, shown) in rows.iter().zip(&board.rows) {
         assert_eq!(scored.record.name, format!("{:?}", shown.key));
         // Tenths, over all the model's own origins.

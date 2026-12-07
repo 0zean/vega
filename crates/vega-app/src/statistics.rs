@@ -8,7 +8,7 @@
 //!
 //! **Paths.** One step per calendar day from the chain's date to the first
 //! expiry, GBM at the analysis vol with the forward's drift: L0's own
-//! paths. Under L1 or L2 the same paths are weighted so that their
+//! paths. Under any other level the same paths are weighted so that their
 //! terminal prices follow the chosen distribution (M3-10); when that
 //! leaves an effective sample under a tenth of the paths, the weighted
 //! figures are withheld as [`LOW_EFFECTIVE_SAMPLE`].
@@ -40,8 +40,8 @@ use vega_domain::{ChainSnapshot, Instrument, Money, NaiveDate, Right, Stat, Stra
 
 use crate::AppError;
 use crate::analysis::{
-    AnalysisRequest, Distribution, Frame, MarketParams, european_model, historical, implied,
-    invalid, no_model,
+    AnalysisRequest, Distribution, Frame, MarketParams, calibrated, etp, european_model,
+    historical, implied, invalid, no_model, rescaled, why_no_l3,
 };
 
 /// Paths in the statistics the screen shows, and their seed.
@@ -185,6 +185,22 @@ pub fn path_statistics(
                 Stat::Unavailable(reason) => return Err(no_model(chosen, reason.code())),
             };
             PathWeights::match_terminal(&terminal, &l0, &l2)
+        }
+        Distribution::L3 => {
+            let european = european_model(analysis, chain);
+            let l1 = implied(analysis, european.as_ref(), &frame);
+            let l2 = historical(analysis, &frame);
+            let l3_implied = rescaled(analysis, l1.as_ref(), &frame);
+            let l3 = calibrated(l3_implied.as_ref(), l2.value())
+                .ok_or_else(|| no_model(chosen, why_no_l3(l1.is_some(), &l2)))?;
+            PathWeights::match_terminal(&terminal, &l0, &l3)
+        }
+        Distribution::L4 => {
+            let l4 = match etp(analysis, &frame) {
+                Stat::Value(l4) => l4,
+                Stat::Unavailable(reason) => return Err(no_model(chosen, reason.code())),
+            };
+            PathWeights::match_terminal(&terminal, &l0, &l4)
         }
     };
     let (weights, effective_sample) = match weights {

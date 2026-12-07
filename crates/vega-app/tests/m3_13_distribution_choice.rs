@@ -31,6 +31,7 @@ fn request(distribution: Distribution, history: Option<Arc<FilteredHistory>>) ->
         },
         market_model: None,
         history,
+        etp: vega_domain::Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
     }
 }
 

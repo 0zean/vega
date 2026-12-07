@@ -15,13 +15,16 @@
 
 use std::sync::Arc;
 
+use vega_analytics::etp::{self, EtpError, EtpFit};
 /// Returns a history needs before L2 will fit it.
 pub use vega_analytics::historical::MIN_RETURNS;
 use vega_analytics::historical::{FilteredHistory, HistoricalError};
 use vega_analytics::history::DailyBars;
 use vega_domain::{Bar, Decimal, NaiveDate, Split, Stat, Symbol};
 
-pub use crate::analysis::{HISTORY_TOO_SHORT, HISTORY_UNUSABLE, NO_HISTORY};
+pub use crate::analysis::{
+    HISTORY_TOO_SHORT, HISTORY_UNUSABLE, NO_HISTORY, NOT_VOLATILITY_ETP, is_volatility_etp,
+};
 use crate::ports::{History, PortError};
 
 /// The first day asked for: Alpaca's stock bars begin in 2016
@@ -69,6 +72,27 @@ pub fn price_history(symbol: &Symbol, bars: Vec<Bar>, splits: &[Split]) -> Stat<
         returns: adjusted.log_returns().into_iter().map(|(_, r)| r).collect(),
         filtered: Arc::new(filtered),
     })
+}
+
+/// L4 fitted to `symbol`'s closes, a trading day apart, for an analysis
+/// request: unavailable as [`NOT_VOLATILITY_ETP`] for a symbol not marked
+/// one, for the history's own reason where there is none, as
+/// [`HISTORY_TOO_SHORT`] under `vega_analytics::etp::MIN_PRICES` closes,
+/// and as [`HISTORY_UNUSABLE`] where the fit refuses them.
+pub fn etp_fit(symbol: &Symbol, history: &Stat<Arc<PriceHistory>>) -> Stat<Arc<EtpFit>> {
+    if !is_volatility_etp(symbol) {
+        return Stat::unavailable(NOT_VOLATILITY_ETP);
+    }
+    let history = match history {
+        Stat::Value(history) => history,
+        Stat::Unavailable(reason) => return Stat::Unavailable(reason.clone()),
+    };
+    let logs: Vec<f64> = history.closes.iter().map(|c| c.ln()).collect();
+    match etp::fit(&logs, 1.0 / etp::TRADING_DAYS) {
+        Ok(fit) => Stat::Value(Arc::new(fit)),
+        Err(EtpError::TooShort { .. }) => Stat::unavailable(HISTORY_TOO_SHORT),
+        Err(_) => Stat::unavailable(HISTORY_UNUSABLE),
+    }
 }
 
 /// What one fetch brings: the bars asked for, and every split of the

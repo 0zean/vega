@@ -175,14 +175,57 @@ function entry(cost: number): string {
   return formatMoney(0);
 }
 
+/** The models the comparison row lists: all but an L4 that is not offered here. */
+function compared(view: AnalysisView): AnalysisView["comparison"] {
+  return view.comparison.filter(
+    (m) => !(m.key === "l4" && m.reason === "not_volatility_etp"),
+  );
+}
+
 /** `L0 41.7% · L1 41.7% · L2 —`: one probability per model, each labelled. */
 export function comparisonText(view: AnalysisView): string {
-  return view.comparison
+  return compared(view)
     .map(
       (m) =>
         `${m.key.toUpperCase()} ${m.pop === null ? "—" : formatPercent(m.pop)}`,
     )
     .join(" · ");
+}
+
+/** What a reason code for a missing model means, in a few words. */
+const WHY_NOT: Record<string, string> = {
+  no_surface: "no vol surface",
+  no_history: "no price history",
+  history_too_short: "price history too short",
+  history_unusable: "price history unusable",
+  history_failed: "price history could not be fetched",
+};
+
+/** `L2 no price history · L3 no price history`: why each dash is one; null with none. */
+export function comparisonReasons(view: AnalysisView): string | null {
+  const missing = compared(view).filter((m) => m.pop === null);
+  if (missing.length === 0) return null;
+  return missing
+    .map((m) => {
+      const reason = m.reason ?? "unavailable";
+      return `${m.key.toUpperCase()} ${WHY_NOT[reason] ?? reason}`;
+    })
+    .join(" · ");
+}
+
+/**
+ * What the scoreboard's gate says of the default model: whether L3 has
+ * earned it over L0, and on what. Null where the board has no L3.
+ */
+export function gateText(view: AnalysisView): string | null {
+  const gate = view.scoreboard?.gate;
+  if (!gate) return null;
+  const statistic =
+    gate.statistic === null ? "no test statistic" : `statistic ${gate.statistic.toFixed(2)}`;
+  const on = `${statistic} against ${gate.critical.toFixed(3)} over ${gate.origins} shared origins (at least ${gate.minOrigins} needed)`;
+  return gate.l3IsDefault
+    ? `L3 is this underlying's default: it has scored better than L0 by more than chance explains (${on}).`
+    : `L0 is this underlying's default: L3 has not scored better than L0 by more than chance explains (${on}).`;
 }
 
 /** The scoreboard's rows, best (lowest) CRPS first; ties keep their order. */
@@ -227,6 +270,7 @@ export function statGroups(view: AnalysisView): StatGroup[] {
           key: "popByModel",
           label: "POP by model",
           value: comparisonText(view),
+          detail: comparisonReasons(view) ?? undefined,
         },
         {
           key: "percentiles",

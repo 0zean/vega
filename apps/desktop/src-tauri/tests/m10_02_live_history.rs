@@ -401,10 +401,18 @@ async fn m10_02_the_live_scoreboard_scores_l0_and_l2_on_the_underlyings_own_clos
         board.source,
         format!("UVXY's daily closes from {first}, split-adjusted")
     );
-    // L0 and L2: there are no past surfaces to score L1 on.
+    // L0 and L2: there are no past surfaces to score L1 on, nor L3. And
+    // L4 since M11-09, UVXY being marked a volatility ETP.
     let mut keys: Vec<DistributionKey> = board.rows.iter().map(|r| r.key).collect();
     keys.sort_by_key(|k| format!("{k:?}"));
-    assert_eq!(keys, [DistributionKey::L0, DistributionKey::L2]);
+    assert_eq!(
+        keys,
+        [
+            DistributionKey::L0,
+            DistributionKey::L2,
+            DistributionKey::L4
+        ]
+    );
     // Best CRPS first.
     assert!(board.rows[0].crps <= board.rows[1].crps);
 

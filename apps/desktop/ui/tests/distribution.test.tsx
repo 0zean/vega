@@ -123,7 +123,9 @@ describe("distribution overlay, comparison and scoreboard", () => {
 
   test("M3-13 2: the comparison row shows one probability per model, each labelled", async () => {
     const { view } = f4();
-    expect(view.comparison.map((m) => m.key)).toEqual(["l0", "l1", "l2"]);
+    // Five since M11-09 added L3 and L4; UVXY is a volatility ETP, so it
+    // has an L4.
+    expect(view.comparison.map((m) => m.key)).toEqual(["l0", "l1", "l2", "l3", "l4"]);
     expect(view.comparison.every((m) => m.pop !== null)).toBe(true);
 
     await showF4();
@@ -131,7 +133,9 @@ describe("distribution overlay, comparison and scoreboard", () => {
     expect(row.querySelector("dt")?.textContent).toBe("POP by model");
     const text = row.querySelector("dd")?.textContent ?? "";
     expect(text).toBe(comparisonText(view));
-    expect(text).toMatch(/^L0 \d+\.\d% · L1 \d+\.\d% · L2 \d+\.\d%$/);
+    expect(text).toMatch(
+      /^L0 \d+\.\d% · L1 \d+\.\d% · L2 \d+\.\d% · L3 \d+\.\d% · L4 \d+\.\d%$/,
+    );
     // L0's matches the headline POP under L0.
     expect(text.startsWith("L0 41.7%")).toBe(true);
 
@@ -142,7 +146,7 @@ describe("distribution overlay, comparison and scoreboard", () => {
         m.key === "l2" ? { ...m, pop: null, reason: "no_history" } : m,
       ),
     };
-    expect(comparisonText(missing)).toMatch(/ · L2 —$/);
+    expect(comparisonText(missing)).toMatch(/ · L2 — · L3 /);
   });
 
   test("M3-13 3: L0's ±1σ lines sit at 17.94 and 28.98 on F3 and move when the model changes", async () => {
@@ -194,7 +198,10 @@ describe("distribution overlay, comparison and scoreboard", () => {
       rows.map((r) => r.label),
     );
     for (const text of shown) {
-      expect(text.includes("scored from 2024")).toBe(text.startsWith("L1"));
+      // L1 and, since M11-09, L3: the models read from option prices.
+      expect(text.includes("scored from 2024")).toBe(
+        text.startsWith("L1") || text.startsWith("L3"),
+      );
     }
   });
 });

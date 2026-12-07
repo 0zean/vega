@@ -62,6 +62,8 @@ pub enum DistributionKey {
     L0,
     L1,
     L2,
+    L3,
+    L4,
 }
 
 impl DistributionKey {
@@ -70,6 +72,8 @@ impl DistributionKey {
             Distribution::L0 => Self::L0,
             Distribution::L1 => Self::L1,
             Distribution::L2 => Self::L2,
+            Distribution::L3 => Self::L3,
+            Distribution::L4 => Self::L4,
         }
     }
 
@@ -78,6 +82,8 @@ impl DistributionKey {
             Self::L0 => Distribution::L0,
             Self::L1 => Distribution::L1,
             Self::L2 => Distribution::L2,
+            Self::L3 => Distribution::L3,
+            Self::L4 => Distribution::L4,
         }
     }
 }
@@ -88,6 +94,8 @@ pub fn distribution_label(distribution: Distribution) -> &'static str {
         Distribution::L0 => "L0 lognormal",
         Distribution::L1 => "L1 market-implied",
         Distribution::L2 => "L2 historical",
+        Distribution::L3 => "L3 calibrated",
+        Distribution::L4 => "L4 volatility ETP",
     }
 }
 
@@ -576,8 +584,11 @@ pub struct ModelPopView {
     pub pop: Option<f64>,
     /// Why it is unavailable: `no_surface` for L1; for L2 `no_history`
     /// (no bars), `history_too_short` (fewer than 250 daily returns),
-    /// `history_unusable` (bars the filter cannot use) or `history_failed` (the bars could not be fetched; asked again at the
-    /// next analysis).
+    /// `history_unusable` (bars the filter cannot use) or `history_failed`
+    /// (the bars could not be fetched; asked again at the next analysis).
+    /// L3 needs L1 and L2 and gives the first of their reasons. L4 gives
+    /// `not_volatility_etp` for an underlying not marked one, where it is
+    /// not offered, and otherwise L2's reasons.
     pub reason: Option<String>,
 }
 
@@ -632,6 +643,25 @@ pub struct ScoreboardView {
     /// fixture, or the live underlying's own closes and their first day.
     pub source: String,
     pub rows: Vec<ScoreRowView>,
+    /// Whether L3 has earned the default on this board; null where the
+    /// board has no L3 row.
+    pub gate: Option<GateView>,
+}
+
+/// M11-06's gate between L0 and L3 on one board: L3 is the default only
+/// when both were scored on at least `min_origins` origins and the
+/// Diebold-Mariano statistic on their CRPS differences exceeds `critical`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct GateView {
+    pub l3_is_default: bool,
+    /// Origins L0 and L3 were both scored on.
+    pub origins: u32,
+    pub min_origins: u32,
+    /// Positive where L3 scored better; null where there is none to
+    /// compute, or it is not finite.
+    pub statistic: Option<f64>,
+    pub critical: f64,
 }
 
 /// Everything about an analysis except its curves, which follow it as
@@ -681,6 +711,9 @@ pub struct AnalysisView {
     pub pop: f64,
     /// POP under every distribution, L0 first.
     pub comparison: Vec<ModelPopView>,
+    /// The model this underlying's analysis starts on: L3 where the
+    /// scoreboard's gate says it has earned it, and otherwise L0.
+    pub default_distribution: DistributionKey,
     pub percentiles: PercentilesView,
     pub expected_move: ExpectedMoveView,
     /// The underlying's scoreboard; null where there is no history to
@@ -772,6 +805,7 @@ impl AnalysisView {
                     reason: m.pop.reason().map(|r| r.code().to_string()),
                 })
                 .collect(),
+            default_distribution: DistributionKey::L0,
             percentiles: PercentilesView {
                 low: analysis.percentiles.low,
                 median: analysis.percentiles.median,
@@ -799,6 +833,16 @@ impl ScoreboardView {
             horizon_days: count(horizon_days),
             common_origins: count(rows.first().map_or(0, |row| row.common)),
             source: source.into(),
+            gate: crate::history::gate(rows).map(|decision| {
+                let gate = vega_analytics::calibrated::Gate::default();
+                GateView {
+                    l3_is_default: decision.candidate_is_default,
+                    origins: count(decision.origins),
+                    min_origins: count(gate.min_origins),
+                    statistic: decision.statistic.filter(|s| s.is_finite()),
+                    critical: gate.critical,
+                }
+            }),
             rows: rows
                 .iter()
                 .map(|row| ScoreRowView {

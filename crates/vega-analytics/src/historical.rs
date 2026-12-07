@@ -59,10 +59,11 @@
 //! sample's own, the density a Gaussian kernel estimate in log price.
 
 use vega_quant::har::{Har, HarError, MONTH};
-use vega_quant::normal;
 use vega_quant::paths::{Normals, PathError, PathSpec, Paths, Uniforms, simulate_with};
 
 use crate::distribution::TerminalDistribution;
+use crate::empirical::Empirical;
+pub use crate::empirical::order_index;
 use crate::history::DailyBars;
 
 /// Trading days in a year, for the drift and for a path's length in years.
@@ -532,28 +533,13 @@ impl HistoricalModel {
         if paths < 2 {
             return Err(HistoricalError::TooFewPaths);
         }
-        let mut sorted = self.terminal_log_returns(seed, paths);
-        sorted.sort_by(f64::total_cmp);
-        let n = sorted.len() as f64;
-        let mean = sorted.iter().sum::<f64>() / n;
-        let sd = (sorted.iter().map(|r| (r - mean) * (r - mean)).sum::<f64>() / (n - 1.0)).sqrt();
-        let iqr = sorted[order_index(0.75, sorted.len())] - sorted[order_index(0.25, sorted.len())];
-        // Silverman's rule of thumb.
-        let spread = if iqr > 0.0 { sd.min(iqr / 1.34) } else { sd };
-        let bandwidth = 0.9 * spread * n.powf(-0.2);
+        let terminal = Empirical::of_log_returns(self.spot, self.terminal_log_returns(seed, paths))
+            .ok_or(HistoricalError::TooFewPaths)?;
         Ok(Historical {
-            mean: sorted.iter().map(|r| self.price(*r)).sum::<f64>() / n,
             model: self.clone(),
-            sorted,
-            bandwidth,
+            terminal,
         })
     }
-}
-
-/// The 0-based order statistic for probability `p` of `n` values: the
-/// smallest value with at least a share p of the sample at or below it.
-pub fn order_index(p: f64, n: usize) -> usize {
-    ((p * n as f64).ceil() as usize).clamp(1, n) - 1
 }
 
 /// L2 at one horizon: the empirical distribution of simulated terminal
@@ -561,11 +547,7 @@ pub fn order_index(p: f64, n: usize) -> usize {
 #[derive(Debug, Clone, PartialEq)]
 pub struct Historical {
     model: HistoricalModel,
-    /// Terminal log returns, ascending.
-    sorted: Vec<f64>,
-    mean: f64,
-    /// Kernel bandwidth, in log return.
-    bandwidth: f64,
+    terminal: Empirical,
 }
 
 impl Historical {
@@ -575,83 +557,40 @@ impl Historical {
 
     /// The simulated terminal log returns, ascending.
     pub fn log_returns(&self) -> &[f64] {
-        &self.sorted
+        self.terminal.log_returns()
     }
 
     /// The kernel bandwidth in log return.
     pub fn bandwidth(&self) -> f64 {
-        self.bandwidth
-    }
-
-    fn log_return(&self, x: f64) -> f64 {
-        (x / self.model.spot).ln()
+        self.terminal.bandwidth()
     }
 }
 
+/// The sample's own distribution ([`Empirical`]), with fresh draws from
+/// the model.
 impl TerminalDistribution for Historical {
-    /// A Gaussian kernel estimate in log price, per $1 of price.
     fn pdf(&self, x: f64) -> f64 {
-        if x.is_nan() || x <= 0.0 {
-            return 0.0;
-        }
-        let r = self.log_return(x);
-        let h = self.bandwidth;
-        // Kernels beyond 9 bandwidths add less than 1e-17 each.
-        let lo = self.sorted.partition_point(|v| *v < r - 9.0 * h);
-        let hi = self.sorted.partition_point(|v| *v <= r + 9.0 * h);
-        let sum: f64 = self.sorted[lo..hi]
-            .iter()
-            .map(|v| normal::pdf((r - v) / h))
-            .sum();
-        sum / (self.sorted.len() as f64 * h * x)
+        self.terminal.pdf(x)
     }
 
-    /// Where the kernel sum underflows, the nearest path's kernel alone,
-    /// in log form: it dominates the sum there, so the log score of an
-    /// outcome beyond every path is very negative but finite.
     fn log_pdf(&self, x: f64) -> f64 {
-        let density = self.pdf(x);
-        if density > 0.0 || x.is_nan() || x <= 0.0 {
-            return density.ln();
-        }
-        let r = self.log_return(x);
-        let at = self.sorted.partition_point(|v| *v < r);
-        let nearest = [at.checked_sub(1), (at < self.sorted.len()).then_some(at)]
-            .into_iter()
-            .flatten()
-            .map(|i| (r - self.sorted[i]).abs())
-            .fold(f64::INFINITY, f64::min);
-        let h = self.bandwidth;
-        let z = nearest / h;
-        -0.5 * z * z - 0.5 * (std::f64::consts::TAU).ln() - (self.sorted.len() as f64 * h * x).ln()
+        self.terminal.log_pdf(x)
     }
 
-    /// The share of simulated prices at or below `x`.
     fn cdf(&self, x: f64) -> f64 {
-        if x.is_nan() || x <= 0.0 {
-            return 0.0;
-        }
-        // On prices, not log returns: ln(x / spot) need not give back the
-        // exact log return a quantile came from.
-        let price = |v: &f64| self.model.price(*v);
-        self.sorted.partition_point(|v| price(v) <= x) as f64 / self.sorted.len() as f64
+        self.terminal.cdf(x)
     }
 
-    /// The simulated price at [`order_index`].
     fn quantile(&self, p: f64) -> f64 {
-        self.model
-            .price(self.sorted[order_index(p, self.sorted.len())])
+        self.terminal.quantile(p)
     }
 
     fn mean(&self) -> f64 {
-        self.mean
+        self.terminal.mean()
     }
 
-    /// Exactly, from the simulated prices: the cdf is a step function, so
-    /// quadrature would only approximate it.
     fn crps(&self, y: f64) -> f64 {
-        let prices: Vec<f64> = self.sorted.iter().map(|r| self.model.price(*r)).collect();
-        crate::scoring::crps_empirical(&prices, y)
+        self.terminal.crps(y)
     }
 
     /// `n` fresh terminal prices from the same model.

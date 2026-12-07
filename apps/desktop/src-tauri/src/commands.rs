@@ -24,8 +24,8 @@ use vega_domain::{
 use crate::bars::BarCache;
 use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, BalancesView, ChainRequest,
-    ChainView, FixtureView, IpcError, IvStandingView, LegRequest, RatesView, ScoreboardView,
-    StatisticsRequest, StatisticsView,
+    ChainView, DistributionKey, FixtureView, IpcError, IvStandingView, LegRequest, RatesView,
+    ScoreboardView, StatisticsRequest, StatisticsView,
 };
 use crate::fixtures::Fixtures;
 use crate::history::{self, BarSource, HISTORY_FAILED, LiveHistory};
@@ -334,7 +334,7 @@ impl<K, A> Shell<K, A> {
                 Stat::unavailable(HISTORY_FAILED)
             }
         };
-        let history = LiveHistory::new(day, prices);
+        let history = LiveHistory::of(underlying, day, prices);
         self.histories
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
@@ -614,6 +614,7 @@ fn resolve_fixture<K: Clock, A>(
             model,
             market_model: None,
             history: Stat::Value(history::synthetic(fixture).filtered.clone()),
+            etp: history::synthetic_etp(fixture),
         },
         live_chain: None,
     })
@@ -688,7 +689,15 @@ fn resolve_live<K: Clock, A>(
     let model_of_chain = shell.market_model(&underlying, &chain)?;
     let market = live_market(shell, &underlying, &chain, expiry)?;
     // The history the last analysis of this chain's day loaded, if any.
-    let history = match shell.history_on(&underlying, market_date(chain.as_of())) {
+    let held = shell.history_on(&underlying, market_date(chain.as_of()));
+    let etp = match &held {
+        Some(held) => held.etp(),
+        None if vega_app::analysis::is_volatility_etp(&underlying) => {
+            Stat::unavailable(vega_app::analysis::NO_HISTORY)
+        }
+        None => Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
+    };
+    let history = match held {
         Some(held) => held.prices.map(|prices| prices.filtered.clone()),
         None => Stat::unavailable(vega_app::analysis::NO_HISTORY),
     };
@@ -702,6 +711,7 @@ fn resolve_live<K: Clock, A>(
             model,
             market_model: Some(model_of_chain),
             history,
+            etp,
         },
         live_chain: Some(chain),
     })
@@ -831,8 +841,10 @@ pub async fn analyze<K: Clock, A>(
     if let AnalysisSource::Fixture { fixture, .. } = &request.source
         && let Some(fixture) = shell.fixtures.get(fixture)
     {
+        let rows = history::scoreboard(fixture);
+        view.default_distribution = DistributionKey::of(history::default_distribution(&rows));
         view.scoreboard = Some(ScoreboardView::of(
-            &history::scoreboard(fixture),
+            &rows,
             history::SCORE_HORIZON,
             "synthetic history",
         ));

@@ -128,6 +128,7 @@ fn analysed(strategy: &Strategy, chain: &ChainSnapshot, model: MarketModel, q: f
         model: ModelChoice::default(),
         market_model: Some(Arc::new(model)),
         history: vega_domain::Stat::unavailable(vega_app::analysis::NO_HISTORY),
+        etp: vega_domain::Stat::unavailable(vega_app::analysis::NOT_VOLATILITY_ETP),
     };
     analyze(&request, chain, as_of()).unwrap()
 }

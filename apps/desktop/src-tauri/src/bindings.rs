@@ -7,13 +7,14 @@ use crate::dto::{
     AccountView, AnalysisSource, AnalysisView, AnalyzeRequest, AssumptionsView, BalancesView,
     CandidateView, ChainRequest, ChainView, DistributionKey, DynamicsRequest, EnvironmentView,
     ExpectedMoveView, ExpiryGreeksView, ExpiryMarketView, ExpiryView, ExtremeView, FixtureChoice,
-    FixtureView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView, LegRequest,
-    LegView, ListedExpiryView, LotView, MaxLossView, ModelPopView, ModelRequest, NonstandardView,
-    OffsetRequest, OpenOrderView, OpenOrdersView, OrderStatusView, PercentilesView, PlanOrderView,
-    PlanView, PositionLegView, PositionTicket, PositionView, PositionsView, PresetView,
-    QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView, SaveKeysRequest, ScoreRowView,
-    ScoreboardView, SettingsView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView,
-    TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
+    FixtureView, GateView, GreeksView, HedgeRequest, HedgeView, IpcError, IvStandingView,
+    LegRequest, LegView, ListedExpiryView, LotView, MaxLossView, ModelPopView, ModelRequest,
+    NonstandardView, OffsetRequest, OpenOrderView, OpenOrdersView, OrderStatusView,
+    PercentilesView, PlanOrderView, PlanView, PositionLegView, PositionTicket, PositionView,
+    PositionsView, PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView,
+    SaveKeysRequest, ScoreRowView, ScoreboardView, SettingsView, StrikeRowView, SubmittedView,
+    TemplateLegView, TemplateView, TenorRateView, TicketLegView, TicketRequest, TicketView,
+    TradeRequest,
 };
 use crate::dto::{
     EstimateView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView, WeightedView,
@@ -149,6 +150,7 @@ pub fn render() -> String {
     declare::<ExpectedMoveView>(&cfg, &mut out);
     declare::<ModelPopView>(&cfg, &mut out);
     declare::<ScoreRowView>(&cfg, &mut out);
+    declare::<GateView>(&cfg, &mut out);
     declare::<ScoreboardView>(&cfg, &mut out);
     declare::<AnalysisView>(&cfg, &mut out);
     declare::<EnvironmentView>(&cfg, &mut out);

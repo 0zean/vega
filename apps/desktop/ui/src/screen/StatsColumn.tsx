@@ -10,6 +10,7 @@ import {
   ratesLine,
   pitText,
   rankText,
+  gateText,
   scoreboardRows,
   scoredFrom,
   unfittedText,
@@ -204,6 +205,11 @@ function Scoreboard({ view }: { view: AnalysisView }) {
           ? `Scores are over the ${board.commonOrigins} origins every model has.`
           : "The models share no origin, so each is scored on its own and the ranks compare different periods."}
       </p>
+      {gateText(view) && (
+        <p className="muted" data-score="gate">
+          {gateText(view)}
+        </p>
+      )}
     </section>
   );
 }

@@ -53,7 +53,7 @@ distribution: DistributionKey, };
 /**
  * A distribution level, as the UI names it.
  */
-export type DistributionKey = "l0" | "l1" | "l2";
+export type DistributionKey = "l0" | "l1" | "l2" | "l3" | "l4";
 
 /**
  * The vol-dynamics control's choices.
@@ -270,8 +270,11 @@ pop: number | null,
 /**
  * Why it is unavailable: `no_surface` for L1; for L2 `no_history`
  * (no bars), `history_too_short` (fewer than 250 daily returns),
- * `history_unusable` (bars the filter cannot use) or `history_failed` (the bars could not be fetched; asked again at the
- * next analysis).
+ * `history_unusable` (bars the filter cannot use) or `history_failed`
+ * (the bars could not be fetched; asked again at the next analysis).
+ * L3 needs L1 and L2 and gives the first of their reasons. L4 gives
+ * `not_volatility_etp` for an underlying not marked one, where it is
+ * not offered, and otherwise L2's reasons.
  */
 reason: string | null, };
 
@@ -328,6 +331,22 @@ ks: number,
 scoredFrom: string | null, };
 
 /**
+ * M11-06's gate between L0 and L3 on one board: L3 is the default only
+ * when both were scored on at least `min_origins` origins and the
+ * Diebold-Mariano statistic on their CRPS differences exceeds `critical`.
+ */
+export type GateView = { l3IsDefault: boolean, 
+/**
+ * Origins L0 and L3 were both scored on.
+ */
+origins: number, minOrigins: number, 
+/**
+ * Positive where L3 scored better; null where there is none to
+ * compute, or it is not finite.
+ */
+statistic: number | null, critical: number, };
+
+/**
  * Every model's past forecasts scored on what happened, best CRPS first,
  * on the origins all of them were scored on.
  */
@@ -346,7 +365,12 @@ commonOrigins: number,
  * Where the scored prices came from: "synthetic history" for a
  * fixture, or the live underlying's own closes and their first day.
  */
-source: string, rows: Array<ScoreRowView>, };
+source: string, rows: Array<ScoreRowView>, 
+/**
+ * Whether L3 has earned the default on this board; null where the
+ * board has no L3 row.
+ */
+gate: GateView | null, };
 
 /**
  * Everything about an analysis except its curves, which follow it as
@@ -412,7 +436,12 @@ pop: number,
 /**
  * POP under every distribution, L0 first.
  */
-comparison: Array<ModelPopView>, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
+comparison: Array<ModelPopView>, 
+/**
+ * The model this underlying's analysis starts on: L3 where the
+ * scoreboard's gate says it has earned it, and otherwise L0.
+ */
+defaultDistribution: DistributionKey, percentiles: PercentilesView, expectedMove: ExpectedMoveView, 
 /**
  * The underlying's scoreboard; null where there is no history to
  * score on.

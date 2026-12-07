@@ -144,6 +144,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [drawerKey, setDrawerKey] = useState(0);
   const [draft, setDraft] = useState<Draft>(EMPTY_DRAFT);
   const [model, setModel] = useState<ModelRequest>(DEFAULT_MODEL);
+  // The underlying whose distribution was picked by hand. Any other starts
+  // on its own default: L3 where its scoreboard's gate says so, else L0.
+  const pickedFor = useRef<string | null>(null);
   // While a what-if is active: the horizon curve it is compared against.
   const [ghost, setGhost] = useState<Ghost | undefined>(undefined);
   const latest = useRef(0);
@@ -163,6 +166,12 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     setExplorerOpen(false);
     setSelectedLabel(null);
     setGhost(undefined);
+    pickedFor.current = null;
+    setModel((m) =>
+      m.distribution === DEFAULT_MODEL.distribution
+        ? m
+        : { ...m, distribution: DEFAULT_MODEL.distribution },
+    );
   }, [clearDraft]);
   // Changing the live legs starts the date control again from today. A leg
   // from another underlying's chain makes that the one on screen.
@@ -421,6 +430,19 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           setAnalysis(result);
           setDrawn({ source, model });
           setError(null);
+          // An underlying whose model was not picked by hand moves to the
+          // default its scoreboard has earned it, where that can be built.
+          const { underlying, defaultDistribution, comparison } = result.view;
+          const built = comparison.some(
+            (m) => m.key === defaultDistribution && m.pop !== null,
+          );
+          if (
+            pickedFor.current !== underlying &&
+            model.distribution !== defaultDistribution &&
+            built
+          ) {
+            setModel((m) => ({ ...m, distribution: defaultDistribution }));
+          }
         },
         (e: unknown) => {
           if (id !== latest.current || isSuperseded(e)) return;
@@ -794,7 +816,17 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             whatIf={ghost !== undefined}
             onWhatIf={onWhatIf}
           />
-          <ModelControls model={model} view={view} onModel={setModel} />
+          <ModelControls
+            model={model}
+            view={view}
+            onModel={(next) => {
+              if (next.distribution !== model.distribution) {
+                pickedFor.current =
+                  view?.underlying ?? liveSymbol ?? fixture?.underlying ?? null;
+              }
+              setModel(next);
+            }}
+          />
         </section>
         <StatsColumn view={view} paths={paths} target={target} onTarget={setTarget} />
       </div>

@@ -482,7 +482,24 @@ export const DISTRIBUTIONS: { key: DistributionKey; label: string }[] = [
   { key: "l0", label: "L0 lognormal" },
   { key: "l1", label: "L1 market-implied" },
   { key: "l2", label: "L2 historical" },
+  { key: "l3", label: "L3 calibrated" },
+  { key: "l4", label: "L4 volatility ETP" },
 ];
+
+/** The reason L4 carries for an underlying it is not offered for. */
+export const NOT_VOLATILITY_ETP = "not_volatility_etp";
+
+/**
+ * The models the analysis did not offer here: L4, for an underlying not
+ * marked a volatility ETP. Until an analysis says otherwise, L4 is not
+ * offered.
+ */
+export function notOffered(view: AnalysisView | null): Set<DistributionKey> {
+  const l4 = view?.comparison.find((m) => m.key === "l4");
+  return new Set<DistributionKey>(
+    !l4 || l4.reason === NOT_VOLATILITY_ETP ? ["l4"] : [],
+  );
+}
 
 function dynamicsOf(
   kind: DynamicsRequest["kind"],
@@ -541,9 +558,14 @@ export function ModelControls({
     offsets.sort((a, b) => a.expiry.localeCompare(b.expiry));
     onModel({ ...model, dynamics: { kind: "manual", offsets } });
   };
-  // A model the analysis could not build is offered but disabled.
+  // A model the analysis could not build is offered but disabled. L4 is
+  // not offered at all unless the underlying is a volatility ETP.
   const unavailable = new Set(
     (view?.comparison ?? []).filter((m) => m.pop === null).map((m) => m.key),
+  );
+  const hidden = notOffered(view);
+  const offered = DISTRIBUTIONS.filter(
+    (m) => !hidden.has(m.key) || m.key === model.distribution,
   );
   return (
     <div className="model-controls">
@@ -559,7 +581,7 @@ export function ModelControls({
             })
           }
         >
-          {DISTRIBUTIONS.map((m) => (
+          {offered.map((m) => (
             <option key={m.key} value={m.key} disabled={unavailable.has(m.key)}>
               {m.label}
             </option>
