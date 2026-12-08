@@ -6,14 +6,20 @@
 //! - `cargo xtask goldens [--check]` regenerates, or checks, the files under `fixtures/`.
 //! - `cargo xtask bindings [--check]` regenerates, or checks, the TypeScript
 //!   bindings and IPC payload fixtures generated from the desktop shell.
+//! - `cargo xtask icons [--check]` makes, or checks, every icon file from the
+//!   one source image.
+//! - `cargo xtask package` builds this platform's installer. It is not part
+//!   of the gate.
 
 mod deps;
 mod goldens;
+mod icons;
+mod package;
 
 use std::path::PathBuf;
 use std::process::{Command, ExitCode, Stdio};
 
-const USAGE: &str = "usage: cargo xtask verify [--full] | unit <ID, e.g. M0-08> | check-deps | goldens [--check] | bindings [--check]";
+const USAGE: &str = "usage: cargo xtask verify [--full] | unit <ID, e.g. M0-08> | check-deps | goldens [--check] | bindings [--check] | icons [--check] | package";
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().skip(1).collect();
@@ -27,6 +33,9 @@ fn main() -> ExitCode {
         ["goldens", "--check"] => goldens::run(true),
         ["bindings"] => bindings(false),
         ["bindings", "--check"] => bindings(true),
+        ["icons"] => icons::run(false),
+        ["icons", "--check"] => icons::run(true),
+        ["package"] => package::run(),
         _ => Err(USAGE.to_string()),
     };
     match result {
@@ -452,6 +461,49 @@ test result: FAILED. 1 passed; 2 failed; 0 ignored; 0 measured; 0 filtered out; 
     fn m0_01_no_matching_tests_counts_as_zero() {
         let out = "test result: ok. 0 passed; 0 failed; 0 ignored; 0 measured; 9 filtered out; finished in 0.00s\n";
         assert_eq!(count_tests(out), TestCounts::default());
+    }
+
+    // M12-01 check 6
+    #[test]
+    fn m12_01_6_packaging_is_not_part_of_the_gate() {
+        // The gate's steps are the ones they were, in the same order.
+        let names: Vec<&str> = VERIFY_STEPS.iter().map(|s| s.name).collect();
+        assert_eq!(
+            names,
+            [
+                "format",
+                "clippy",
+                "test",
+                "check-deps",
+                "bindings",
+                "desktop-build",
+                "ui-typecheck",
+                "ui-test",
+            ]
+        );
+        // None of them builds a release, runs the bundler or makes icons:
+        // the only build is the debug one that was always there.
+        for step in VERIFY_STEPS {
+            match &step.action {
+                Action::Cargo(args) => {
+                    assert!(!args.contains(&"--release"), "{}", step.name);
+                    assert!(!args.contains(&"xtask"), "{}", step.name);
+                    if args.contains(&"build") {
+                        assert_eq!(*args, ["build", "-p", "vega-desktop"]);
+                    }
+                }
+                Action::Npm(script) => {
+                    assert!(matches!(*script, "typecheck" | "test"), "{script}");
+                }
+                Action::CheckDeps | Action::Bindings => {}
+            }
+        }
+        // And the installer is asked for by its own command only.
+        assert!(USAGE.contains("| package"));
+        assert_eq!(
+            package::build_args(package::installer_for("windows").unwrap())[3],
+            "build"
+        );
     }
 
     #[test]

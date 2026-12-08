@@ -14,6 +14,8 @@ Desktop options risk-profile and trading platform. Rust engine, Tauri 2 shell, R
 - `cargo xtask unit M0-08` — run only the checks of one plan unit.
 - `cargo xtask goldens` — regenerate the files under `fixtures/` from `tools/goldens/generate.py`. Never edit those files by hand; `goldens --check` (part of `verify --full`) fails if they drift.
 - `cargo xtask bindings` — regenerate `apps/desktop/ui/src/bindings.ts` and `fixtures/ipc/` from the desktop shell. Never edit them by hand; `bindings --check` (part of `verify`) fails if they drift.
+- `cargo xtask icons` — remake every icon file under `apps/desktop/src-tauri/icons/` from `source.png`. Never edit them by hand; the tests fail if they drift.
+- `cargo xtask package` — build this platform's installer (NSIS on Windows, `.dmg` on macOS) into `target/release/bundle/`. Not part of the gate.
 - UI: `npm run dev`, `npm test` and `npm run typecheck` in `apps/desktop/ui`; `npm run tauri dev` from `apps/desktop/ui` runs the desktop app.
 
 ## Rules
