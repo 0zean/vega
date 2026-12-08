@@ -138,6 +138,8 @@ fn m10_06_saving_keys_saves_them_connects_the_account_and_starts_the_trade_strea
             connected: false,
             next_environment: EnvironmentView::Paper,
             needs_keys: true,
+            fred_key: false,
+            rates: before.rates.clone(),
         }
     );
     assert_eq!(block(load_account(&shell)).unwrap().balances, None);

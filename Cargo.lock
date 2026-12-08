@@ -5224,6 +5224,7 @@ dependencies = [
  "vega-analytics",
  "vega-app",
  "vega-domain",
+ "vega-fred",
  "vega-quant",
  "vega-testkit",
 ]
@@ -5239,6 +5240,19 @@ dependencies = [
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vega-fred"
+version = "0.1.0"
+dependencies = [
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "url",
+ "vega-app",
+ "vega-domain",
 ]
 
 [[package]]

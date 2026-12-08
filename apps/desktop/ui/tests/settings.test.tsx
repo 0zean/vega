@@ -34,6 +34,8 @@ const NO_KEYS: SettingsView = {
   connected: false,
   nextEnvironment: "paper",
   needsKeys: true,
+  fredKey: false,
+  rates: { source: "builtIn", asOf: "2026-12-02", problem: null },
 };
 
 /** A shell in memory: the settings it holds, and everything asked of it. */
@@ -71,6 +73,8 @@ function fake(start: SettingsView, options: { accountFails?: string } = {}) {
         view = { ...view, nextEnvironment: environment };
         return view;
       },
+      saveFredKey: async () => view,
+      updateRates: async () => view,
     },
   };
   return { ipc, saved, chosen, accountCalls: () => accountCalls };
@@ -202,6 +206,7 @@ describe("settings drawer", () => {
 
   test("M10-06 3: a session on live shows Live and still asks before live trading is on", async () => {
     const shell = fake({
+      ...NO_KEYS,
       environment: "live",
       paperKeys: true,
       liveKeys: true,

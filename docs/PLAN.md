@@ -124,11 +124,15 @@ M7 to M11 were drafted on 2026-11-30 from the review of that date (see the chang
 - [x] M8-03 Time to expiry to the minute — 2026-12-02
 - [x] M8-04 Hedge strip on the market model — 2026-12-02
 - [x] M8-05 Refresh and re-analysis — 2026-12-02
+- [ ] M8-06 Quote stream to the screen
+- [x] M8-07 Rates from FRED — 2026-12-08
+- [ ] M8-08 Probe: FRED payloads
 
 **M9 — Strategy builder**
 - [x] M9-01 Symbol entry in the symbol bar — 2026-12-02
 - [x] M9-02 Templates on any chain — 2026-12-02
 - [x] M9-03 Editable legs — 2026-12-02
+- [ ] M9-04 Draggable strikes
 
 **M10 — Statistics, positions and settings in the app**
 - [x] M10-01 Path statistics in the analysis — 2026-12-02
@@ -138,6 +142,9 @@ M7 to M11 were drafted on 2026-11-30 from the review of that date (see the chang
 - [x] M10-05 Hedge controls — 2026-12-03
 - [x] M10-06 Settings: keys and environment — 2026-12-02
 - [x] M10-07 Probe: bars, corporate actions and asset payloads — 2026-12-06
+- [ ] M10-08 Target and stop lines
+- [ ] M10-09 Hedge plan
+- [ ] M10-10 Hedge plan on screen
 
 **M11 — Model fixes and history**
 - [x] M11-01 eSSVI calendar condition — 2026-12-03
@@ -149,6 +156,12 @@ M7 to M11 were drafted on 2026-11-30 from the review of that date (see the chang
 - [x] M11-07 Backtest exits and settlement — 2026-12-06
 - [x] M11-08 History view — 2026-12-06
 - [x] M11-09 L3 and L4 selectable — 2026-12-06
+
+**M12 — Release**
+- [ ] M12-01 Icon, bundling and installers
+- [ ] M12-02 Probe: install the unsigned builds
+
+M8-06 to M8-08, M9-04, M10-08 to M10-10 and M12 were drafted on 2026-12-07 from the deferred list and the account owner's request of that date for a hedge plan, and approved as written on 2026-12-08. They are independent of each other except where `Needs` says. Suggested order: M8-07, M10-08, M10-09, M10-10, M9-04, M8-06, M12-01; the probes when the account owner can run them.
 
 Parallel tracks: M9 needs only M7-01 and can be pulled ahead of M8. M10-05 waits for M11-03, which needs only M5-02 and can be pulled ahead. Inside M11, units 01 to 07 are independent of each other.
 
@@ -1255,6 +1268,41 @@ Build: while a live strategy is on screen its chain is reloaded every 30 seconds
 4. The symbol bar shows the chain's age; past 60 seconds it reads "stale".
 5. Balances reload after a fill.
 
+### M8-06 Quote stream to the screen
+`vega-desktop`, `vega-app`, `apps/desktop/ui` · Needs: M8-05
+
+Build: while a live strategy is on screen the shell opens M1-03's option quote stream, subscribes the legs on screen and then the strikes nearest the money, feeds M1-04's market state, and sends its coalesced snapshots to the screen as an event at about 10 Hz. The 30-second poll stays, for the rest of the chain and as the fallback. Tickets still fetch their own prices (M7-03).
+
+1. With a scripted stream, a quote for a leg on screen reaches the screen's event within one 100 ms window, and fifty ticks inside one window arrive as one snapshot.
+2. Subscriptions are the legs on screen first, then each expiry's strikes outward from the money, and never more than 1,000. Changing a leg or the symbol unsubscribes what is no longer wanted and subscribes what is.
+3. Through the shell, a poll older than a streamed quote does not overwrite it.
+4. Streamed snapshots re-run the analysis at most once a second, the strip after it; a reply for an older snapshot is dropped.
+5. When the stream drops, the symbol bar reads "polling", the poll carries on, and a reconnection resumes streaming with the same subscriptions. No dialog is raised.
+6. The symbol bar's age is the age of the newest quote on screen.
+7. An offline fixture opens no stream.
+
+### M8-07 Rates from FRED
+`vega-app`, `vega-fred` (new adapter crate), `vega-desktop`, `apps/desktop/ui` · Needs: M8-01, M10-06
+
+Build: a `RateSource` port and a FRED adapter that reads the latest daily Treasury constant-maturity yields: `DGS1MO`, `DGS3MO`, `DGS6MO`, `DGS1` and `DGS2`, for tenors of 30, 91, 182, 365 and 730 days. A yield y, quoted on a bond-equivalent basis, becomes the continuously compounded rate 2·ln(1 + y/2). The table is written beside `rates.json` as `rates.fred.json` with its date. The FRED key is entered in Settings and kept in the secret store with the others. Payloads in tests are hand-written from FRED's documented schema.
+
+1. A page of observations maps to dated values; a missing value (FRED's ".") is skipped, and each series gives its latest dated value.
+2. A yield of 4.00% becomes 2·ln(1.02) = 0.0396053 (±1e-9) at that series' tenor.
+3. A fetch that succeeds writes `rates.fred.json` with the latest observation date, and the assumptions tooltip reads "FRED" with that date.
+4. Precedence: your own `rates.json`, then `rates.fred.json`, then the built-in table marked `assumed`.
+5. A fetch that fails for any reason (no network, a refused key, a malformed page, a series with no value) keeps the table in use, writes nothing, and Settings says the rates were not updated and why.
+6. On a stopped clock: at start-up the table is fetched when it is more than a day old and a key is saved, and on request from Settings; at no other time.
+7. No IPC reply, log line or error text holds the FRED key, which travels in the request's query string: an error names the series, never the URL.
+8. Without a FRED key nothing is fetched and M8-01's behaviour is unchanged.
+
+### M8-08 Probe: FRED payloads
+Needs: M8-07
+
+Run by the account owner.
+
+1. Recorded observations for the five series confirm or correct M8-07's mapping.
+2. The change log records each series' latest observation date on the day and the table the app built from them.
+
 ---
 
 ## M9 — Strategy builder
@@ -1304,6 +1352,20 @@ Build: each leg chip takes strike up and down (the next listed strike), expiry e
 6. At the chain's highest strike, strike up is disabled.
 7. Each key above issues the same request as its button.
 8. A leg with bid 0 carries the liquidity flag.
+
+### M9-04 Draggable strikes
+`apps/desktop/ui` · Needs: M9-03
+
+Build: each leg has a handle on the chart's price axis at its strike. Dragging it moves the leg to the listed strike of its own expiry nearest the pointer, re-analysing as it moves, with the position as it was drawn as the grey ghost. Releasing keeps the change; Escape, or releasing off the chart, puts the leg back. The price axis does not rescale during a drag.
+
+1. F4 on screen shows a handle at 25 and one at 30, each labelled with its leg. Two legs at one strike show two handles, each of which can be grabbed.
+2. Dragging F4's short handle to a pointer at 26.4 issues `analyze` with the 26 strike. A strike that is not listed for that expiry is never named.
+3. While a handle is held the ghost of the position as it was is drawn (draw-call snapshot), and it goes on release.
+4. During a drag at most one `analyze` is in flight; a reply for an earlier strike than the one under the pointer is dropped.
+5. Releasing at a strike issues the same request as M9-03's strike buttons pressed to that strike.
+6. Escape during a drag, or release outside the chart, restores the legs and the curve with no request left pending.
+7. Dragging a leg onto another leg's contract nets them as M9-03's fourth check does.
+8. The UVXY fixture's preset can be dragged offline.
 
 ---
 
@@ -1385,6 +1447,48 @@ Run by the account owner.
 
 1. Recorded bars, corporate-action and asset payloads for UVXY confirm or correct M10-02's and M8-04's mappings.
 2. The change log records whether Alpaca's daily bars arrive split-adjusted by default.
+
+### M10-08 Target and stop lines
+`vega-app`, `vega-desktop`, `apps/desktop/ui` · Needs: M10-01
+
+Build: a profit target and a loss limit for the strategy on screen, each in dollars, set in the stats column or by dragging its line. The target starts at half the maximum profit where that is bounded; there is no loss limit until one is set. Both are horizontal lines on the chart, and the today curve takes the profit colour above the target and the loss colour below the limit. The target feeds P(target); the two together feed managed P50. A held position keeps its own in the journal, where they feed the `TargetReached` prompt and a new `StopReached`.
+
+1. F1 opens with the target line at half its maximum profit and no loss-limit line.
+2. With both set on F4, the today curve's colour changes exactly where it crosses each line, the crossing found by interpolation (draw-call snapshot).
+3. Setting the target issues `statistics` with it, and the panel shows P(target). F2, whose profit is unbounded, has no default and takes a dollar target.
+4. With a target and a limit, managed P50 on F1 reports P(target before the limit or the time exit) and the median days to target, equal to the seeded golden (4 SE).
+5. A target at or below zero, or a limit at or above zero, is refused in the field with the reason.
+6. Dragging a line sets the value to the dollar and issues the same request as typing it.
+7. A held position's target and limit are saved with it, survive a restart, and load with the position.
+8. Profit at or above the target raises `TargetReached`; loss at or beyond the limit raises `StopReached`; with neither set, neither is raised.
+
+### M10-09 Hedge plan
+`vega-analytics`, `vega-app`, `vega-desktop` · Needs: M10-05, M8-04
+
+Build: what to do, and at what price, if the market moves against a position entered now. From today's spot the plan walks down and up. On each side it finds the price at which adjusted delta reaches the edge of the no-trade band (M5-03), names the trade that brings it back to zero there, applies that trade, and goes on from the hedged position, for three steps a side. The trade is shares where it is a purchase or the stock can be borrowed; otherwise it is the best-ranked option candidate of M5-04 valued at that price. Each step gives its price, the move from spot, the delta there, the trade, the trade's cost, the delta after, and the position's profit or loss on arriving. The plan is drawn up for a proposed position as well as a held one, on the evaluation date and vol dynamics of the analysis on screen, with the band the tightness control sets.
+
+1. On F4 the first step down is at the strip's lower trigger price (±1e-6), and its trade is the whole number of shares nearest minus the adjusted delta there.
+2. After a share step is applied, adjusted delta at that price is within half a share of zero; after an option step it is inside the band.
+3. Steps on a side move strictly away from spot, and there are at most three. A side on which delta stays inside the band across the grid has none, and says so.
+4. With the stock hard to borrow no step sells shares short: it names the candidate M5-04 ranks first at that price, and a step that buys shares is still offered.
+5. A position with no gamma has no steps on either side.
+6. A share step costs shares × price × k with M5-03's k; an option step costs what M5-04 gives its candidate.
+7. Each step's profit or loss equals the analysis's today curve at that price (±$0.01), less the cost of the steps before it.
+8. A wider band puts every step no nearer to spot.
+9. The F4 plan equals its golden in `fixtures/ipc`; it runs off the UI thread, and a newer request supersedes an older one.
+
+### M10-10 Hedge plan on screen
+`apps/desktop/ui` · Needs: M10-09
+
+Build: the plan as a small table under the statistics, and as markers on the chart. A row reads, for example, "Falls to 21.10 (−9.9%) · sell 6 shares · costs $0.25 · P&L −$84". Each step also has a vertical marker on the chart at its price with a short label.
+
+1. F4 shows the golden plan: up to three rows under "If it falls" and three under "If it rises", nearest spot first.
+2. Each step within the chart's price range has a marker at its price with the trade as its label (draw-call snapshot); a step outside the range has a row and no marker.
+3. Pointing at a row highlights its marker, and pointing at a marker highlights its row.
+4. A side with no steps reads "No hedge needed in this range".
+5. Changing a leg, the tightness control, the evaluation date or the vol dynamics asks for a new plan, and a reply for an older request is dropped.
+6. For a held position whose spot is already past the first step, that row is marked "now" and the strip shows `HedgeDelta`.
+7. Choosing a row of a held position opens its trade as a ticket in the draft state, never the reviewed state. A proposed position's rows open nothing.
 
 ---
 
@@ -1496,11 +1600,35 @@ Agreed on 2026-11-30 as wanted but not yet written as units. Each needs a unit w
 | Item | What it is | Where it stands today | Likely home |
 |---|---|---|---|
 | Discrete dividends | Cash dividends on known ex-dates in the American tree and the implied forward, so a call's early exercise before an ex-date is priced | Carry is one continuous yield per expiry (M2-04), which is right for UVXY and approximate for dividend payers. Needs a dividend source: Alpaca's corporate actions give past dividends only | M11, after M11-02 |
-| Draggable strikes | Strikes dragged along the chart's price axis, recalculating as they move (DESIGN.md §2) | Not built. M9-03's leg edits are the same change by button and key | M9, after M9-03 |
-| Target and stop lines | The user's profit target and loss limit as horizontal lines; the today curve changes colour where it crosses them (DESIGN.md §2). They also feed the `TargetReached` prompt and managed P50's exit rules | Not built; M5-06's target prompt has no target to read | M10, after M10-01 |
-| Packaging and signing | Bundling switched on, an app icon (and a macOS `.icns`), Developer ID signing and notarisation, Windows code signing, an installer | Bundling is off in `tauri.conf.json`; M6-08 recorded an ad-hoc signed `.app` built with a one-off override. Needs the account owner's certificates, so part of it is a probe | A release milestone after M10-06 |
-| Quote stream | M1-03's option quote stream feeding M1-04's market state and coalesced snapshots to the screen at about 10 Hz, for the legs on screen and near-the-money strikes within the 1,000-subscription cap | The adapter and the coalescer are built and tested but have no caller; M8-05 polls every 30 seconds instead | M8, after M8-05 |
-| Rates from FRED | The rate table brought up to date from FRED's Treasury series with the key already in `.env`: fetched on a schedule or on request, converted to continuously compounded rates by tenor, written with its date, and shown as the table's source. A failed fetch keeps the last table and says so; the hand-kept `rates.json` stays as an override | M8-01 reads `rates.json` by hand and falls back to a built-in 4.00% placeholder, marked `assumed`; nothing fetches, and the FRED key is unused. Needs a port and adapter (the key is read only by the app, never into logs or fixtures), recorded payloads for the mapping tests, and a decision on which series map to which tenors. Asked for by the account owner on 2026-12-02 | M8, after M8-01 |
+| Code signing | Developer ID signing and notarisation on macOS, a code-signing certificate on Windows, both wired into the release build | M12-01 builds unsigned installers. The account owner has no certificates yet (2026-12-07), so Windows shows a SmartScreen warning and macOS needs the app opened by hand the first time | M12, after M12-02, as a probe |
+
+---
+
+## M12 — Release
+
+Ends with: an installer for Windows and a disk image for macOS, built by one command and by CI, unsigned.
+
+Drafted 2026-12-07. Signing waits on certificates and is on the deferred list.
+
+### M12-01 Icon, bundling and installers
+`vega-desktop`, `xtask`, CI · Needs: M10-06
+
+Build: one source image from which every icon size, the Windows `.ico` and the macOS `.icns` are made; bundling switched on; an NSIS installer on Windows and a `.dmg` on macOS; `cargo xtask package` to build them; a CI job that builds both and keeps them as artifacts. The app's data (journal, archive, settings, rate tables) stays in the operating system's app-data folder, outside the bundle.
+
+1. The bundle configuration is active and names an `.ico` and an `.icns`, both present and made from the source image.
+2. The installer's version is the workspace version.
+3. Nothing bundled is a `.env`, a recorded payload or a fixture: a test lists the bundle's resources.
+4. `cargo xtask package` produces the platform's installer, and the CI job uploads one from each of Windows and macOS.
+5. The app's data folder is the same before and after a reinstall, and no file in it is written by the installer.
+6. `verify` is unchanged in what it runs and how long it takes: packaging is not part of the gate.
+
+### M12-02 Probe: install the unsigned builds
+Needs: M12-01
+
+Run by the account owner.
+
+1. The Windows installer and the macOS disk image install, open on the Settings drawer with no keys, and after keys are entered load a live chain.
+2. The change log records the warnings each system showed, the installed size, and the oldest version of each system tried.
 
 ---
 
@@ -1626,3 +1754,6 @@ Agreed on 2026-11-30 as wanted but not yet written as units. Each needs a unit w
 | 2026-12-06 | M11-04 | Done. **Drift decided:** the underlying's own historical mean, shrunk. `FilteredHistory::shrunk_drift(neutral, days)` gives `ShrunkDrift { sample, neutral, t, weight, drift }`, all log returns per year: `sample` is the history's mean; `neutral` is (rate − carry) − ½ the annualised mean forecast variance over the horizon, the log drift of a price growing at the carry; t is their gap over the sample mean's standard error; the weight on the sample is t²/(t² + 4) (`DRIFT_HALF_T` = 2: half at two standard errors). An ordinary stock's mean is within noise of neutral and little of it is taken; a volatility ETP's decay is many standard errors away and most of it is. **Feedback.** `HistoricalModel::with_feedback(spot, drift, model, recent, days, innovations)` and `from_history(history, spot, neutral, days)`: each simulated day's variance is the HAR forecast from the path's own last 22 variances, and the day's squared shock becomes the newest of them, so a large draw raises the days after it. `Drift::{Price, Log}` per year. `HistoricalModel::new` (stated variances, no feedback) stays for tests and for the comparison in check 1. **Guarded HAR.** `Har::fit_guarded`: least squares with no slope below zero (the best of the eight subsets), slopes scaled to sum to at most `MAX_PERSISTENCE` 0.98, the intercept set by the sample's mean variance where they were scaled or it was not positive, then refitted three times with each day weighted by one over its fitted variance. The reweighting was added because check 2 failed without it: on 20,000 days of the generator's own data unweighted least squares gave 0.31/0.35/0.14 and an intercept 62% high against the process's 0.35/0.30/0.25, and L2's 1-day variance was 53 SE from the generator's; reweighted it gives 0.345/0.290/0.262 and an intercept 3% low. `Har::persistence`, `Har::long_run`. `Har::fit` is unchanged and still serves M3-05's forecasts. **Range.** `FilteredHistory::from_bars` fits to overnight² + (ln H/L)²/(4 ln 2) per day, scaled so the proxies sum to the squared returns'; bars with only a close reduce exactly to squared returns. **Too short.** Fewer than `MIN_RETURNS` 250 returns is `HistoricalError::HistoryTooShort`, reason code `history_too_short` (`vega_app::analysis::HISTORY_TOO_SHORT`), with its own refusal message when L2 is chosen. **Checks**, in `crates/vega-analytics/tests/m11_04_l2_feedback.rs` (8): 1 `m11_04_feedback_gives_the_generators_kurtosis_and_fixed_variances_too_little` (21-day excess kurtosis 31.8 ± 6.8 against the generator's 49.1 ± 9.2, −1.5 SE; fixed variances 0.10, −5.3 SE; 200,000 paths, standard errors from fifty batches). 2 `m11_04_the_h_day_variance_matches_the_generators` at 1, 5, 21 and 63 days (−3.7, −2.7, −2.8, −3.0 SE). 3 `m11_04_one_return_of_forty_percent_leaves_every_variance_positive` over twenty seeded histories, with the plain fit shown to fail on some. 4 `m11_04_with_a_drift_d_the_mean_log_return_is_d_times_t`. 5 `m3_06_seeded_terminal_quantiles_equal_the_golden_bitwise`. 6 `m11_04_fewer_than_250_returns_is_too_short_and_not_a_fit`. Also `m11_04_the_guarded_fit_recovers_the_process_better_than_plain_least_squares`, `m11_04_the_drift_is_the_historys_own_mean_shrunk_by_how_sure_it_is` and `m11_04_bars_are_filtered_on_a_range_based_variance`. `verify --full` passed, Vitest 195. **Why the `m3_06` golden changed.** The golden was ten days of bootstrapped shocks on ten stated variances. L2 no longer simulates that way: the variances come from the path. `tools/goldens/generate.py`'s `fhs_bootstrap` now carries the HAR coefficients (`model`), the 22 starting variances (`recent`), `days` and a log drift, and replays the feedback walk independently in Python; `variances` is gone. **Fixtures moved.** `fixtures/goldens/anchors.json` (m3_06) and `fixtures/ipc/f1_analysis.bin`, `f2_analysis.bin`, `f4_analysis.bin`, `f4_l2_analysis.bin` (L2's figures), by `cargo xtask goldens` and `bindings`; `bindings.ts` for a doc comment. **Older tests changed.** `m3_06` check 1 builds the feedback model, and its ten-return case expects `HistoryTooShort`. `m10_02` (app and shell): ten days of bars are `history_too_short`, not `history_unusable`, and bars out of order now stand for unusable in the analysis; the shell's history too short to score is 255 bars, not 130, which no longer filter. `m11_06` check 4's history with origins L2 cannot fit was a spiky one, which the guarded fit now fits everywhere; it is now a listing that does not move for its first 340 days. `vega_testkit::bars::as_traded` searched seeds for a series the filter accepts whenever asked for 100 days or more, which never ends for 100 to 250 days now; it searches only above `MIN_RETURNS`. **Limits.** Nothing on screen states the drift L2 used or its weight, and L2's expected value now carries a view on the mean; M11-09 is where that can be shown. The scoreboard refits L2 at every origin with the same drift rule, so its scores are of the new model. Check 2 passes at −3.7 SE at one day: what is left is the fit's error on a finite history, not the simulation, which with the process's own coefficients is within 1 SE at every horizon. The generator's 21-day kurtosis is very fat-tailed and its estimate noisy (± 9), so check 1's match is a loose one; the fixed-variance failure is not. Under a year of bars now gives no L2 at all, where 30 days used to. |
 | 2026-12-06 | M11-09 | Done. **Engine.** `Distribution` gains `L3` and `L4` (`ALL` has five; `implied_based` is L1 and L3). `AnalysisRequest.etp: Stat<Arc<EtpFit>>` carries L4's fit. **L3** in an analysis is M6-05's pieces put together: L1 with its variance rescaled by (forecast realised vol / the analysis vol)² about the forward (`Rescaled`; the forecast is the history's HAR forecast variances over the horizon, annualised), pooled with L2 at `L3_IMPLIED_WEIGHT` 0.5 (`Pool`). It needs L1 and L2 and gives the first of their reasons (`no_surface`, then L2's). The beta calibration is not used: there is no archive of past PITs to fit it to. **L4** is M6-06's model as `vega_app::history::etp_fit(symbol, history)` fits it to the adjusted closes, started at the chain's spot and stepped a trading day at a time over 10,000 paths (`L4_PATHS`, `L4_SEED`); its distribution is the paths' terminal prices (`EtpModel::distribution`). **Marked a volatility ETP** is a list, `VOLATILITY_ETPS`: UVXY, UVIX, VXX, VIXY, VIXM, VXZ (`is_volatility_etp`); for any other symbol `etp_fit` is unavailable as `not_volatility_etp`, L4 has that reason in the comparison and choosing it is refused. Path statistics under L3 or L4 weight the GBM paths to that level's terminal distribution, as under L1 and L2. **Analytics, outside the unit's crates:** `vega_analytics::empirical::Empirical`, the distribution of simulated terminal prices, taken out of `Historical` (which now holds one; `m3_06`'s golden is bit for bit the same) so L4 has it too; `impl TerminalDistribution for &T`, so a distribution can be rescaled or pooled without being moved. **Shell.** `DistributionKey` `l3`, `l4`, labelled "L3 calibrated" and "L4 volatility ETP". `LiveHistory::of(underlying, day, prices)` fits L4 once per underlying per day (`etp()`); a fixture's is `history::synthetic_etp`. **Scoreboard.** L3 at each origin is the implied lognormal at that origin's forecast vol (what rescaling a lognormal gives) pooled with that origin's L2, scored from February 2024 as L1 is; L4, for a marked underlying, is refitted on the closes up to each origin and simulated. L2 is fitted once per origin for its own row and L3's. A fixture's board has L0 to L3, and L4 for UVXY; a live board has L0 and L2, and L4 for a marked underlying, and no L3, there being no past surfaces. **Default.** `history::gate(rows)` is M11-06's `Gate::default()` between L0's record and L3's, `default_distribution(rows)` L3 where it passes and else L0. `ScoreboardView.gate` (`GateView { l3IsDefault, origins, minOrigins, statistic, critical }`) and `AnalysisView.defaultDistribution` carry it. The analysis is not changed by it: the screen applies it. **Screen.** The distribution control lists L3 and L4, L4 only where the analysis offers it; a model that could not be built is disabled. "POP by model" lists every offered model, and under it why each dash is one (`comparisonReasons`). An underlying whose model was not picked by hand moves to `defaultDistribution` when its analysis arrives; another underlying starts again from L0 and then its own default; a model picked by hand stays. Under the scoreboard a line says which is the default and on what statistic (`gateText`). **Checks.** 1: `m11_09_the_comparison_lists_l3_and_l4_each_with_a_value_or_a_reason`, `m11_09_path_statistics_are_weighted_to_l3_and_to_l4`, screen `M11-09 1`. 2: `m11_09_l4_is_built_only_for_an_underlying_marked_a_volatility_etp`, `m11_09_a_fixture_analysis_lists_five_models_and_l4_only_for_the_volatility_etp`, `m11_09_a_live_volatility_etp_has_l4_from_its_own_closes`, screen `M11-09 2`. 3: `m11_09_l3_is_the_default_only_when_the_gate_says_so_and_l0_otherwise` (a table: better at every one of 12 origins is L3; the same over 11, better on average by one lucky origin, and worse are L0; no L3 row is L0), `m11_09_each_fixtures_analysis_carries_the_default_its_board_earned`, screen `M11-09 3` (2). 4: `m11_09_l3_and_l4_are_on_the_board_on_the_origins_every_row_shares` (each row's CRPS recomputed over the 34 origins all five have), screen `M11-09 4`. In `crates/vega-app/tests/m11_09_models.rs` (3), `apps/desktop/src-tauri/tests/m11_09_models.rs` (5) and `apps/desktop/ui/tests/models.test.tsx` (5). `verify --full` passed, Vitest 200. **Found.** On both fixtures L3 ranks first on CRPS over its 34 origins and the gate still says L0: the statistics are 0.95 (TEST) and 1.08 (UVXY) against 1.645. So no underlying has L3 as its default today, and the passing side of check 3 is shown on a table of records and on a doctored view in the screen's tests, not on a fixture. **Fixtures moved.** `fixtures/ipc/f1_analysis.bin`, `f2_analysis.bin`, `f4_analysis.bin`, `f4_l2_analysis.bin`, `live_analysis.bin`, `live_f4_analysis.bin` (two more comparison rows, the default, the gate, the boards' new rows) and `bindings.ts`, by `cargo xtask bindings`. **Older tests changed.** `m10_02`'s live board now has an L4 row (UVXY is marked); `m11_06`'s board has five rows, so its rank assertion is the general rule and its row count 5; the screen's `M3-13 2` and `4` expect five models and "scored from 2024" on L3 as on L1. Every `AnalysisRequest` literal has the new `etp` field. **Limits.** A live underlying never has an L3 row, so the gate can never make L3 its default: that needs past surfaces, which the archive will have to supply. L4's decay is the one fitted to the closes; M11-05's slope-conditioned drift is not used, since it needs two more underlyings' bars that nothing fetches yet. L3's weights are fixed at a half each. Marking is a list in code, not a setting. On the fixtures L4 is fitted to a synthetic HAR history with no decay or jumps in it, so its row there says little about L4. The Python bindings still take L0 to L2 only. The default is applied by the screen after the first analysis, so an underlying that has earned L3 is analysed twice on arrival. Not run in the app. |
 | 2026-12-06 | M10-07 | Done; probe run by the account owner on 2026-12-06 against the paper account (`cargo run -p vega-alpaca --example record_history -- UVXY --stock-feed iex`). **Finding: Alpaca's daily bars are not split-adjusted by default.** UVXY's bars for 2024 asked for with `adjustment=raw` and with no `adjustment` parameter came back as the same text, byte for byte; on all 69 days before the reverse split the unasked close is the raw close. The default is `raw`. M10-02 still asks for `raw` by name, so nothing rests on the default. **Mappings confirmed, none corrected.** Bars: 252 for 2024's 252 trading days in one page, each stamped midnight New York as UTC (05:00Z in winter, 04:00Z in summer), which `daily_bars_page` reads as that day; members `t o h l c v n vw`, numbers not strings. Corporate actions: one reverse split, `ex_date` 2024-04-11, `old_rate` 5, `new_rate` 1 (the hand-made fixture's 1-for-10 was illustrative; the real one is 1-for-5), with `old_cusip`, `new_cusip`, `process_date`, `record_date`, `payable_date` and `id` beside them. As traded the close goes 6.90 to 33.36 on the ex-date (4.83 times) and on no other day, so the ex-date is the first day on the new basis, as M10-02 assumed; through `price_history` the adjusted series has an ordinary return there. Asset: `shortable` and `easy_to_borrow` are booleans, both false on the day (the record also has `borrow_status: hard_to_borrow`, which M8-04 does not read), so UVXY was not borrowable. **Probe.** `vega_alpaca::history_probe` (`fetch`, `files`, `compare`, `summary`) and the example `record_history`; every call is a `GET`. `RestClient::daily_bars_unasked` is `daily_bars` without the `adjustment` parameter, for the probe alone. Files are `fixtures/alpaca/recorded/history_UVXY_*`; a body holding either key or anything the M1-10 scan flags is not saved, and a CUSIP made only of digits would be replaced with `CUSIP` (neither happened). **Tests.** `m10_07_history_probe.rs` (9, made-up payloads, no network) and `m10_07_recorded_history.rs` (6, the recorded files). **Limits.** The bars are from the IEX feed, not SIP: volumes and the day's range are IEX's own trades, so they are a check on shape and on the split, not consolidated prices. One symbol, one year, one split; forward splits and other action types were not recorded. |
+| 2026-12-07 | Plan | Drafted, awaiting approval: M8-06 (quote stream to the screen), M8-07 and M8-08 (rates from FRED and its probe), M9-04 (draggable strikes), M10-08 (target and stop lines), M10-09 and M10-10 (hedge plan and its screen) and M12 (release: icon, bundling and unsigned installers, with an install probe). The first five come off the deferred list of 2026-11-30. The hedge plan is new, asked for by the account owner on 2026-12-07: when and what to hedge if the market moves against a position entered now. Decided with the account owner that day: the plan is shown both as a table beside the chart and as markers on it; it looks three steps ahead on each side; a step trades shares where that is a purchase or the stock can be borrowed and otherwise the best-ranked option candidate; packaging is unsigned first, and code signing goes on the deferred list until there are certificates. Working defaults, open to change before the unit is built: FRED's `DGS1MO`, `DGS3MO`, `DGS6MO`, `DGS1`, `DGS2` at 30, 91, 182, 365 and 730 days, bond-equivalent yields converted as 2·ln(1 + y/2); a step hedges back to zero delta, not to the band's edge; the target starts at half the maximum profit and there is no loss limit until set; streamed quotes re-run the analysis at most once a second. |
+| 2026-12-08 | M8-07 | Done. The units drafted on 2026-12-07 were approved as written on 2026-12-08. **Port and conversion.** `vega_app::rates`: the `RateSource` port (`latest_yields`), `TreasuryYield`, `continuous_rate` (2·ln(1 + y/200) for a yield in percent), `table` (the latest observation date of any series is the table's date) and `FredKey`, which prints as `***`, cannot be serialised and lives in the secret store under `fred.api_key`. **Adapter.** New crate `vega-fred`, given its place in `xtask`'s dependency table beside `vega-alpaca`: `Fred<F: Fetch>` asks `fred/series/observations` for each series' ten newest observations (`sort_order=desc`, `limit=10`), one request after another, and takes the latest that has a value. A refusal, a page that is not one, a date or value that does not parse, a series with no value in ten observations and a request with no reply are all errors naming the series; the first ends the fetch. The key travels in the query string, so `ReqwestFetch` drops the URL from reqwest's errors and the adapter strikes the request's URL and the key out of anything it quotes. **Shell.** `rates.fred.json` is written beside `rates.json`, whole or not at all, with `as_of`, `fetched_at` and the five rates; a table that would not read back (a rate outside −5% to 25%) is not written. `RateTable::load` reads your `rates.json`, else `rates.fred.json`, else the built-in table; a `rates.json` that cannot be used gives way to FRED's, and is the reason given when FRED's is missing too. The shell's table is now replaceable (`replace_rates`, which drops the market models built on the old one); `rates()` hands out an `Arc`. `rates::startup` fetches when a key is saved and `fetched_at` is missing or more than a day before the clock; `settings::save_fred_key` saves and fetches at once, `settings::update_rates` fetches on request; nothing else fetches. **Decision: the day is counted from the fetch, not the observation**, or every start after a weekend would fetch again. How the last attempt went is kept by the shell and shown in Settings as "The rates were not updated: …". **IPC.** Commands `save_fred_key` and `update_rates`; `SettingsView` gains `fredKey` and `rates` (source, date, problem), `RatesView` gains `source` (`yours`, `fred`, `builtIn`), and the tooltip reads "FRED of 2026-12-04" where it read "table of". `SaveFredKeyRequest` cannot be serialised. **Tests.** `m8_07_rates.rs` (4, `vega-app`), `m8_07_fred.rs` (6, hand-written pages, a server in memory), `m8_07_fred_rates.rs` (10, a temporary config folder and stopped clocks), `rates.test.tsx` (6). **Limits.** The pages are written from FRED's documented schema; M8-08 checks them against real ones. Debug builds do not read a FRED key from `.env`: it is entered in Settings. There is no button to remove a saved key. A fetch replaces the table mid-session, so figures computed before and after it can rest on different rates until each is next refreshed. |
+| 2026-12-08 | M8-07 | Fixed on first use by the account owner: every fetch came back "FRED refused the request for DGS1MO (status 403)". The gateway in front of FRED answers 403 "Access Denied" to a User-Agent that starts `vega/` in any case, before FRED sees the request (reproduced with a made-up key: `vega/0.1.0` and `Vega/0.1.0` are refused; `vega-desktop/0.1.0`, `vega`, `curl/8.0` and no name get FRED's own 400). `vega-fred` now calls itself `vega-desktop/<version>` (`USER_AGENT`), and a refusal whose body is not FRED's JSON says the request was stopped before it reached FRED. One more test in `m8_07_fred.rs` (7). The account owner then fetched the rates with their own key and it worked. |

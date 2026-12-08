@@ -278,6 +278,43 @@ fn choose_environment(
     settings::choose_environment(&shell, &keychain(), environment)
 }
 
+/// FRED, asked with `key`.
+fn fred(
+    key: &vega_app::rates::FredKey,
+) -> Result<vega_fred::Fred<vega_fred::ReqwestFetch>, String> {
+    vega_fred::ReqwestFetch::new(REQUEST_TIMEOUT)
+        .map(|fetch| vega_fred::Fred::new(fetch, key.clone()))
+        .map_err(|e| format!("the HTTP client could not start: {e}"))
+}
+
+/// Where `rates.json` and the table from FRED are kept.
+fn rates_dir(app: &tauri::AppHandle) -> Result<std::path::PathBuf, IpcError> {
+    app.path().app_config_dir().map_err(|e| IpcError::Data {
+        message: format!("The config folder is unknown: {e}"),
+    })
+}
+
+/// Saves a FRED key and fetches the rates with it at once.
+#[tauri::command]
+async fn save_fred_key(
+    app: tauri::AppHandle,
+    shell: tauri::State<'_, AppShell>,
+    request: dto::SaveFredKeyRequest,
+) -> Result<dto::SettingsView, IpcError> {
+    let dir = rates_dir(&app)?;
+    settings::save_fred_key(&shell, &keychain(), &dir, fred, &request).await
+}
+
+/// Fetches the rates from FRED now.
+#[tauri::command]
+async fn update_rates(
+    app: tauri::AppHandle,
+    shell: tauri::State<'_, AppShell>,
+) -> Result<dto::SettingsView, IpcError> {
+    let dir = rates_dir(&app)?;
+    settings::update_rates(&shell, &keychain(), &dir, fred).await
+}
+
 /// The account for `environment` on `keys`.
 fn connect(environment: Environment, keys: Credentials) -> Result<Account, String> {
     ReqwestTransport::new(REQUEST_TIMEOUT)
@@ -486,6 +523,25 @@ fn load_rates(app: &tauri::AppHandle) {
     };
     // Only the first table is kept, and this is the first.
     let _ = app.state::<AppShell>().attach_rates(table);
+    // With a FRED key saved, a table from FRED more than a day old is
+    // fetched again: once, now, and otherwise only when Settings asks.
+    let Ok(dir) = app.path().app_config_dir() else {
+        return;
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let shell = app.state::<AppShell>();
+        match rates::startup(&shell, &keychain(), &dir, fred).await {
+            rates::Startup::Updated => {
+                eprintln!(
+                    "vega: rates updated from FRED, as of {}",
+                    shell.rates().as_of
+                );
+            }
+            rates::Startup::Failed(why) => eprintln!("vega: the rates were not updated: {why}"),
+            rates::Startup::NoKey | rates::Startup::Fresh => {}
+        }
+    });
 }
 
 /// Starts the app on the environment chosen in Settings: paper, unless
@@ -539,7 +595,9 @@ pub fn run() {
             group_lots,
             settings,
             save_keys,
-            choose_environment
+            choose_environment,
+            save_fred_key,
+            update_rates
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

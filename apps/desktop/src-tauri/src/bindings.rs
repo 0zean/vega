@@ -11,10 +11,10 @@ use crate::dto::{
     LegRequest, LegView, ListedExpiryView, LotView, MaxLossView, ModelPopView, ModelRequest,
     NonstandardView, OffsetRequest, OpenOrderView, OpenOrdersView, OrderStatusView,
     PercentilesView, PlanOrderView, PlanView, PositionLegView, PositionTicket, PositionView,
-    PositionsView, PresetView, QuoteCellView, RatesView, ResolvedView, ReviewedView, RightView,
-    SaveKeysRequest, ScoreRowView, ScoreboardView, SettingsView, StrikeRowView, SubmittedView,
-    TemplateLegView, TemplateView, TenorRateView, TicketLegView, TicketRequest, TicketView,
-    TradeRequest,
+    PositionsView, PresetView, QuoteCellView, RateSourceView, RatesStatusView, RatesView,
+    ResolvedView, ReviewedView, RightView, SaveFredKeyRequest, SaveKeysRequest, ScoreRowView,
+    ScoreboardView, SettingsView, StrikeRowView, SubmittedView, TemplateLegView, TemplateView,
+    TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 use crate::dto::{
     EstimateView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView, WeightedView,
@@ -142,6 +142,7 @@ pub fn render() -> String {
     declare::<ExtremeView>(&cfg, &mut out);
     declare::<ExpiryMarketView>(&cfg, &mut out);
     declare::<TenorRateView>(&cfg, &mut out);
+    declare::<RateSourceView>(&cfg, &mut out);
     declare::<RatesView>(&cfg, &mut out);
     declare::<AssumptionsView>(&cfg, &mut out);
     declare::<GreeksView>(&cfg, &mut out);
@@ -184,6 +185,8 @@ pub fn render() -> String {
     declare::<LotView>(&cfg, &mut out);
     declare::<PositionsView>(&cfg, &mut out);
     declare::<SaveKeysRequest>(&cfg, &mut out);
+    declare::<SaveFredKeyRequest>(&cfg, &mut out);
+    declare::<RatesStatusView>(&cfg, &mut out);
     declare::<SettingsView>(&cfg, &mut out);
     declare::<HedgeRequest>(&cfg, &mut out);
     declare::<CandidateView>(&cfg, &mut out);
@@ -266,6 +269,8 @@ pub fn render() -> String {
     out.push_str("  settings: \"settings\",\n");
     out.push_str("  saveKeys: \"save_keys\",\n");
     out.push_str("  chooseEnvironment: \"choose_environment\",\n");
+    out.push_str("  saveFredKey: \"save_fred_key\",\n");
+    out.push_str("  updateRates: \"update_rates\",\n");
     out.push_str("} as const;\n");
     out
 }

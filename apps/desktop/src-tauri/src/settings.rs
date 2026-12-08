@@ -19,12 +19,17 @@
 //! Paper and live each keep their own journal file, so one's positions are
 //! never shown or traded against in the other.
 
-use vega_app::ports::SecretStore;
+use std::path::Path;
+
+use vega_app::ports::{Clock, SecretStore};
+use vega_app::rates::{FredKey, RateSource};
 use vega_app::secrets::Credentials;
 use vega_domain::Environment;
 
 use crate::commands::Shell;
-use crate::dto::{EnvironmentView, IpcError, SaveKeysRequest, SettingsView};
+use crate::dto::{
+    EnvironmentView, IpcError, RatesStatusView, SaveFredKeyRequest, SaveKeysRequest, SettingsView,
+};
 
 /// Where the environment chosen for the next start is kept in the store.
 pub const ENVIRONMENT_KEY: &str = "settings.environment";
@@ -98,7 +103,77 @@ pub fn settings<K, A>(
         connected: shell.account().is_some(),
         next_environment: next.into(),
         needs_keys: shell.account().is_none(),
+        fred_key: FredKey::load(store)
+            .map_err(|e| store_failed("The saved FRED key could not be read", &e))?
+            .is_some(),
+        rates: rates_status(shell),
     })
+}
+
+/// The rate table in use, and how the last update from FRED went.
+fn rates_status<K, A>(shell: &Shell<K, A>) -> RatesStatusView {
+    let table = shell.rates();
+    RatesStatusView {
+        source: (&table.source).into(),
+        as_of: table.as_of.to_string(),
+        problem: shell
+            .rates_problem()
+            .map(|why| format!("The rates were not updated: {why}")),
+    }
+}
+
+/// Saves the FRED key in `request` and fetches the rates with it there and
+/// then. A fetch that fails leaves the key saved and the table in use as
+/// it was: the reply says the rates were not updated, and why.
+pub async fn save_fred_key<K: Clock, A, S: RateSource>(
+    shell: &Shell<K, A>,
+    store: &impl SecretStore,
+    dir: &Path,
+    connect: impl FnOnce(&FredKey) -> Result<S, String>,
+    request: &SaveFredKeyRequest,
+) -> Result<SettingsView, IpcError> {
+    let key = request.key.trim();
+    if key.is_empty() {
+        return Err(IpcError::Invalid {
+            message: "Enter the FRED API key.".into(),
+        });
+    }
+    let key = FredKey::new(key);
+    key.save(store)
+        .map_err(|e| store_failed("The FRED key could not be saved", &e))?;
+    fetch_rates(shell, dir, connect, &key).await;
+    settings(shell, store)
+}
+
+/// Fetches the rates from FRED now, on the saved key.
+pub async fn update_rates<K: Clock, A, S: RateSource>(
+    shell: &Shell<K, A>,
+    store: &impl SecretStore,
+    dir: &Path,
+    connect: impl FnOnce(&FredKey) -> Result<S, String>,
+) -> Result<SettingsView, IpcError> {
+    let key = FredKey::load(store)
+        .map_err(|e| store_failed("The saved FRED key could not be read", &e))?
+        .ok_or_else(|| IpcError::Invalid {
+            message: "Save a FRED API key to update the rates.".into(),
+        })?;
+    fetch_rates(shell, dir, connect, &key).await;
+    settings(shell, store)
+}
+
+/// One fetch. How it went is kept by the shell, for [`rates_status`].
+async fn fetch_rates<K: Clock, A, S: RateSource>(
+    shell: &Shell<K, A>,
+    dir: &Path,
+    connect: impl FnOnce(&FredKey) -> Result<S, String>,
+    key: &FredKey,
+) {
+    match connect(key) {
+        Ok(source) => {
+            let _ = crate::rates::update(shell, dir, &source).await;
+        }
+        Err(why) => shell.note_rates_problem(Some(why)),
+    }
 }
 
 /// Saves the pair in `request`, and connects the account with it when it

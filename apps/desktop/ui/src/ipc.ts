@@ -22,6 +22,7 @@ import {
   type PositionsView,
   type ResolvedView,
   type ReviewedView,
+  type SaveFredKeyRequest,
   type SaveKeysRequest,
   type SettingsView,
   type EnvironmentView,
@@ -78,6 +79,10 @@ export interface SettingsIpc {
   saveKeys(request: SaveKeysRequest): Promise<SettingsView>;
   /** Chooses the environment the next session starts on. */
   chooseEnvironment(environment: EnvironmentView): Promise<SettingsView>;
+  /** Saves the FRED key and fetches the rates with it at once. */
+  saveFredKey(request: SaveFredKeyRequest): Promise<SettingsView>;
+  /** Fetches the rates from FRED now, on the saved key. */
+  updateRates(): Promise<SettingsView>;
 }
 
 /** The order commands. Submit takes only the id a review returned. */
@@ -148,6 +153,8 @@ export const tauriIpc: Ipc = {
     saveKeys: (request) => invoke<SettingsView>(COMMANDS.saveKeys, { request }),
     chooseEnvironment: (environment) =>
       invoke<SettingsView>(COMMANDS.chooseEnvironment, { environment }),
+    saveFredKey: (request) => invoke<SettingsView>(COMMANDS.saveFredKey, { request }),
+    updateRates: () => invoke<SettingsView>(COMMANDS.updateRates),
   },
   trading: {
     ticket: (request) => invoke<TicketView>(COMMANDS.ticket, { request }),

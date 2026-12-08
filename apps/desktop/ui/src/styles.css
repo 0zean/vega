@@ -1150,6 +1150,10 @@ table.scoreboard .scored-from {
   justify-self: start;
 }
 
+.settings .rates p {
+  margin: 0;
+}
+
 .settings .environment {
   border: 1px solid var(--line);
   border-radius: 6px;

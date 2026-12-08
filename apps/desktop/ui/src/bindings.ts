@@ -179,6 +179,11 @@ days: number,
 rate: number, };
 
 /**
+ * Where a rate table came from.
+ */
+export type RateSourceView = "yours" | "fred" | "builtIn";
+
+/**
  * The risk-free rates a live analysis used, and how far to trust them.
  */
 export type RatesView = { 
@@ -196,9 +201,14 @@ tenors: Array<TenorRateView>,
  */
 flags: Array<string>, 
 /**
- * Why the built-in table is in use; null when the rates are yours.
+ * Why the built-in table is in use; null when the rates are yours or
+ * FRED's.
  */
-whyAssumed: string | null, };
+whyAssumed: string | null, 
+/**
+ * Whose table it is.
+ */
+source: RateSourceView, };
 
 /**
  * The model choices behind every number.
@@ -931,7 +941,32 @@ export type PositionsView = { positions: Array<PositionView>, ungrouped: Array<L
 export type SaveKeysRequest = { environment: EnvironmentView, keyId: string, secretKey: string, };
 
 /**
- * What the Settings drawer shows. Of a key it says only whether a pair is
+ * A FRED API key to save, as typed in Settings. Like [`SaveKeysRequest`]
+ * it comes in and never goes out (plan unit M8-07, check 7):
+ *
+ * ```compile_fail
+ * fn serialisable<T: serde::Serialize>() {}
+ * serialisable::<vega_desktop::dto::SaveFredKeyRequest>();
+ * ```
+ */
+export type SaveFredKeyRequest = { key: string, };
+
+/**
+ * The rate table in use, as Settings shows it.
+ */
+export type RatesStatusView = { source: RateSourceView, 
+/**
+ * `YYYY-MM-DD`: the day the table's rates are for.
+ */
+asOf: string, 
+/**
+ * The last attempt to update the rates from FRED failed: that they
+ * were not updated, and why. Null when it worked or none was made.
+ */
+problem: string | null, };
+
+/**
+ * What the Settings drawer shows. Of a key it says only whether one is
  * saved.
  */
 export type SettingsView = { 
@@ -955,7 +990,15 @@ nextEnvironment: EnvironmentView,
 /**
  * No account is connected: the app opens on this drawer.
  */
-needsKeys: boolean, };
+needsKeys: boolean, 
+/**
+ * A FRED API key is saved in the keychain.
+ */
+fredKey: boolean, 
+/**
+ * The risk-free rates in use.
+ */
+rates: RatesStatusView, };
 
 /**
  * Asks for the hedge strip and explorer for `source`'s strategy.
@@ -1479,4 +1522,6 @@ export const COMMANDS = {
   settings: "settings",
   saveKeys: "save_keys",
   chooseEnvironment: "choose_environment",
+  saveFredKey: "save_fred_key",
+  updateRates: "update_rates",
 } as const;

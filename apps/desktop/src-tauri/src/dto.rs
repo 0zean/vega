@@ -483,8 +483,33 @@ pub struct RatesView {
     /// `assumed` when the built-in table stands in for yours, and
     /// `stale_rates` when the table is more than 90 days old.
     pub flags: Vec<String>,
-    /// Why the built-in table is in use; null when the rates are yours.
+    /// Why the built-in table is in use; null when the rates are yours or
+    /// FRED's.
     pub why_assumed: Option<String>,
+    /// Whose table it is.
+    pub source: RateSourceView,
+}
+
+/// Where a rate table came from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub enum RateSourceView {
+    /// Your own `rates.json`.
+    Yours,
+    /// Treasury yields as last read from FRED.
+    Fred,
+    /// The table built into the app.
+    BuiltIn,
+}
+
+impl From<&crate::rates::Source> for RateSourceView {
+    fn from(source: &crate::rates::Source) -> Self {
+        match source {
+            crate::rates::Source::File => Self::Yours,
+            crate::rates::Source::Fred => Self::Fred,
+            crate::rates::Source::BuiltIn { .. } => Self::BuiltIn,
+        }
+    }
 }
 
 impl RatesView {
@@ -510,9 +535,10 @@ impl RatesView {
                 .collect(),
             flags: table.flags(now),
             why_assumed: match &table.source {
-                crate::rates::Source::File => None,
+                crate::rates::Source::File | crate::rates::Source::Fred => None,
                 crate::rates::Source::BuiltIn { why } => Some(why.clone()),
             },
+            source: (&table.source).into(),
         }
     }
 }
@@ -950,7 +976,38 @@ impl std::fmt::Debug for SaveKeysRequest {
     }
 }
 
-/// What the Settings drawer shows. Of a key it says only whether a pair is
+/// A FRED API key to save, as typed in Settings. Like [`SaveKeysRequest`]
+/// it comes in and never goes out (plan unit M8-07, check 7):
+///
+/// ```compile_fail
+/// fn serialisable<T: serde::Serialize>() {}
+/// serialisable::<vega_desktop::dto::SaveFredKeyRequest>();
+/// ```
+#[derive(Clone, PartialEq, Eq, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveFredKeyRequest {
+    pub key: String,
+}
+
+impl std::fmt::Debug for SaveFredKeyRequest {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("SaveFredKeyRequest(***)")
+    }
+}
+
+/// The rate table in use, as Settings shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct RatesStatusView {
+    pub source: RateSourceView,
+    /// `YYYY-MM-DD`: the day the table's rates are for.
+    pub as_of: String,
+    /// The last attempt to update the rates from FRED failed: that they
+    /// were not updated, and why. Null when it worked or none was made.
+    pub problem: Option<String>,
+}
+
+/// What the Settings drawer shows. Of a key it says only whether one is
 /// saved.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
 #[serde(rename_all = "camelCase")]
@@ -967,6 +1024,10 @@ pub struct SettingsView {
     pub next_environment: EnvironmentView,
     /// No account is connected: the app opens on this drawer.
     pub needs_keys: bool,
+    /// A FRED API key is saved in the keychain.
+    pub fred_key: bool,
+    /// The risk-free rates in use.
+    pub rates: RatesStatusView,
 }
 
 /// The account's figures, for display only.

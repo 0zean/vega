@@ -15,6 +15,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
     ("vega-analytics", &["vega-domain", "vega-quant"]),
     ("vega-app", &["vega-domain", "vega-analytics"]),
     ("vega-alpaca", &["vega-domain", "vega-app"]),
+    ("vega-fred", &["vega-domain", "vega-app"]),
     (
         "vega-testkit",
         &["vega-domain", "vega-quant", "vega-analytics", "vega-app"],
@@ -27,6 +28,7 @@ const ALLOWED: &[(&str, &[&str])] = &[
             "vega-analytics",
             "vega-app",
             "vega-alpaca",
+            "vega-fred",
         ],
     ),
     (

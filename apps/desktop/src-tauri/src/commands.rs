@@ -120,8 +120,12 @@ pub struct Shell<K, A = NoAccount> {
     trading: Trading,
     /// The trade journal, once opened, beside the archive.
     journal: OnceLock<Mutex<Journal>>,
-    /// The risk-free rate table: yours once read, the built-in one until.
-    rates: OnceLock<RateTable>,
+    /// The risk-free rate table: yours or FRED's once read, the built-in
+    /// one until. A fetch from FRED replaces it (M8-07).
+    rates: RwLock<Option<Arc<RateTable>>>,
+    /// Why the last attempt to bring the rates up to date failed, if it
+    /// did.
+    rates_problem: Mutex<Option<String>>,
     /// Where daily bars and splits come from. Without one a live
     /// underlying has no history.
     history_source: RwLock<Option<Arc<dyn BarSource>>>,
@@ -188,21 +192,66 @@ impl<K, A> Shell<K, A> {
     /// models built before it was known are dropped, so the next use of
     /// each is on this table.
     pub fn attach_rates(&self, table: RateTable) -> Result<(), RateTable> {
-        self.rates.set(table)?;
+        {
+            let mut held = self
+                .rates
+                .write()
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            if held.is_some() {
+                return Err(table);
+            }
+            *held = Some(Arc::new(table));
+        }
+        self.forget_models();
+        Ok(())
+    }
+
+    /// Puts `table` in place of whatever table is in use: what a fetch
+    /// from FRED does. Market models built on the old one are dropped.
+    pub fn replace_rates(&self, table: RateTable) {
+        *self
+            .rates
+            .write()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Arc::new(table));
+        self.forget_models();
+    }
+
+    fn forget_models(&self) {
         self.models
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clear();
-        Ok(())
     }
 
     /// The rate table in use: the one attached, or else the built-in one.
     /// Asking before a table is attached does not keep one from being
     /// attached later.
-    pub fn rates(&self) -> &RateTable {
-        static BUILT_IN: std::sync::LazyLock<RateTable> =
-            std::sync::LazyLock::new(|| RateTable::built_in("no rate table has been read"));
-        self.rates.get().unwrap_or(&BUILT_IN)
+    pub fn rates(&self) -> Arc<RateTable> {
+        static BUILT_IN: std::sync::LazyLock<Arc<RateTable>> = std::sync::LazyLock::new(|| {
+            Arc::new(RateTable::built_in("no rate table has been read"))
+        });
+        self.rates
+            .read()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+            .unwrap_or_else(|| Arc::clone(&BUILT_IN))
+    }
+
+    /// Why the rates were last not brought up to date, if they were not.
+    pub fn rates_problem(&self) -> Option<String> {
+        self.rates_problem
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Records how the last attempt to update the rates went: why it
+    /// failed, or `None` when it did not.
+    pub fn note_rates_problem(&self, problem: Option<String>) {
+        *self
+            .rates_problem
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = problem;
     }
 
     /// The journal, if one is attached.
@@ -357,7 +406,8 @@ impl<K: Clock, A> Shell<K, A> {
             archive: OnceLock::new(),
             trading: Trading::new(&clock_now),
             journal: OnceLock::new(),
-            rates: OnceLock::new(),
+            rates: RwLock::new(None),
+            rates_problem: Mutex::new(None),
             history_source: RwLock::new(None),
             bar_cache: OnceLock::new(),
             histories: Mutex::new(HashMap::new()),
@@ -832,7 +882,7 @@ pub async fn analyze<K: Clock, A>(
     let mut view = AnalysisView::of(&analysis, &resolved.request.strategy, request);
     if let Some(chain) = &resolved.live_chain {
         view.assumptions.rates = Some(RatesView::of(
-            shell.rates(),
+            &shell.rates(),
             &resolved.request.strategy,
             chain.as_of(),
             shell.clock().now(),

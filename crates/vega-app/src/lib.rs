@@ -8,6 +8,7 @@ pub mod history;
 pub mod market;
 pub mod ports;
 pub mod prompts;
+pub mod rates;
 pub mod reconcile;
 pub mod secrets;
 pub mod service;

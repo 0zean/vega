@@ -399,7 +399,8 @@ export function marketLine(view: AnalysisView): string[] {
 /**
  * The risk-free rate at each expiry, with the date of the table it comes
  * from and whether to doubt it: `assumed` when the built-in table stands in
- * for yours, `stale` when the table is more than 90 days old. Empty for a
+ * for yours, `stale` when the table is more than 90 days old. A table read
+ * from FRED says so, with the day its yields were observed. Empty for a
  * fixture, whose rate is its own.
  */
 export function ratesLine(view: AnalysisView): string[] {
@@ -412,7 +413,8 @@ export function ratesLine(view: AnalysisView): string[] {
     rates.flags.includes("assumed") ? "assumed" : null,
     rates.flags.includes("stale_rates") ? "stale" : null,
   ].filter((d) => d !== null);
-  const table = [`table of ${rates.asOf}`, ...doubts].join(", ");
+  const whose = rates.source === "fred" ? "FRED" : "table";
+  const table = [`${whose} of ${rates.asOf}`, ...doubts].join(", ");
   return [`rate ${each} (${table})`];
 }
 
