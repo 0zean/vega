@@ -128,6 +128,33 @@ async fn policy(
     hedging::policy(&shell, &request)
 }
 
+/// The hedge plan searches for up to six prices and, where shares cannot
+/// be sold short, ranks option candidates at each: on a live chain every
+/// one of those is priced on trees. An async command, so it runs on the
+/// runtime's threads and not the window's; and one asked for later stops
+/// it (`IpcError::Superseded`).
+#[tauri::command]
+async fn hedge_plan(
+    shell: tauri::State<'_, AppShell>,
+    request: dto::HedgePlanRequest,
+) -> Result<dto::HedgePlanView, IpcError> {
+    // Taken before anything is awaited: a plan asked for after this one
+    // supersedes it however long the reads below take.
+    let ticket = shell.begin_plan();
+    trading::refresh_holdings(&shell, trading::HOLDINGS_MAX_AGE).await;
+    if let dto::AnalysisSource::Live { underlying, .. } = &request.analysis.source
+        && let Ok(underlying) = vega_domain::Symbol::parse(underlying.trim())
+    {
+        trading::refresh_asset(&shell, &underlying).await;
+        if let Some(chain) = shell.live().latest(&underlying) {
+            shell
+                .load_history(&underlying, vega_domain::market_date(chain.as_of()))
+                .await;
+        }
+    }
+    hedging::plan_as(&shell, &request, ticket, &|_| {})
+}
+
 /// Path statistics take tens of milliseconds offline and longer on a live
 /// chain, whose legs are priced on a tree: an async command, so they run
 /// on the runtime's threads and the window stays responsive.
@@ -598,6 +625,7 @@ pub fn run() {
             enable_live_trading,
             hedge,
             policy,
+            hedge_plan,
             backtest,
             cancel_backtest,
             journal_report,

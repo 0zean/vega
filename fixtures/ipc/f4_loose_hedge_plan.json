@@ -1,0 +1,81 @@
+{
+  "spot": 23.41,
+  "evaluatedOn": "2026-11-27",
+  "adjustedDelta": 9.98836855649705,
+  "halfWidth": 12.259104860075928,
+  "hardToBorrow": false,
+  "below": {
+    "steps": [
+      {
+        "price": 21.681923622557125,
+        "change": -0.07381787174040477,
+        "delta": 12.259104860075958,
+        "deltaAfter": 0.2591048600759578,
+        "kind": "shares",
+        "label": "Sell 12 UVXY",
+        "trades": [
+          {
+            "symbol": "UVXY",
+            "quantity": -12
+          }
+        ],
+        "cost": 0.5203661669413711,
+        "pnl": -13.489322693809939
+      }
+    ],
+    "ended": "noCrossing"
+  },
+  "above": {
+    "steps": [
+      {
+        "price": 27.199863704751824,
+        "change": 0.1618908032785913,
+        "delta": 12.25910486007609,
+        "deltaAfter": 0.25910486007608924,
+        "kind": "shares",
+        "label": "Sell 12 UVXY",
+        "trades": [
+          {
+            "symbol": "UVXY",
+            "quantity": -12
+          }
+        ],
+        "cost": 0.6527967289140438,
+        "pnl": 17.49367018907769
+      },
+      {
+        "price": 30.538463129821068,
+        "change": 0.3045050461264873,
+        "delta": 12.259104860075908,
+        "deltaAfter": 0.25910486007590805,
+        "kind": "shares",
+        "label": "Sell 12 UVXY",
+        "trades": [
+          {
+            "symbol": "UVXY",
+            "quantity": -12
+          }
+        ],
+        "cost": 0.7329231151157056,
+        "pnl": 43.65174568814034
+      },
+      {
+        "price": 32.942191872593156,
+        "change": 0.4071846165140178,
+        "delta": 12.259104860076004,
+        "deltaAfter": 0.259104860076004,
+        "kind": "shares",
+        "label": "Sell 12 UVXY",
+        "trades": [
+          {
+            "symbol": "UVXY",
+            "quantity": -12
+          }
+        ],
+        "cost": 0.7906126049422357,
+        "pnl": 84.7777984755286
+      }
+    ],
+    "ended": "complete"
+  }
+}

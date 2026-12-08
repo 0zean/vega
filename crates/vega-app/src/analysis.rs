@@ -201,7 +201,8 @@ pub enum VolDynamics {
 }
 
 impl VolDynamics {
-    pub(crate) fn model(&self) -> Box<dyn dynamics::VolDynamics> {
+    /// The dynamics themselves, for valuing a position as its analysis does.
+    pub fn model(&self) -> Box<dyn dynamics::VolDynamics> {
         match self {
             Self::StickyStrike => Box::new(dynamics::StickyStrike),
             Self::StickyMoneyness => Box::new(dynamics::StickyMoneyness),
@@ -380,6 +381,12 @@ impl Frame {
             forward: spot * ((rate - carry_yield) * years).exp(),
         })
     }
+}
+
+/// What `request`'s position cost to enter, as its analysis counts it: the
+/// figure its profit and loss is measured from.
+pub fn entry_cost(request: &AnalysisRequest, chain: &ChainSnapshot) -> Result<Money, AppError> {
+    Frame::of(request, chain).map(|frame| frame.cost)
 }
 
 /// The model L1 reads when the request brings none of its own: for a chain

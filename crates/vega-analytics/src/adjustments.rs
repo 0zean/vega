@@ -286,7 +286,7 @@ fn cost(
 }
 
 /// The position after the trades, legs netted; `None` if nothing is left.
-fn apply(position: &Strategy, trades: &[(Instrument, i64)]) -> Option<Strategy> {
+pub fn apply(position: &Strategy, trades: &[(Instrument, i64)]) -> Option<Strategy> {
     let mut net: Vec<(Instrument, i64)> = position
         .legs()
         .iter()
@@ -351,7 +351,12 @@ pub struct Scored {
 impl RiskModel<'_> {
     /// The terminal prices every candidate is scored on.
     pub fn terminals(&self) -> Vec<f64> {
-        let spot = self.market.vols.spot();
+        self.terminals_from(self.market.vols.spot())
+    }
+
+    /// [`Self::terminals`] with the underlying starting at `spot` and not
+    /// at the market's own: the same draws, from another price.
+    pub fn terminals_from(&self, spot: f64) -> Vec<f64> {
         let drift = (self.rate - self.carry_yield - 0.5 * self.vol * self.vol) * self.years;
         let scale = self.vol * self.years.sqrt();
         (0..self.paths)
@@ -415,6 +420,32 @@ pub struct Valued {
     pub at_horizon: Vec<f64>,
 }
 
+/// Points a value is priced at when it is read [`between`] them.
+pub const VALUE_POINTS: usize = 129;
+
+/// `value` at each of `at`, read linearly between [`VALUE_POINTS`] points
+/// spanning them: a tree is priced a hundred-odd times, not once a path.
+pub fn between(value: impl Fn(f64) -> f64, at: &[f64]) -> Vec<f64> {
+    let (low, high) = at
+        .iter()
+        .fold((f64::MAX, f64::MIN), |(l, h), &s| (l.min(s), h.max(s)));
+    if at.is_empty() || high <= low {
+        return at.iter().map(|&s| value(s)).collect();
+    }
+    let step = (high - low) / (VALUE_POINTS - 1) as f64;
+    let points: Vec<f64> = (0..VALUE_POINTS)
+        .map(|i| value(low + step * i as f64))
+        .collect();
+    at.iter()
+        .map(|&s| {
+            let x = (s - low) / step;
+            let i = (x.floor() as usize).min(VALUE_POINTS - 2);
+            let w = x - i as f64;
+            points[i] + w * (points[i + 1] - points[i])
+        })
+        .collect()
+}
+
 /// The position's own risk, and the candidates scored and ranked by risk
 /// removed per dollar, largest first; ties keep the generator's order.
 /// Positions are valued in closed form on the model's market.
@@ -438,7 +469,21 @@ pub fn rank_by(
     model: &RiskModel<'_>,
     value: &dyn Fn(&Strategy, &[f64]) -> Valued,
 ) -> (Risk, Vec<Scored>) {
-    let terminals = model.terminals();
+    rank_at(position, candidates, model, model.market.vols.spot(), value)
+}
+
+/// [`rank_by`], with the terminal prices drawn from `spot` and not from
+/// the market's own: how candidates are ranked at a price the underlying
+/// has not reached (M10-09). `value` must value each position at that
+/// price too.
+pub fn rank_at(
+    position: &Strategy,
+    candidates: Vec<Candidate>,
+    model: &RiskModel<'_>,
+    spot: f64,
+    value: &dyn Fn(&Strategy, &[f64]) -> Valued,
+) -> (Risk, Vec<Scored>) {
+    let terminals = model.terminals_from(spot);
     let before = model.risk_of(Some(value(position, &terminals)));
     let mut scored: Vec<Scored> = candidates
         .into_iter()

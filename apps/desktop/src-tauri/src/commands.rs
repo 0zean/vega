@@ -136,6 +136,8 @@ pub struct Shell<K, A = NoAccount> {
     /// The number of the latest policy simulation asked for: an earlier one
     /// still running stops when it sees a later number (M10-05).
     policy_asked: AtomicU64,
+    /// The number of the latest hedge plan asked for, likewise.
+    plan_asked: AtomicU64,
     /// The number of the latest backtest asked for, or of the latest call to
     /// stop one: a run still going stops when it sees a later number
     /// (M11-08).
@@ -159,6 +161,17 @@ impl<K, A> Shell<K, A> {
     /// The number of the latest policy simulation asked for.
     pub fn latest_policy(&self) -> u64 {
         self.policy_asked.load(Ordering::SeqCst)
+    }
+
+    /// Takes the number of a new hedge plan, which supersedes every one
+    /// before it.
+    pub fn begin_plan(&self) -> u64 {
+        self.plan_asked.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// The number of the latest hedge plan asked for.
+    pub fn latest_plan(&self) -> u64 {
+        self.plan_asked.load(Ordering::SeqCst)
     }
 
     /// Takes the number of a new backtest, which stops every one before it.
@@ -412,6 +425,7 @@ impl<K: Clock, A> Shell<K, A> {
             bar_cache: OnceLock::new(),
             histories: Mutex::new(HashMap::new()),
             policy_asked: AtomicU64::new(0),
+            plan_asked: AtomicU64::new(0),
             backtest_asked: AtomicU64::new(0),
         }
     }

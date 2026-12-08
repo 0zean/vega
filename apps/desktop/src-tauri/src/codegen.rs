@@ -477,6 +477,35 @@ pub fn f4_policy() -> crate::dto::PolicyView {
     .expect("F4's bands simulate on the fixture chain")
 }
 
+/// The hedge plan request for F4 on the UVXY fixture: the analysis on
+/// screen as it opens, and [`f4_hedge_request`]'s settings.
+pub fn f4_hedge_plan_request() -> crate::dto::HedgePlanRequest {
+    let hedge = f4_hedge_request();
+    crate::dto::HedgePlanRequest {
+        analysis: fixture_request("uvxy", "calendar_back_ratio"),
+        cost: hedge.cost,
+        risk_aversion: hedge.risk_aversion,
+        spot_vol_per_dollar: hedge.spot_vol_per_dollar,
+        hard_to_borrow: hedge.hard_to_borrow,
+    }
+}
+
+/// [`f4_hedge_plan_request`] with a band ten times looser in risk
+/// aversion: wide enough that F4's delta today is inside it, so the plan
+/// has steps on both sides.
+pub fn f4_loose_hedge_plan_request() -> crate::dto::HedgePlanRequest {
+    crate::dto::HedgePlanRequest {
+        risk_aversion: 0.0001,
+        ..f4_hedge_plan_request()
+    }
+}
+
+/// The hedge plan `request` asks for, on the offline fixtures (M10-09).
+pub fn hedge_plan_of(request: &crate::dto::HedgePlanRequest) -> crate::dto::HedgePlanView {
+    crate::hedging::plan(&Shell::new(StoppedClock(fixture_as_of())), request)
+        .expect("F4's plan is drawn up on the fixture chain")
+}
+
 /// "Enter at 45 DTE, exit at 50% or 21 DTE" for F1's iron condor.
 pub fn f1_backtest_request() -> crate::dto::BacktestRequest {
     crate::dto::BacktestRequest {
@@ -568,6 +597,13 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         serde_json::to_string_pretty(&f4_policy()).expect("a policy view serialises");
     policy_json.push('\n');
 
+    let plan_json = |request: &crate::dto::HedgePlanRequest| {
+        let mut json =
+            serde_json::to_string_pretty(&hedge_plan_of(request)).expect("a hedge plan serialises");
+        json.push('\n');
+        json.into_bytes()
+    };
+
     let mut backtest_json =
         serde_json::to_string_pretty(&f1_backtest()).expect("a backtest view serialises");
     backtest_json.push('\n');
@@ -625,6 +661,14 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         ("fixtures/ipc/f4_ticket.json", ticket_json.into_bytes()),
         ("fixtures/ipc/f4_hedge.json", hedge_json.into_bytes()),
         ("fixtures/ipc/f4_policy.json", policy_json.into_bytes()),
+        (
+            "fixtures/ipc/f4_hedge_plan.json",
+            plan_json(&f4_hedge_plan_request()),
+        ),
+        (
+            "fixtures/ipc/f4_loose_hedge_plan.json",
+            plan_json(&f4_loose_hedge_plan_request()),
+        ),
         ("fixtures/ipc/f1_backtest.json", backtest_json.into_bytes()),
         (
             "fixtures/ipc/f4_held_hedge.json",

@@ -17,6 +17,7 @@ pub mod empirical;
 pub mod etp;
 pub mod forward;
 pub mod grid;
+pub mod hedge_plan;
 pub mod historical;
 pub mod history;
 pub mod implied;

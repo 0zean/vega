@@ -28,12 +28,21 @@
 //! band replayed to the first expiry at five widths. It is slow on a live
 //! chain, so it is asked for apart from the strip, and one asked for later
 //! stops one still running.
+//!
+//! **The hedge plan** (M10-09) is a third command, [`plan`]: where adjusted
+//! delta next reaches the band's edge below and above spot, and the trade
+//! there, three steps a side. Unlike the strip it is drawn up on the
+//! evaluation date and vol dynamics of the analysis on screen, and its
+//! profit and loss is that analysis's own. It is drawn up for a proposed
+//! position as well as a held one. One asked for later stops one still
+//! running.
 
 use vega_analytics::adjusted_delta::{Scaling, SpotVol, SpotVolFit, adjusted_delta, fit_dated};
-use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel, Valued};
+use vega_analytics::adjustments::{self, Inputs, Kind, RiskModel, Valued, between};
 use vega_analytics::band::{BandInputs, TriggerGrid, half_width, triggers};
-use vega_analytics::dynamics::{Observed, StickyStrike, VolFn};
+use vega_analytics::dynamics::{Observed, StickyStrike, VolDynamics, VolFn};
 use vega_analytics::forward::CarryCurve;
+use vega_analytics::hedge_plan::{self, Ended, PlanError, PlanInputs};
 use vega_analytics::multi_expiry::{Horizon, MultiExpiryProfile, RateCurve, SurfaceMarket};
 use vega_analytics::policy::{self, Policy, Tabulated};
 use vega_analytics::pricer::{BlackScholes, LeisenReimer, Pricer};
@@ -52,8 +61,9 @@ use vega_quant::paths::{self, Gbm, PathSpec};
 
 use crate::commands::{STALE_AFTER, Shell, resolve};
 use crate::dto::{
-    AnalysisSource, AnalyzeRequest, CandidateView, HedgeRequest, HedgeView, IpcError, ModelRequest,
-    PolicyRowView, PolicyView, ScenarioView, SpotVolView, TradeRequest,
+    AnalysisSource, AnalyzeRequest, CandidateView, HedgePlanRequest, HedgePlanView, HedgeRequest,
+    HedgeView, IpcError, ModelRequest, PlanSideView, PlanStepView, PolicyRowView, PolicyView,
+    ScenarioView, SpotVolView, TradeRequest,
 };
 use crate::trading::{TradeError, check_held, permissions, strategy_and_chain};
 
@@ -131,10 +141,6 @@ fn decimal(text: Decimal) -> f64 {
     text.try_into().unwrap_or(f64::NAN)
 }
 
-/// Points the at-horizon value is priced at when positions are valued on a
-/// tree; the terminal prices are read between them.
-const VALUE_POINTS: usize = 129;
-
 /// The hedge strip and explorer for `request`'s strategy, valued as its
 /// analysis is: on a live chain the market model's surface, each expiry's
 /// carry and the Leisen–Reimer tree; on an offline fixture its stated vol,
@@ -145,7 +151,50 @@ pub fn hedge<K: Clock, A>(
 ) -> Result<HedgeView, IpcError> {
     match measure(shell, request, &Want::Strip)? {
         Measured::Strip(view) => Ok(*view),
-        Measured::Policy(_) => unreachable!("the strip was asked for"),
+        _ => unreachable!("the strip was asked for"),
+    }
+}
+
+/// The hedge plan for `request`'s strategy (M10-09): from spot, down and
+/// up, the prices at which adjusted delta reaches the band's edge and the
+/// trade at each, on the evaluation date and vol dynamics of
+/// `request.analysis`.
+///
+/// Asking supersedes every plan asked for before: one still being drawn
+/// up stops before its next step with [`IpcError::Superseded`].
+pub fn plan<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgePlanRequest,
+) -> Result<HedgePlanView, IpcError> {
+    plan_as(shell, request, shell.begin_plan(), &|_| {})
+}
+
+/// [`plan`] under a number already taken with [`Shell::begin_plan`], with
+/// `progress` told how many steps have been searched for as each search is
+/// about to start.
+pub fn plan_as<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgePlanRequest,
+    ticket: u64,
+    progress: &dyn Fn(usize),
+) -> Result<HedgePlanView, IpcError> {
+    let hedge = HedgeRequest {
+        source: request.analysis.source.clone(),
+        grid: Vec::new(),
+        cost: request.cost,
+        risk_aversion: request.risk_aversion,
+        spot_vol_per_dollar: request.spot_vol_per_dollar,
+        hard_to_borrow: request.hard_to_borrow,
+        position: None,
+    };
+    let want = Want::Plan {
+        analysis: &request.analysis,
+        ticket,
+        progress,
+    };
+    match measure(shell, &hedge, &want)? {
+        Measured::Plan(view) => Ok(*view),
+        _ => unreachable!("the plan was asked for"),
     }
 }
 
@@ -173,7 +222,7 @@ pub fn policy_watched<K: Clock, A>(
     let ticket = shell.begin_policy();
     match measure(shell, request, &Want::Policy { ticket, progress })? {
         Measured::Policy(view) => Ok(view),
-        Measured::Strip(_) => unreachable!("the simulation was asked for"),
+        _ => unreachable!("the simulation was asked for"),
     }
 }
 
@@ -184,11 +233,19 @@ enum Want<'a> {
         ticket: u64,
         progress: &'a dyn Fn(usize),
     },
+    Plan {
+        /// The analysis on screen: its evaluation date and vol dynamics
+        /// are the plan's.
+        analysis: &'a AnalyzeRequest,
+        ticket: u64,
+        progress: &'a dyn Fn(usize),
+    },
 }
 
 enum Measured {
     Strip(Box<HedgeView>),
     Policy(PolicyView),
+    Plan(Box<HedgePlanView>),
 }
 
 /// The IV response fitted for `underlying` on the days before `today`: the
@@ -235,15 +292,29 @@ fn measure<K: Clock, A>(
         return Err(invalid("risk aversion must be positive"));
     }
     let (strategy, chain) = strategy_and_chain(shell, &request.source)?;
-    let resolved = resolve(
-        shell,
-        &AnalyzeRequest {
-            source: request.source.clone(),
-            evaluate_days: 0,
-            model: ModelRequest::default(),
-        },
-    )?;
+    // The strip and the simulation measure today with every contract
+    // keeping its vol; the plan follows the analysis on screen.
+    let resolved = match want {
+        Want::Plan { analysis, .. } => resolve(shell, analysis)?,
+        Want::Strip | Want::Policy { .. } => resolve(
+            shell,
+            &AnalyzeRequest {
+                source: request.source.clone(),
+                evaluate_days: 0,
+                model: ModelRequest::default(),
+            },
+        )?,
+    };
     let market = resolved.request.market;
+    let chosen: Box<dyn VolDynamics> = match want {
+        Want::Plan { .. } => resolved.request.model.vol_dynamics.model(),
+        Want::Strip | Want::Policy { .. } => Box::new(StickyStrike),
+    };
+    let dynamics = chosen.as_ref();
+    let entry = match want {
+        Want::Plan { .. } => vega_app::analysis::entry_cost(&resolved.request, &chain)?,
+        Want::Strip | Want::Policy { .. } => Money::ZERO,
+    };
     let Some(front) = strategy.expiries().first().copied() else {
         return Err(invalid("there are no options to hedge"));
     };
@@ -264,6 +335,11 @@ fn measure<K: Clock, A>(
         front,
         years,
         fitted,
+        entry,
+        evaluate_on: resolved
+            .request
+            .evaluate_on
+            .unwrap_or_else(|| market_date(chain.as_of())),
     };
     match &resolved.request.market_model {
         Some(model) => {
@@ -271,7 +347,7 @@ fn measure<K: Clock, A>(
                 rates: model.rates(),
                 carry: model.carry(),
                 vols: model.as_ref(),
-                dynamics: &StickyStrike,
+                dynamics,
             };
             strip(
                 shell,
@@ -300,7 +376,7 @@ fn measure<K: Clock, A>(
                 rates: &rates,
                 carry: &carry,
                 vols: &vols,
-                dynamics: &StickyStrike,
+                dynamics,
             };
             strip(shell, request, &position, surface, BlackScholes, true, want)
         }
@@ -328,29 +404,24 @@ struct Position<'a> {
     years: f64,
     /// The IV response fitted for the underlying, if one could be.
     fitted: Option<SpotVolFit>,
+    /// What the position cost to enter, for the plan's profit and loss.
+    entry: Money,
+    /// The date the plan is drawn up for.
+    evaluate_on: NaiveDate,
 }
 
-/// `value` at each of `at`, read linearly between [`VALUE_POINTS`] points
-/// spanning them: a tree is priced a hundred-odd times, not once a path.
-fn between(value: impl Fn(f64) -> f64, at: &[f64]) -> Vec<f64> {
-    let (low, high) = at
-        .iter()
-        .fold((f64::MAX, f64::MIN), |(l, h), &s| (l.min(s), h.max(s)));
-    if at.is_empty() || high <= low {
-        return at.iter().map(|&s| value(s)).collect();
-    }
-    let step = (high - low) / (VALUE_POINTS - 1) as f64;
-    let points: Vec<f64> = (0..VALUE_POINTS)
-        .map(|i| value(low + step * i as f64))
-        .collect();
-    at.iter()
-        .map(|&s| {
-            let x = (s - low) / step;
-            let i = (x.floor() as usize).min(VALUE_POINTS - 2);
-            let w = x - i as f64;
-            points[i] + w * (points[i + 1] - points[i])
-        })
-        .collect()
+/// Whether short shares are not a practical hedge: the broker's own record
+/// of the stock when it has been read, and the request's word besides.
+fn is_hard_to_borrow<K: Clock, A>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+    strategy: &Strategy,
+) -> bool {
+    request.hard_to_borrow
+        || shell
+            .trading()
+            .asset(strategy.underlying())
+            .is_some_and(|asset| !asset.borrowable())
 }
 
 /// The strip and explorer on `surface`, every option priced by `pricer`.
@@ -372,14 +443,12 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         front,
         years,
         fitted,
+        ..
     } = *position;
     let today = market_date(chain.as_of());
     let spot = chain.spot().as_f64();
     let vol = market.vol;
 
-    let profile = MultiExpiryProfile::new(strategy, Money::ZERO, surface, pricer)
-        .map_err(|e| invalid(e.to_string()))?;
-    let now = profile.now();
     // The archive's IV is the 30-day one, so the fitted response is the
     // 30-day response, scaled to each expiry as the request's is.
     let response = match &fitted {
@@ -389,6 +458,22 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
             scaling: Scaling::TenorScaled,
         },
     };
+    if let Want::Plan {
+        ticket, progress, ..
+    } = *want
+    {
+        let drawn = Drawn {
+            surface,
+            pricer,
+            response,
+            ticket,
+            progress,
+        };
+        return draw_plan(shell, request, position, &drawn).map(|v| Measured::Plan(Box::new(v)));
+    }
+    let profile = MultiExpiryProfile::new(strategy, Money::ZERO, surface, pricer)
+        .map_err(|e| invalid(e.to_string()))?;
+    let now = profile.now();
     let greeks = now.greeks_at(spot);
     let deltas = adjusted_delta(&greeks, &response);
     let band = half_width(&BandInputs {
@@ -418,13 +503,7 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         &TriggerGrid::around(spot),
     );
 
-    // Whether short shares are a practical hedge: the broker's own record
-    // of the stock when it has been read, and the request's word besides.
-    let hard_to_borrow = request.hard_to_borrow
-        || shell
-            .trading()
-            .asset(strategy.underlying())
-            .is_some_and(|asset| !asset.borrowable());
+    let hard_to_borrow = is_hard_to_borrow(shell, request, strategy);
     // What the market prices as the move to the front expiry (M0-12); the
     // lognormal one-sigma only when its quotes are missing.
     let expected = front_expected_move(chain, front, vol, years);
@@ -609,6 +688,142 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
         explorer_note,
         hard_to_borrow,
     })))
+}
+
+/// How the plan is drawn up: the market and pricer the position is valued
+/// with, the IV response, and the number it was asked under.
+struct Drawn<'a, P> {
+    surface: SurfaceMarket<'a>,
+    pricer: P,
+    response: SpotVol,
+    ticket: u64,
+    progress: &'a dyn Fn(usize),
+}
+
+fn ended_name(ended: Ended) -> &'static str {
+    match ended {
+        Ended::Complete => "complete",
+        Ended::NoCrossing => "noCrossing",
+        Ended::NoGamma => "noGamma",
+        Ended::NoTrade => "noTrade",
+        Ended::Closed => "closed",
+    }
+}
+
+/// The hedge plan on the evaluation date. The band is M5-03's from the
+/// position's gamma at spot on that date and the time then left to the
+/// front expiry: on today's date, with every contract keeping its vol, it
+/// is the strip's. Option candidates are ranked as the explorer ranks them,
+/// over the time left from that date.
+fn draw_plan<K: Clock, A, P: Pricer + Copy>(
+    shell: &Shell<K, A>,
+    request: &HedgeRequest,
+    position: &Position<'_>,
+    drawn: &Drawn<'_, P>,
+) -> Result<HedgePlanView, IpcError> {
+    let Position {
+        strategy,
+        chain,
+        market,
+        front,
+        years,
+        entry,
+        evaluate_on,
+        ..
+    } = *position;
+    let Drawn {
+        surface,
+        pricer,
+        response,
+        ticket,
+        progress,
+    } = *drawn;
+    let today = market_date(chain.as_of());
+    let spot = chain.spot().as_f64();
+    let profile = MultiExpiryProfile::new(strategy, Money::ZERO, surface, pricer)
+        .map_err(|e| invalid(e.to_string()))?;
+    let at = hedge_plan::evaluated(&profile, evaluate_on).map_err(|e| invalid(e.to_string()))?;
+    let greeks = at.greeks_at(spot);
+    let left = (years - (evaluate_on - today).num_days() as f64 / 365.0).max(0.0);
+    let band = half_width(&BandInputs {
+        cost: request.cost,
+        risk_aversion: request.risk_aversion,
+        spot,
+        gamma: greeks.net.gamma_shares_per_dollar,
+        rate: market.rate,
+        years: left,
+    });
+    let hard_to_borrow = is_hard_to_borrow(shell, request, strategy);
+    let holdings = shell.trading().holdings();
+    let inputs = PlanInputs {
+        position: strategy,
+        entry_cost: entry,
+        chain,
+        evaluate_on,
+        response,
+        half_width: band,
+        cost: request.cost,
+        borrowable: !hard_to_borrow,
+        permissions: permissions(&holdings, strategy.underlying()),
+        fill: Decimal::new(5, 1),
+        share_half_spread: Decimal::new(1, 2),
+        risk: RiskModel {
+            market: surface,
+            horizon: front.date(),
+            vol: market.vol,
+            rate: market.rate,
+            carry_yield: market.carry_yield,
+            years: left,
+            seed: EXPLORER_SEED,
+            paths: EXPLORER_PATHS,
+            level: EXPLORER_LEVEL,
+        },
+    };
+    let searched = std::cell::Cell::new(0);
+    let plan = hedge_plan::plan(&inputs, pricer, &|| {
+        progress(searched.get());
+        searched.set(searched.get() + 1);
+        shell.latest_plan() == ticket
+    })
+    .map_err(|e| match e {
+        PlanError::Stopped => IpcError::Superseded,
+        PlanError::Profile(e) => invalid(e.to_string()),
+    })?;
+    let side = |side: hedge_plan::Side| PlanSideView {
+        steps: side
+            .steps
+            .into_iter()
+            .map(|step| PlanStepView {
+                price: step.price,
+                change: step.change,
+                delta: step.delta,
+                delta_after: step.delta_after,
+                kind: kind_name(step.trade.kind).into(),
+                label: step.trade.label,
+                trades: step
+                    .trade
+                    .trades
+                    .iter()
+                    .map(|(instrument, n)| TradeRequest {
+                        symbol: symbol_of(instrument),
+                        quantity: i32::try_from(*n).unwrap_or(i32::MAX),
+                    })
+                    .collect(),
+                cost: step.cost,
+                pnl: step.pnl,
+            })
+            .collect(),
+        ended: ended_name(side.ended).into(),
+    };
+    Ok(HedgePlanView {
+        spot,
+        evaluated_on: evaluate_on.to_string(),
+        adjusted_delta: adjusted_delta(&greeks, &response).adjusted,
+        half_width: band,
+        hard_to_borrow,
+        below: side(plan.below),
+        above: side(plan.above),
+    })
 }
 
 /// What the simulation replays: the position's profile, its measures today

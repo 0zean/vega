@@ -1217,6 +1217,90 @@ unhedgedMean: number, unhedgedVariance: number,
 halfWidth: number, rows: Array<PolicyRowView>, };
 
 /**
+ * Asks for the hedge plan of `analysis`'s strategy (M10-09), on that
+ * analysis's evaluation date and vol dynamics. The rest is as
+ * [`HedgeRequest`] has it.
+ */
+export type HedgePlanRequest = { analysis: AnalyzeRequest, 
+/**
+ * Proportional cost of trading the hedge: 0.002 is 20 basis points.
+ */
+cost: number, 
+/**
+ * Risk aversion: higher is a tighter band.
+ */
+riskAversion: number, 
+/**
+ * Expected change in IV per $1 move at the 30-day tenor, used when no
+ * response has been fitted for the underlying.
+ */
+spotVolPerDollar: number, hardToBorrow: boolean, };
+
+/**
+ * One step of the hedge plan: the price at which adjusted delta reaches
+ * the band's edge, and what to do there.
+ */
+export type PlanStepView = { price: number, 
+/**
+ * The move from spot, as a fraction: −0.099 is 9.9% down.
+ */
+change: number, 
+/**
+ * Adjusted delta there, in shares, before the trade and after it.
+ */
+delta: number, deltaAfter: number, 
+/**
+ * `shares`, or an explorer candidate's kind where shares would have
+ * to be sold short and cannot be: `rollDown`, `rollUp`, `addLong`,
+ * `removeLong`, `closeHalf` or `closeAll`.
+ */
+kind: string, 
+/**
+ * The trade in words: "Sell 6 UVXY".
+ */
+label: string, trades: Array<TradeRequest>, 
+/**
+ * What the trade costs, in dollars: shares × price × the proportional
+ * cost, or an option trade's friction over mid.
+ */
+cost: number, 
+/**
+ * The position's profit or loss on arriving, on the evaluation date,
+ * less the cost of the steps before this one. The hedges' own gains
+ * and losses are not in it.
+ */
+pnl: number, };
+
+/**
+ * The steps on one side of spot, nearest first.
+ */
+export type PlanSideView = { steps: Array<PlanStepView>, 
+/**
+ * Why there is no further step: `complete` (it has three), `noCrossing`
+ * (adjusted delta does not reach an edge of the band again across the
+ * grid), `noGamma` (no gamma, so no band), `noTrade` (nothing to name
+ * at the next edge: no whole share, or no shares to sell and no option
+ * candidate that brings delta inside the band) or `closed` (the last
+ * step closed the position).
+ */
+ended: string, };
+
+/**
+ * The hedge plan (M10-09): what to do, and at what price, if the
+ * underlying falls and if it rises.
+ */
+export type HedgePlanView = { spot: number, 
+/**
+ * The date the plan is drawn up for.
+ */
+evaluatedOn: string, 
+/**
+ * Adjusted delta at spot on that date, and the band's half-width, in
+ * shares.
+ */
+adjustedDelta: number, halfWidth: number, hardToBorrow: boolean, below: PlanSideView, above: PlanSideView, };
+
+/**
  * A rule to replay over the underlying's history (M11-08): the source's
  * strategy, opened `entry_dte` days before its first expiry and closed at
  * the first exit that fires.
@@ -1552,6 +1636,7 @@ export const COMMANDS = {
   enableLiveTrading: "enable_live_trading",
   hedge: "hedge",
   policy: "policy",
+  hedgePlan: "hedge_plan",
   backtest: "backtest",
   cancelBacktest: "cancel_backtest",
   journalReport: "journal_report",

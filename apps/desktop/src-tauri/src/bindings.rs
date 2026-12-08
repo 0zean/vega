@@ -200,6 +200,10 @@ pub fn render() -> String {
     declare::<HedgeView>(&cfg, &mut out);
     declare::<crate::dto::PolicyRowView>(&cfg, &mut out);
     declare::<crate::dto::PolicyView>(&cfg, &mut out);
+    declare::<crate::dto::HedgePlanRequest>(&cfg, &mut out);
+    declare::<crate::dto::PlanStepView>(&cfg, &mut out);
+    declare::<crate::dto::PlanSideView>(&cfg, &mut out);
+    declare::<crate::dto::HedgePlanView>(&cfg, &mut out);
     declare::<crate::dto::BacktestRequest>(&cfg, &mut out);
     declare::<crate::dto::BacktestProgress>(&cfg, &mut out);
     declare::<crate::dto::FidelityView>(&cfg, &mut out);
@@ -266,6 +270,7 @@ pub fn render() -> String {
     out.push_str("  enableLiveTrading: \"enable_live_trading\",\n");
     out.push_str("  hedge: \"hedge\",\n");
     out.push_str("  policy: \"policy\",\n");
+    out.push_str("  hedgePlan: \"hedge_plan\",\n");
     out.push_str("  backtest: \"backtest\",\n");
     out.push_str("  cancelBacktest: \"cancel_backtest\",\n");
     out.push_str("  journalReport: \"journal_report\",\n");

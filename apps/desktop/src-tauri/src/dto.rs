@@ -1312,6 +1312,81 @@ pub struct PolicyView {
     pub rows: Vec<PolicyRowView>,
 }
 
+/// Asks for the hedge plan of `analysis`'s strategy (M10-09), on that
+/// analysis's evaluation date and vol dynamics. The rest is as
+/// [`HedgeRequest`] has it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HedgePlanRequest {
+    pub analysis: AnalyzeRequest,
+    /// Proportional cost of trading the hedge: 0.002 is 20 basis points.
+    pub cost: f64,
+    /// Risk aversion: higher is a tighter band.
+    pub risk_aversion: f64,
+    /// Expected change in IV per $1 move at the 30-day tenor, used when no
+    /// response has been fitted for the underlying.
+    pub spot_vol_per_dollar: f64,
+    pub hard_to_borrow: bool,
+}
+
+/// One step of the hedge plan: the price at which adjusted delta reaches
+/// the band's edge, and what to do there.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanStepView {
+    pub price: f64,
+    /// The move from spot, as a fraction: −0.099 is 9.9% down.
+    pub change: f64,
+    /// Adjusted delta there, in shares, before the trade and after it.
+    pub delta: f64,
+    pub delta_after: f64,
+    /// `shares`, or an explorer candidate's kind where shares would have
+    /// to be sold short and cannot be: `rollDown`, `rollUp`, `addLong`,
+    /// `removeLong`, `closeHalf` or `closeAll`.
+    pub kind: String,
+    /// The trade in words: "Sell 6 UVXY".
+    pub label: String,
+    pub trades: Vec<TradeRequest>,
+    /// What the trade costs, in dollars: shares × price × the proportional
+    /// cost, or an option trade's friction over mid.
+    pub cost: f64,
+    /// The position's profit or loss on arriving, on the evaluation date,
+    /// less the cost of the steps before this one. The hedges' own gains
+    /// and losses are not in it.
+    pub pnl: f64,
+}
+
+/// The steps on one side of spot, nearest first.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct PlanSideView {
+    pub steps: Vec<PlanStepView>,
+    /// Why there is no further step: `complete` (it has three), `noCrossing`
+    /// (adjusted delta does not reach an edge of the band again across the
+    /// grid), `noGamma` (no gamma, so no band), `noTrade` (nothing to name
+    /// at the next edge: no whole share, or no shares to sell and no option
+    /// candidate that brings delta inside the band) or `closed` (the last
+    /// step closed the position).
+    pub ended: String,
+}
+
+/// The hedge plan (M10-09): what to do, and at what price, if the
+/// underlying falls and if it rises.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct HedgePlanView {
+    pub spot: f64,
+    /// The date the plan is drawn up for.
+    pub evaluated_on: String,
+    /// Adjusted delta at spot on that date, and the band's half-width, in
+    /// shares.
+    pub adjusted_delta: f64,
+    pub half_width: f64,
+    pub hard_to_borrow: bool,
+    pub below: PlanSideView,
+    pub above: PlanSideView,
+}
+
 /// The hedge strip: deltas, band, triggers and prompts, and the explorer's
 /// candidates, best first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]

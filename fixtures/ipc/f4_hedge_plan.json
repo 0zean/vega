@@ -1,0 +1,32 @@
+{
+  "spot": 23.41,
+  "evaluatedOn": "2026-11-27",
+  "adjustedDelta": 9.98836855649705,
+  "halfWidth": 5.690172422861657,
+  "hardToBorrow": false,
+  "below": {
+    "steps": [
+      {
+        "price": 13.107783968960865,
+        "change": -0.4400775750123509,
+        "delta": 5.690172422861649,
+        "deltaAfter": -0.30982757713835096,
+        "kind": "shares",
+        "label": "Sell 6 UVXY",
+        "trades": [
+          {
+            "symbol": "UVXY",
+            "quantity": -6
+          }
+        ],
+        "cost": 0.15729340762753038,
+        "pnl": -105.61367294188067
+      }
+    ],
+    "ended": "noCrossing"
+  },
+  "above": {
+    "steps": [],
+    "ended": "noCrossing"
+  }
+}
