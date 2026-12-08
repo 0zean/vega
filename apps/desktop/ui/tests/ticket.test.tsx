@@ -388,7 +388,11 @@ describe("fresh prices on every ticket", () => {
     fireEvent.click(review);
     await within(ticket).findByRole("button", { name: "Submit" });
     expect(loadsIn(log)).toBe(2);
-    expect(log.slice(-2)).toEqual(["loadChain", "reviewOrder"]);
+    // The second load came before the review. A price the ticket was still
+    // settling on when Review was clicked may answer in between: the claim
+    // is the order of the load and the review, so prices are left out.
+    const calls = log.filter((call) => call !== "ticket");
+    expect(calls).toEqual(["loadChain", "loadChain", "reviewOrder"]);
   });
 
   test("M7-03 3: typing a limit prices again without loading the chain again", async () => {
