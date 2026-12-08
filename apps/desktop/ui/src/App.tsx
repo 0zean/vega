@@ -19,7 +19,13 @@ import {
   type TemplateView,
   type TradeRequest,
 } from "./bindings";
-import { type Listed, legsFromView } from "./chain/edit";
+import {
+  type Listed,
+  legsFromView,
+  moveToStrike,
+  nearestStrike,
+  strikeHandles,
+} from "./chain/edit";
 import {
   addLeg,
   analysisSource,
@@ -34,7 +40,7 @@ import type { DecodedAnalysis } from "./payload";
 import type { Ghost } from "./chart/model";
 import { DEFAULT_MODEL, DateControl, ModelControls, StrategyBar, SymbolBar } from "./screen/Bars";
 import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
-import { ChartPanel } from "./screen/ChartPanel";
+import { ChartPanel, type StrikeDragHandlers } from "./screen/ChartPanel";
 import { HedgePlan, planMarkers } from "./screen/HedgePlan";
 import {
   DEFAULT_TIGHTNESS,
@@ -85,6 +91,22 @@ function legsKey(legs: { symbol: string; leg: { quantity: number } }[]): string 
 export function defaultTarget(view: { maxProfit: ExtremeView } | null): number | null {
   if (!view || view.maxProfit.kind !== "bounded" || !(view.maxProfit.amount > 0)) return null;
   return Math.round(view.maxProfit.amount * 50) / 100;
+}
+
+/**
+ * A leg's handle being dragged: the legs and the analysis as they were
+ * when it was taken hold of, the strike the pointer is nearest now, and
+ * the analysis of the legs at a strike it has been over, once that came.
+ */
+interface StrikeDrag {
+  /** Which drag this is, so a reply that outlives its drag is known. */
+  id: number;
+  index: number;
+  legs: DraftLeg[];
+  from: number;
+  strike: number;
+  before: DecodedAnalysis;
+  preview: { strike: number; analysis: DecodedAnalysis } | null;
 }
 
 const HEDGE_COST = 0.002;
@@ -179,6 +201,13 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // While a what-if is active: the horizon curve it is compared against.
   const [ghost, setGhost] = useState<Ghost | undefined>(undefined);
   const latest = useRef(0);
+  // A leg's handle being dragged along the price axis.
+  const [strikeDrag, setStrikeDrag] = useState<StrikeDrag | null>(null);
+  // The same for the replies still on their way, with whether one is: a
+  // drag has at most one analysis in flight.
+  const dragNow = useRef<StrikeDrag | null>(null);
+  const dragFlying = useRef(false);
+  const dragCount = useRef(0);
 
   const clearDraft = useCallback(() => {
     setDraft(EMPTY_DRAFT);
@@ -581,6 +610,138 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     },
     [liveSymbol, fixture],
   );
+  // What `onLegs` would have analysed for these legs: a drag's previews
+  // ask for exactly what letting go will.
+  const sourceOfLegs = useCallback(
+    (legs: DraftLeg[]): AnalysisSource | null => {
+      if (legs.length === 0) return null;
+      if (liveSymbol !== null) {
+        return analysisSource(
+          { underlying: liveSymbol, legs: withoutEntries(legs) },
+          fixture,
+          preset,
+        );
+      }
+      return fixture
+        ? {
+            kind: "fixture",
+            fixture: fixture.id,
+            preset,
+            legs: legs.map(({ symbol, leg }) => ({ symbol, quantity: leg.quantity })),
+          }
+        : null;
+    },
+    [liveSymbol, fixture, preset],
+  );
+  // Asks for the analysis of the dragged leg at the strike it is over,
+  // unless a reply is still on its way: then that reply asks, when it
+  // comes, for wherever the pointer has got to. A reply for a strike the
+  // pointer has left is dropped, and so is one that outlives its drag.
+  const previewNow = useRef(() => {});
+  const previewStrike = useCallback(() => {
+    const drag = dragNow.current;
+    if (!drag || dragFlying.current) return;
+    if (drag.strike === drag.from || drag.preview?.strike === drag.strike) return;
+    const moved = moveToStrike(listing, drag.legs, drag.index, drag.strike);
+    const source = moved ? sourceOfLegs(moved.legs) : null;
+    if (!source) return;
+    const strike = drag.strike;
+    const settle = (analysis: DecodedAnalysis | null) => {
+      dragFlying.current = false;
+      const now = dragNow.current;
+      // The same drag, still over the strike this reply is for.
+      if (now && now.id === drag.id && now.strike === strike) {
+        if (analysis) {
+          const next = { ...now, preview: { strike, analysis } };
+          dragNow.current = next;
+          setStrikeDrag(next);
+        }
+        return;
+      }
+      previewNow.current();
+    };
+    dragFlying.current = true;
+    ipc.analyze({ source, evaluateDays: days, model }).then(
+      (analysis) => settle(analysis),
+      () => settle(null),
+    );
+  }, [ipc, listing, sourceOfLegs, days, model]);
+  previewNow.current = previewStrike;
+  const endDrag = useCallback(() => {
+    dragNow.current = null;
+    setStrikeDrag(null);
+  }, []);
+  const strikeDragging = useMemo<StrikeDragHandlers | undefined>(() => {
+    const legs = editableLegs;
+    const before = analysis;
+    // Wherever there are chips to edit and a chart to drag them on.
+    if (!legs || !before) return undefined;
+    return {
+      onGrab: (index) => {
+        const strike = legs[index]?.leg.strike;
+        if (strike === null || strike === undefined) return;
+        const drag = { id: ++dragCount.current, index, legs, from: strike, strike, before, preview: null };
+        dragNow.current = drag;
+        setStrikeDrag(drag);
+      },
+      onMove: (price) => {
+        const drag = dragNow.current;
+        const leg = drag?.legs[drag.index];
+        if (!drag || !leg) return;
+        const strike = nearestStrike(listing, leg.leg, price);
+        if (strike === null || strike === drag.strike) return;
+        const next = { ...drag, strike };
+        dragNow.current = next;
+        setStrikeDrag(next);
+        previewNow.current();
+      },
+      onDrop: () => {
+        const drag = dragNow.current;
+        endDrag();
+        if (!drag || drag.strike === drag.from) return;
+        const moved = moveToStrike(listing, drag.legs, drag.index, drag.strike);
+        if (!moved) return;
+        // The curve already drawn for these legs stays until their own
+        // analysis comes.
+        if (drag.preview?.strike === drag.strike) setAnalysis(drag.preview.analysis);
+        onLegs(moved.legs);
+      },
+      onCancel: endDrag,
+    };
+  }, [editableLegs, analysis, listing, onLegs, endDrag]);
+  // A drag whose chart has gone from under it is given up.
+  const canDrag = strikeDragging !== undefined;
+  useEffect(() => {
+    if (!canDrag) endDrag();
+  }, [canDrag, endDrag]);
+  // Held, the handle and the chips show the legs as they would be let go;
+  // the chart shows the last analysis that came for them, over the grey
+  // ghost of the position as it was.
+  const draggedLegs = useMemo(() => {
+    if (!strikeDrag) return null;
+    return moveToStrike(listing, strikeDrag.legs, strikeDrag.index, strikeDrag.strike)?.legs ?? null;
+  }, [strikeDrag, listing]);
+  const handles = useMemo(
+    () =>
+      strikeDrag
+        ? strikeHandles(strikeDrag.legs, strikeDrag)
+        : editableLegs
+          ? strikeHandles(editableLegs)
+          : undefined,
+    [strikeDrag, editableLegs],
+  );
+  const charted = strikeDrag
+    ? strikeDrag.strike === strikeDrag.from
+      ? strikeDrag.before
+      : (strikeDrag.preview?.analysis ?? strikeDrag.before)
+    : analysis;
+  const dragGhost = useMemo<Ghost | undefined>(
+    () =>
+      strikeDrag
+        ? { grid: strikeDrag.before.curves.grid, values: strikeDrag.before.curves.horizon }
+        : undefined,
+    [strikeDrag],
+  );
   // The moment the live chain's quotes describe: when it moves, the shell
   // holds a new chain and the analysis is asked for again.
   const chainAsOf = chain?.asOf ?? null;
@@ -873,7 +1034,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
         liveTemplates={liveSymbol !== null ? (liveTemplates ?? []) : null}
         liveTemplate={liveTemplate}
         onTemplate={onTemplate}
-        legs={editableLegs}
+        legs={draggedLegs ?? editableLegs}
         listing={listing}
         onLegs={onLegs}
         edited={edited}
@@ -918,8 +1079,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             </p>
           )}
           <ChartPanel
-            analysis={analysis}
-            ghost={selection?.ghost ?? ghost}
+            analysis={charted}
+            ghost={dragGhost ?? selection?.ghost ?? ghost}
+            handles={handles}
+            strikeDrag={strikeDragging}
             candidate={selection?.candidate}
             exits={exits}
             onExit={(line, level) => (line === "target" ? onTarget(level) : onLimit(level))}

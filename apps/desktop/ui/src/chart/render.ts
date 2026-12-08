@@ -4,7 +4,7 @@
 
 import { formatMoney, formatPrice, formatSigned, formatTick } from "../format";
 import type { ChartContext } from "./context";
-import type { ChartModel, Exits, PlanMarker, Viewport } from "./model";
+import type { ChartModel, Exits, PlanMarker, StrikeHandle, Viewport } from "./model";
 import { type LinearScale, linearScale } from "./scale";
 
 export const MARGIN = { left: 64, right: 16, top: 16, bottom: 32 } as const;
@@ -33,6 +33,8 @@ export const THEME = {
   loss: "#dc2626",
   plan: "#7c3aed",
   planHighlight: "#4c1d95",
+  handle: "#1b1f2a",
+  handleHeld: "#2563eb",
   crosshair: "#475569",
   font: "11px system-ui, sans-serif",
 } as const;
@@ -71,6 +73,7 @@ export function layout(model: ChartModel, viewport: Viewport): Frame {
   const n = model.grid.length;
   let x0 = n > 0 ? (model.grid[0] ?? 0) : 0;
   let x1 = n > 0 ? (model.grid[n - 1] ?? 1) : 1;
+  if (model.domain) [x0, x1] = model.domain;
   if (!(x1 > x0)) [x0, x1] = [x0 - 1, x0 + 1];
 
   // Zero is always on the chart, so profit and loss read against it.
@@ -522,6 +525,80 @@ function drawPlan(ctx: ChartContext, frame: Frame, model: ChartModel): void {
   });
 }
 
+/** Half the width and height of a handle's diamond, in pixels. */
+export const HANDLE_SIZE = 6;
+/** How far apart handles at one strike are stacked. */
+const HANDLE_STACK = 14;
+/** How near a handle's centre, in pixels, a press must be to take hold of it. */
+export const HANDLE_GRAB = 7;
+
+/**
+ * The strike handles inside the chart's price range, with where each is
+ * drawn: standing on the price axis at its strike. Handles at one strike
+ * are stacked upwards in the legs' order, so each can be reached.
+ */
+export function handleMarkers(
+  model: ChartModel,
+  frame: Frame,
+): (StrikeHandle & { x: number; y: number })[] {
+  const stacked = new Map<number, number>();
+  return (model.handles ?? []).flatMap((handle) => {
+    if (!inside(frame, handle.strike)) return [];
+    const slot = stacked.get(handle.strike) ?? 0;
+    stacked.set(handle.strike, slot + 1);
+    return [
+      {
+        ...handle,
+        x: frame.x(handle.strike),
+        y: frame.plot.bottom - HANDLE_SIZE - HANDLE_STACK * slot,
+      },
+    ];
+  });
+}
+
+/** The leg whose handle is at a point of the chart, if the point is on one. */
+export function handleAt(model: ChartModel, viewport: Viewport, px: number, py: number): number | null {
+  const frame = layout(model, viewport);
+  let found: { leg: number; gap: number } | null = null;
+  for (const { leg, x, y } of handleMarkers(model, frame)) {
+    const gap = Math.max(Math.abs(x - px), Math.abs(y - py));
+    if (gap <= HANDLE_GRAB && (!found || gap < found.gap)) found = { leg, gap };
+  }
+  return found?.leg ?? null;
+}
+
+/** The price a pointer at `px` is over, kept inside the chart's range. */
+export function priceAt(model: ChartModel, viewport: Viewport, px: number): number {
+  const { x, plot } = layout(model, viewport);
+  return x.invert(Math.min(Math.max(px, plot.left), plot.right));
+}
+
+/** The strike handles: a diamond on the price axis for each leg, named beside it. */
+function drawHandles(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+  const { plot } = frame;
+  for (const handle of handleMarkers(model, frame)) {
+    const colour = handle.held ? THEME.handleHeld : THEME.handle;
+    ctx.strokeStyle = colour;
+    ctx.fillStyle = handle.held ? colour : THEME.background;
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([]);
+    ctx.beginPath();
+    ctx.moveTo(handle.x, handle.y - HANDLE_SIZE);
+    ctx.lineTo(handle.x + HANDLE_SIZE, handle.y);
+    ctx.lineTo(handle.x, handle.y + HANDLE_SIZE);
+    ctx.lineTo(handle.x - HANDLE_SIZE, handle.y);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = colour;
+    ctx.font = THEME.font;
+    ctx.textBaseline = "middle";
+    const right = handle.x > (plot.left + plot.right) / 2;
+    ctx.textAlign = right ? "right" : "left";
+    ctx.fillText(handle.label, handle.x + (right ? -1 : 1) * (HANDLE_SIZE + 4), handle.y);
+  }
+}
+
 /** Where breakeven markers go: on the zero line, inside the chart. */
 export function breakevenMarkers(model: ChartModel, frame: Frame): { x: number; y: number }[] {
   return model.breakevens
@@ -609,6 +686,7 @@ export function renderChart(ctx: ChartContext, model: ChartModel, viewport: View
   drawPlan(ctx, frame, model);
 
   drawBreakevens(ctx, frame, model);
+  drawHandles(ctx, frame, model);
   drawCrosshair(ctx, frame, model);
   return frame;
 }

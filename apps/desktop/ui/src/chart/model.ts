@@ -30,6 +30,24 @@ export interface ChartModel {
   exits?: Exits;
   /** The hedge plan's steps: a vertical marker at each one's price. */
   plan?: PlanMarker[];
+  /** A handle on the price axis for each leg that can be dragged to another strike. */
+  handles?: StrikeHandle[];
+  /**
+   * The price range drawn, where it is not the grid's own: while a handle
+   * is dragged the axis stays as it was when the drag began.
+   */
+  domain?: [number, number];
+}
+
+/** A leg's handle on the price axis. */
+export interface StrikeHandle {
+  /** The leg's place among the legs on screen. */
+  leg: number;
+  strike: number;
+  /** The leg, as its chip names it. */
+  label: string;
+  /** Being dragged. */
+  held?: boolean;
 }
 
 /** One step of the hedge plan on the chart. */

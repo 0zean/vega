@@ -5,6 +5,8 @@
 // button, a key and a test all reach the same answer.
 
 import type { LegView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+import type { StrikeHandle } from "../chart/model";
+import { legLabel } from "../screen/stats";
 import type { DraftLeg } from "./rows";
 
 /** One expiry's listed contracts, strikes ascending. Both a live chain's
@@ -181,6 +183,16 @@ export function applyEdit(
   if (result === "removed") {
     return { legs: legs.filter((_, i) => i !== index), index: null };
   }
+  return placed(legs, index, result);
+}
+
+/** `legs` with the leg at `index` become `result`, netted with any other
+ * leg already on that contract. */
+function placed(
+  legs: DraftLeg[],
+  index: number,
+  result: DraftLeg,
+): { legs: DraftLeg[]; index: number | null } {
   const other = legs.findIndex((l, i) => i !== index && l.symbol === result.symbol);
   if (other < 0) {
     return { legs: legs.map((l, i) => (i === index ? result : l)), index };
@@ -192,6 +204,61 @@ export function applyEdit(
   const place = Math.min(index, other);
   const merged: DraftLeg = { symbol: result.symbol, leg: { ...result.leg, quantity: net } };
   return { legs: [...rest.slice(0, place), merged, ...rest.slice(place)], index: place };
+}
+
+/**
+ * The listed strike nearest `price` that `leg` can be moved to: one of its
+ * own expiry that lists its right. Halfway between two, the lower. Null
+ * for a leg that is not an option the listing has an expiry for.
+ */
+export function nearestStrike(listing: Listed[], leg: LegView, price: number): number | null {
+  const { expiry, right } = leg;
+  if (expiry === null || right === null || !Number.isFinite(price)) return null;
+  const rows = listing.find((e) => e.expiry === expiry)?.strikes ?? [];
+  let nearest: number | null = null;
+  for (const row of rows) {
+    if (cellOf(row, right) === null) continue;
+    if (nearest === null || Math.abs(row.strike - price) < Math.abs(nearest - price)) {
+      nearest = row.strike;
+    }
+  }
+  return nearest;
+}
+
+/**
+ * `legs` with the leg at `index` moved to `strike` of its own expiry, as
+ * pressing its strike buttons until it got there would leave them: a leg
+ * moved onto another leg's contract nets with it. Null when that expiry
+ * does not list the strike for the leg's right.
+ */
+export function moveToStrike(
+  listing: Listed[],
+  legs: DraftLeg[],
+  index: number,
+  strike: number,
+): { legs: DraftLeg[]; index: number | null } | null {
+  const leg = legs[index];
+  if (!leg || leg.leg.right === null) return null;
+  const cell = quoteOf(listing, { ...leg.leg, strike });
+  if (!cell) return null;
+  return placed(legs, index, { symbol: cell.symbol, leg: { ...leg.leg, strike } });
+}
+
+/**
+ * The chart's strike handles: one for each option leg, at its strike and
+ * labelled as its chip is. While one is being dragged, `held` is its place
+ * in `legs` and the strike it is over, and that handle is drawn there.
+ */
+export function strikeHandles(
+  legs: DraftLeg[],
+  held?: { index: number; strike: number },
+): StrikeHandle[] {
+  return legs.flatMap(({ leg }, index) => {
+    if (leg.strike === null || leg.right === null || leg.expiry === null) return [];
+    const isHeld = held?.index === index;
+    const strike = isHeld ? held.strike : leg.strike;
+    return [{ leg: index, strike, label: legLabel({ ...leg, strike }), held: isHeld }];
+  });
 }
 
 /** A quote wider than this share of its mid is flagged. */
