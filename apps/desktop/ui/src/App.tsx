@@ -14,6 +14,7 @@ import {
   type ModelRequest,
   type PositionTicket,
   type PositionView,
+  type QuoteEvent,
   type SettingsView,
   type StatisticsView,
   type TemplateView,
@@ -35,6 +36,7 @@ import {
   sameSource,
   withoutEntries,
 } from "./chain/rows";
+import { type QuotesMoved, REANALYSE_EVERY_MS, applyQuotes } from "./chain/quotes";
 import { describeError as describe, type Ipc, isSuperseded } from "./ipc";
 import type { DecodedAnalysis } from "./payload";
 import type { Ghost } from "./chart/model";
@@ -68,8 +70,14 @@ export const CHAIN_EVERY_MS = 30_000;
 
 /** A chain as last loaded: the moment its quotes describe, and when it came. */
 type ChainStamp = {
+  /** As of the newest quote on screen, streamed quotes included. */
   asOf: string;
+  /** As of its last load: what a reload moves, and with it the analysis. */
+  loadedAsOf: string;
   at: number;
+  /** The moment the newest streamed quote describes, on this machine's
+   * clock; null until one has come. */
+  quotedAt: number | null;
   spot: number;
   templates: TemplateView[];
   /** The contracts it lists: what a leg can be edited onto. */
@@ -325,7 +333,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       ...held,
       [chain.underlying]: {
         asOf: chain.asOf,
+        loadedAsOf: chain.asOf,
         at: Date.now(),
+        quotedAt: held[chain.underlying]?.quotedAt ?? null,
         spot: chain.spot,
         templates: chain.templates,
         expiries: chain.expiries,
@@ -744,7 +754,86 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   );
   // The moment the live chain's quotes describe: when it moves, the shell
   // holds a new chain and the analysis is asked for again.
-  const chainAsOf = chain?.asOf ?? null;
+  const chainAsOf = chain?.loadedAsOf ?? null;
+
+  // The quote stream (M8-06). While a live chain is on screen the shell is
+  // told its symbol and legs, and streams their quotes: each event's quotes
+  // go into the chain on screen at once, and the analysis is run again on
+  // them at most once a second, the strip after it as after any analysis.
+  // The 30-second reload carries on beside it.
+  const quotesIpc = ipc.quotes;
+  const [streaming, setStreaming] = useState<boolean | null>(null);
+  const [streamed, setStreamed] = useState<QuotesMoved | null>(null);
+  // Bumped to run the analysis again on streamed quotes.
+  const [quoteTick, setQuoteTick] = useState(0);
+  const reanalysis = useRef<{ last: number; timer: ReturnType<typeof setTimeout> | null }>({
+    last: Number.NEGATIVE_INFINITY,
+    timer: null,
+  });
+  const onQuoteEvent = useCallback((event: QuoteEvent) => {
+    if (event.kind === "status") {
+      setStreaming(event.streaming);
+      return;
+    }
+    setStreamed(event);
+    setChains((held) => {
+      const chain = held[event.underlying];
+      if (!chain) return held;
+      // A quote stamped ahead of this machine's clock is no newer than now.
+      const described = Math.min(Date.now(), Date.parse(event.asOf));
+      return {
+        ...held,
+        [event.underlying]: {
+          ...chain,
+          asOf: event.asOf,
+          quotedAt: Number.isFinite(described)
+            ? Math.max(described, chain.quotedAt ?? described)
+            : chain.quotedAt,
+          expiries: applyQuotes(chain.expiries, event.quotes),
+        },
+      };
+    });
+    // Now if a second has passed since the last run; otherwise once, when
+    // it has, on whatever has come by then.
+    const pace = reanalysis.current;
+    const run = () => {
+      pace.last = Date.now();
+      pace.timer = null;
+      setQuoteTick((tick) => tick + 1);
+    };
+    const wait = pace.last + REANALYSE_EVERY_MS - Date.now();
+    if (wait <= 0) run();
+    else if (pace.timer === null) pace.timer = setTimeout(run, wait);
+  }, []);
+  const watchedLegs = useMemo(
+    () => JSON.stringify(liveSymbol !== null ? draft.legs.map((l) => l.symbol) : []),
+    [liveSymbol, draft],
+  );
+  const chainHeld = chain !== null;
+  const watching = useRef(false);
+  const unwatch = useCallback(() => {
+    if (!watching.current) return;
+    watching.current = false;
+    const pace = reanalysis.current;
+    if (pace.timer !== null) clearTimeout(pace.timer);
+    pace.timer = null;
+    quotesIpc?.unwatch().catch(() => {});
+    setStreaming(null);
+    setStreamed(null);
+  }, [quotesIpc]);
+  useEffect(() => {
+    // An offline fixture opens no stream, and closes the one there was.
+    if (!quotesIpc || liveSymbol === null || !chainHeld) {
+      unwatch();
+      return;
+    }
+    watching.current = true;
+    quotesIpc
+      .watch({ underlying: liveSymbol, legs: JSON.parse(watchedLegs) as string[] }, onQuoteEvent)
+      // Without the stream the reloads are all there is, as before it.
+      .catch(() => setStreaming(false));
+  }, [quotesIpc, liveSymbol, chainHeld, watchedLegs, onQuoteEvent, unwatch]);
+  useEffect(() => unwatch, [unwatch]);
 
   useEffect(() => {
     if (source) {
@@ -755,7 +844,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       setAnalysis(null);
       setError(null);
     }
-  }, [source, days, model, request, chainAsOf]);
+  }, [source, days, model, request, chainAsOf, quoteTick]);
 
   // Path statistics follow the analysis on screen: asked for once it is
   // drawn, with what it was asked with, and again when the chain behind it
@@ -1018,6 +1107,8 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             : null
         }
         loadedAt={chain?.at ?? null}
+        quotedAt={chain?.quotedAt ?? null}
+        streaming={liveSymbol !== null ? streaming : null}
         noKeys={account.status === "loaded" && account.account.balances === null}
         problem={symbolProblem}
         loading={symbolLoading}
@@ -1133,6 +1224,7 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           initialSymbol={liveSymbol ?? undefined}
           onLeg={onLeg}
           onLoaded={noteChain}
+          streamed={streamed}
           onClose={() => setChainOpen(false)}
         />}
       {trading && source && ticketOpen && (

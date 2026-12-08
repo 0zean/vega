@@ -855,6 +855,14 @@ table.scoreboard .scored-from {
 }
 
 /* The live chain has missed its reloads (M8-05). */
+.symbol-bar .stream-state {
+  font-size: 12px;
+}
+
+.symbol-bar .stream-state.polling {
+  color: #b45309;
+}
+
 .symbol-bar .chain-age.stale {
   color: var(--short);
   font-weight: 600;

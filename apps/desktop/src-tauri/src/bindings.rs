@@ -220,6 +220,8 @@ pub fn render() -> String {
     declare::<WeightedView>(&cfg, &mut out);
     declare::<P50View>(&cfg, &mut out);
     declare::<StatisticsView>(&cfg, &mut out);
+    declare::<crate::dto::QuoteWatchRequest>(&cfg, &mut out);
+    declare::<crate::dto::QuoteEvent>(&cfg, &mut out);
     declare::<IpcError>(&cfg, &mut out);
 
     out.push_str("/** What must be sent to enable live trading for the session. */\n");
@@ -283,6 +285,8 @@ pub fn render() -> String {
     out.push_str("  chooseEnvironment: \"choose_environment\",\n");
     out.push_str("  saveFredKey: \"save_fred_key\",\n");
     out.push_str("  updateRates: \"update_rates\",\n");
+    out.push_str("  watchQuotes: \"watch_quotes\",\n");
+    out.push_str("  unwatchQuotes: \"unwatch_quotes\",\n");
     out.push_str("} as const;\n");
     out
 }

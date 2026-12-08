@@ -342,7 +342,7 @@ fn to_f64(value: Decimal) -> f64 {
     f64::try_from(value).unwrap_or(f64::NAN)
 }
 
-fn rfc3339(at: vega_domain::Timestamp) -> String {
+pub(crate) fn rfc3339(at: vega_domain::Timestamp) -> String {
     at.format("%Y-%m-%dT%H:%M:%SZ").to_string()
 }
 
@@ -1600,6 +1600,37 @@ pub struct ChainRequest {
     pub underlying: String,
     /// Also return adjusted (non-standard) series, flagged.
     pub include_nonstandard: bool,
+}
+
+/// What the screen is showing live, for the quote stream: an underlying
+/// and the OCC symbols of the legs on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct QuoteWatchRequest {
+    pub underlying: String,
+    pub legs: Vec<String>,
+}
+
+/// What the quote stream tells the screen.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(
+    tag = "kind",
+    rename_all = "camelCase",
+    rename_all_fields = "camelCase"
+)]
+pub enum QuoteEvent {
+    /// The quotes that moved in the last window, at most ten times a
+    /// second. The chain the shell holds already has them.
+    Quotes {
+        underlying: String,
+        /// RFC 3339, UTC: the latest moment any quote of the chain
+        /// describes now.
+        as_of: String,
+        quotes: Vec<QuoteCellView>,
+    },
+    /// Whether quotes are being streamed. When they are not, the chain is
+    /// only as fresh as its last reload.
+    Status { streaming: bool },
 }
 
 /// One contract's market in a chain row.

@@ -7,6 +7,11 @@
 //! error that reconnecting cannot fix (bad keys, a plan without the feed)
 //! ends the stream with a typed [`StreamError`].
 //!
+//! The symbols can change while the stream runs ([`QuoteStream::follow`]):
+//! what is no longer wanted is unsubscribed and what is new subscribed, on
+//! the connection already open. [`StreamStats::streaming`] says whether a
+//! connection is subscribed now.
+//!
 //! Connections come from a [`Connector`], so tests can serve the protocol
 //! over in-memory pipes on Tokio's paused clock while production uses
 //! [`WebSocketConnector`].
@@ -22,7 +27,7 @@ use std::time::Duration;
 use futures_util::{SinkExt, StreamExt};
 use rmpv::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::mpsc;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::Message;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
@@ -130,6 +135,8 @@ pub struct StreamStats {
     malformed: AtomicU64,
     reconnects: AtomicU64,
     listens: AtomicU64,
+    /// Whether a connection is subscribed now.
+    streaming: watch::Sender<bool>,
 }
 
 impl StreamStats {
@@ -149,6 +156,27 @@ impl StreamStats {
     /// stream rereads its open orders whenever this moves.
     pub fn listens(&self) -> u64 {
         self.listens.load(Ordering::Relaxed)
+    }
+
+    /// Whether the quote stream has a connection that is subscribed: false
+    /// until the first one is, and from the moment one is lost until the
+    /// next is.
+    pub fn streaming(&self) -> bool {
+        *self.streaming.borrow()
+    }
+
+    /// [`StreamStats::streaming`], to wait on: it changes each time the
+    /// stream starts or stops delivering.
+    pub fn watch_streaming(&self) -> watch::Receiver<bool> {
+        self.streaming.subscribe()
+    }
+
+    fn set_streaming(&self, streaming: bool) {
+        self.streaming.send_if_modified(|held| {
+            let changed = *held != streaming;
+            *held = streaming;
+            changed
+        });
     }
 
     pub(crate) fn count_listen(&self) {
@@ -229,15 +257,26 @@ impl<C: Connector> QuoteStream<C> {
         symbols: &[OccSymbol],
         updates: mpsc::Sender<QuoteUpdate>,
     ) -> Result<(), StreamError> {
-        if symbols.len() > QUOTE_SUBSCRIPTION_LIMIT {
-            return Err(StreamError::TooManySymbols {
-                requested: symbols.len(),
-                limit: QUOTE_SUBSCRIPTION_LIMIT,
-            });
-        }
+        // Kept for as long as the stream runs: the symbols never change.
+        let (_fixed, wanted) = watch::channel(symbols.to_vec());
+        self.follow(wanted, updates).await
+    }
+
+    /// [`QuoteStream::run`] for symbols that change: the stream is
+    /// subscribed to whatever `wanted` holds. When it changes, the symbols
+    /// no longer in it are unsubscribed and the new ones subscribed, on the
+    /// connection already open; a reconnection subscribes to what it holds
+    /// then. More symbols than one connection allows ends the stream.
+    pub async fn follow(
+        &self,
+        mut wanted: watch::Receiver<Vec<OccSymbol>>,
+        updates: mpsc::Sender<QuoteUpdate>,
+    ) -> Result<(), StreamError> {
         let mut backoff = self.config.first_backoff;
         loop {
-            let subscribed = match self.session(symbols, &updates).await {
+            let ended = self.session(&mut wanted, &updates).await;
+            self.stats.set_streaming(false);
+            let subscribed = match ended {
                 Ended::ConsumerGone => return Ok(()),
                 Ended::Fatal(error) => {
                     tracing::warn!(%error, "alpaca stream stopped");
@@ -260,7 +299,15 @@ impl<C: Connector> QuoteStream<C> {
         }
     }
 
-    async fn session(&self, symbols: &[OccSymbol], updates: &mpsc::Sender<QuoteUpdate>) -> Ended {
+    async fn session(
+        &self,
+        wanted: &mut watch::Receiver<Vec<OccSymbol>>,
+        updates: &mpsc::Sender<QuoteUpdate>,
+    ) -> Ended {
+        let mut subscribed = match within_limit(wanted.borrow_and_update().clone()) {
+            Ok(symbols) => symbols,
+            Err(error) => return Ended::Fatal(error),
+        };
         let mut socket = match self.connector.connect().await {
             Ok(socket) => socket,
             Err(error) => {
@@ -278,11 +325,20 @@ impl<C: Connector> QuoteStream<C> {
         if let Err(ended) = self.await_success(&mut socket, "authenticated").await {
             return ended;
         }
-        if send(&mut socket, &subscribe_frame(symbols)).await.is_err() {
+        // With nothing wanted yet there is nothing to ask for: the
+        // connection waits, authenticated, for the first symbols.
+        if !subscribed.is_empty()
+            && send(&mut socket, &subscription_frame("subscribe", &subscribed))
+                .await
+                .is_err()
+        {
             return Ended::Lost { subscribed: false };
         }
-        tracing::info!(symbols = symbols.len(), "alpaca stream subscribed");
+        tracing::info!(symbols = subscribed.len(), "alpaca stream subscribed");
+        self.stats.set_streaming(true);
 
+        // Once whoever chose the symbols has gone they cannot change.
+        let mut watching = true;
         loop {
             // Watch the receiver too: quotes already buffered in the channel
             // mean no further send would notice that the consumer has gone.
@@ -291,6 +347,38 @@ impl<C: Connector> QuoteStream<C> {
                 () = updates.closed() => {
                     let _ = socket.close(None).await;
                     return Ended::ConsumerGone;
+                }
+                changed = wanted.changed(), if watching => {
+                    if changed.is_err() {
+                        watching = false;
+                        continue;
+                    }
+                    let now = match within_limit(wanted.borrow_and_update().clone()) {
+                        Ok(symbols) => symbols,
+                        Err(error) => return Ended::Fatal(error),
+                    };
+                    let kept: HashSet<&OccSymbol> = now.iter().collect();
+                    let held: HashSet<&OccSymbol> = subscribed.iter().collect();
+                    let dropped: Vec<OccSymbol> =
+                        subscribed.iter().filter(|s| !kept.contains(s)).cloned().collect();
+                    let added: Vec<OccSymbol> =
+                        now.iter().filter(|s| !held.contains(s)).cloned().collect();
+                    for (action, symbols) in [("unsubscribe", &dropped), ("subscribe", &added)] {
+                        if !symbols.is_empty()
+                            && send(&mut socket, &subscription_frame(action, symbols))
+                                .await
+                                .is_err()
+                        {
+                            return Ended::Lost { subscribed: true };
+                        }
+                    }
+                    tracing::info!(
+                        dropped = dropped.len(),
+                        added = added.len(),
+                        "alpaca stream subscriptions changed"
+                    );
+                    subscribed = now;
+                    continue;
                 }
             };
             let bytes = match next {
@@ -414,10 +502,22 @@ fn auth_frame(keys: &Credentials) -> Value {
     ])
 }
 
-fn subscribe_frame(symbols: &[OccSymbol]) -> Value {
+/// `symbols`, unless they are more than one connection allows.
+fn within_limit(symbols: Vec<OccSymbol>) -> Result<Vec<OccSymbol>, StreamError> {
+    if symbols.len() > QUOTE_SUBSCRIPTION_LIMIT {
+        return Err(StreamError::TooManySymbols {
+            requested: symbols.len(),
+            limit: QUOTE_SUBSCRIPTION_LIMIT,
+        });
+    }
+    Ok(symbols)
+}
+
+/// A `subscribe` or `unsubscribe` message for the quotes of `symbols`.
+fn subscription_frame(action: &str, symbols: &[OccSymbol]) -> Value {
     let quotes = symbols.iter().map(|s| Value::from(s.to_string())).collect();
     Value::Map(vec![
-        ("action".into(), "subscribe".into()),
+        ("action".into(), action.into()),
         ("quotes".into(), Value::Array(quotes)),
     ])
 }

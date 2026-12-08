@@ -196,6 +196,22 @@ impl LiveChains {
             .copied()
     }
 
+    /// Takes a snapshot of streamed quotes into the chain held for its
+    /// underlying, and returns the chain then held; `None` when none is.
+    ///
+    /// The chain held keeps its contracts and its spot, which are a load's
+    /// to say, and each contract takes the streamed quote where that is
+    /// the later one. So a load that finished while the stream's snapshot
+    /// was being put together is not undone by it, and a load after it
+    /// does not put back the quotes it replaced ([`merge`]).
+    pub fn streamed(&self, snapshot: &ChainSnapshot) -> Option<Arc<ChainSnapshot>> {
+        let mut held = self.lock();
+        let current = held.get(snapshot.underlying())?;
+        let merged = Arc::new(merge(snapshot, current));
+        held.insert(snapshot.underlying().clone(), Arc::clone(&merged));
+        Some(merged)
+    }
+
     /// The chain last loaded for `underlying`.
     pub fn latest(&self, underlying: &Symbol) -> Option<Arc<ChainSnapshot>> {
         self.lock().get(underlying).cloned()

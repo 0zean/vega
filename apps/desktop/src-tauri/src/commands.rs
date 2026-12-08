@@ -142,6 +142,8 @@ pub struct Shell<K, A = NoAccount> {
     /// stop one: a run still going stops when it sees a later number
     /// (M11-08).
     backtest_asked: AtomicU64,
+    /// What the screen is showing live, for the quote stream (M8-06).
+    quotes: crate::quotes::Quotes,
 }
 
 impl<K: Clock> Shell<K> {
@@ -427,6 +429,7 @@ impl<K: Clock, A> Shell<K, A> {
             policy_asked: AtomicU64::new(0),
             plan_asked: AtomicU64::new(0),
             backtest_asked: AtomicU64::new(0),
+            quotes: crate::quotes::Quotes::default(),
         }
     }
 
@@ -454,6 +457,11 @@ impl<K: Clock, A> Shell<K, A> {
     /// The live chains loaded so far, shared by the drawer and the archive.
     pub fn live(&self) -> &LiveChains {
         &self.live
+    }
+
+    /// What the screen is showing live, for the quote stream.
+    pub fn quotes(&self) -> &crate::quotes::Quotes {
+        &self.quotes
     }
 
     /// The baseline figures of a live `chain`: read from its market model,

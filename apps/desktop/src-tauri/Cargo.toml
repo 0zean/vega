@@ -29,12 +29,17 @@ vega-fred = { version = "0.1.0", path = "../../../crates/vega-fred" }
 vega-app = { version = "0.1.0", path = "../../../crates/vega-app" }
 vega-domain = { version = "0.1.0", path = "../../../crates/vega-domain" }
 vega-quant = { version = "0.1.0", path = "../../../crates/vega-quant" }
-tokio = { version = "1.54.1", default-features = false, features = ["macros", "time"] }
+tokio = { version = "1.54.1", default-features = false, features = ["macros", "sync", "time"] }
 
 [build-dependencies]
 tauri-build = { version = "2.7.6", features = [] }
 
 [dev-dependencies]
+# The mock option stream of vega-alpaca's tests, which M8-06's checks drive
+# the shell with: real websockets over in-memory pipes.
+futures-util = { version = "0.3.34", default-features = false, features = ["sink", "std"] }
+rmpv = "1.3.1"
 tempfile = "3.27.0"
-tokio = { version = "1.54.1", features = ["rt", "macros", "sync"] }
+tokio = { version = "1.54.1", features = ["rt", "macros", "sync", "test-util", "io-util"] }
+tokio-tungstenite = { version = "0.30.0", default-features = false, features = ["handshake"] }
 vega-testkit = { path = "../../../crates/vega-testkit" }

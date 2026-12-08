@@ -19,6 +19,7 @@ pub mod history;
 pub mod journal;
 pub mod payload;
 pub mod positions;
+pub mod quotes;
 pub mod rates;
 pub mod secrets;
 pub mod settings;
@@ -37,7 +38,7 @@ use dto::{
 use tauri::Manager;
 use tauri::ipc::Response;
 use vega_alpaca::http::ReqwestTransport;
-use vega_alpaca::stream::{StreamConfig, WebSocketConnector};
+use vega_alpaca::stream::{QuoteStream, StreamConfig, WebSocketConnector, option_stream_url};
 use vega_alpaca::trade_stream::{TradeStream, trade_stream_url};
 use vega_alpaca::{Credentials, RestClient, RestConfig};
 use vega_domain::Environment;
@@ -74,6 +75,31 @@ async fn load_chain(
     request: ChainRequest,
 ) -> Result<ChainView, IpcError> {
     commands::load_chain(&shell, &request).await
+}
+
+/// Where quote events go: the channel the screen last handed over.
+#[derive(Default)]
+struct QuoteSink(std::sync::Mutex<Option<tauri::ipc::Channel<dto::QuoteEvent>>>);
+
+/// The screen shows a live underlying: its quotes are streamed to
+/// `on_event` from now on, in place of whatever was streamed before.
+/// Without API keys there is no stream, and nothing is sent.
+#[tauri::command]
+fn watch_quotes(
+    shell: tauri::State<'_, AppShell>,
+    sink: tauri::State<'_, QuoteSink>,
+    request: dto::QuoteWatchRequest,
+    on_event: tauri::ipc::Channel<dto::QuoteEvent>,
+) -> Result<(), IpcError> {
+    *sink.0.lock().unwrap_or_else(|p| p.into_inner()) = Some(on_event);
+    quotes::watch(&shell, &request)
+}
+
+/// The screen shows nothing live any more: the quote stream is closed.
+#[tauri::command]
+fn unwatch_quotes(shell: tauri::State<'_, AppShell>, sink: tauri::State<'_, QuoteSink>) {
+    quotes::unwatch(&shell);
+    *sink.0.lock().unwrap_or_else(|p| p.into_inner()) = None;
 }
 
 /// The API keys for `environment`, if saved (or, in a debug build, found
@@ -367,8 +393,8 @@ fn connect_account(environment: Environment, keys: Credentials) -> Option<Accoun
         .ok()
 }
 
-/// The tasks following the trade stream, so that new keys can stop the
-/// ones running on the old.
+/// The tasks following the trade stream and the quote stream, so that new
+/// keys can stop the ones running on the old.
 #[derive(Default)]
 struct Streams(std::sync::Mutex<Vec<tauri::async_runtime::JoinHandle<()>>>);
 
@@ -414,9 +440,29 @@ fn start_trade_stream(app: tauri::AppHandle, environment: Environment, keys: Cre
     let (updates, mut received) = tokio::sync::mpsc::channel(64);
     let stream = TradeStream::new(
         WebSocketConnector::json(trade_stream_url(environment)),
+        keys.clone(),
+        StreamConfig::default(),
+    );
+    // Option quotes, on the same keys: connected only while a live
+    // strategy is on screen (M8-06).
+    let quotes = QuoteStream::new(
+        WebSocketConnector::new(option_stream_url(RestConfig::alpaca(environment).feed)),
         keys,
         StreamConfig::default(),
     );
+    let watching = app.clone();
+    running.push(tauri::async_runtime::spawn(async move {
+        let sink = watching.clone();
+        let emit = move |event: dto::QuoteEvent| {
+            let sink = sink.state::<QuoteSink>();
+            let channel = sink.0.lock().unwrap_or_else(|p| p.into_inner());
+            // A window that has gone away is no reason to stop.
+            if let Some(channel) = channel.as_ref() {
+                let _ = channel.send(event);
+            }
+        };
+        quotes::follow(&watching.state::<AppShell>(), &quotes, &emit).await;
+    }));
     let stats = stream.stats();
     running.push(tauri::async_runtime::spawn(async move {
         if let Err(e) = stream.run(updates).await {
@@ -602,6 +648,7 @@ pub fn run() {
     tauri::Builder::default()
         .manage(shell)
         .manage(Streams::default())
+        .manage(QuoteSink::default())
         .setup(move |app| {
             load_rates(app.handle());
             start_archive(app.handle().clone());
@@ -637,7 +684,9 @@ pub fn run() {
             save_keys,
             choose_environment,
             save_fred_key,
-            update_rates
+            update_rates,
+            watch_quotes,
+            unwatch_quotes
         ])
         .run(tauri::generate_context!())
         .expect("the Tauri app failed to start");

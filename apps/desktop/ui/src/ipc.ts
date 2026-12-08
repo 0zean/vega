@@ -22,6 +22,8 @@ import {
   type OrderStatusView,
   type PolicyView,
   type PositionsView,
+  type QuoteEvent,
+  type QuoteWatchRequest,
   type ResolvedView,
   type ReviewedView,
   type SaveFredKeyRequest,
@@ -61,6 +63,18 @@ export interface Ipc {
   /** Backtests and the journal's calibration; absent where there is no
    * History view. */
   history?: HistoryIpc;
+  /** The option quote stream; absent where quotes are only polled. */
+  quotes?: QuotesIpc;
+}
+
+/** The quote stream's commands. */
+export interface QuotesIpc {
+  /** Says what is on screen live: an underlying and its legs' OCC symbols.
+   * Its quotes are streamed to `onEvent` from now on, in place of whatever
+   * was watched before. */
+  watch(request: QuoteWatchRequest, onEvent: (event: QuoteEvent) => void): Promise<void>;
+  /** Nothing live is on screen any more: the stream is closed. */
+  unwatch(): Promise<void>;
 }
 
 /** The History view's commands. */
@@ -156,6 +170,14 @@ export const tauriIpc: Ipc = {
     },
     cancelBacktest: () => invoke<void>(COMMANDS.cancelBacktest),
     journalReport: () => invoke<JournalReportView>(COMMANDS.journalReport),
+  },
+  quotes: {
+    watch: (request, onEvent) => {
+      const channel = new Channel<QuoteEvent>();
+      channel.onmessage = onEvent;
+      return invoke<void>(COMMANDS.watchQuotes, { request, onEvent: channel });
+    },
+    unwatch: () => invoke<void>(COMMANDS.unwatchQuotes),
   },
   settings: {
     get: () => invoke<SettingsView>(COMMANDS.settings),

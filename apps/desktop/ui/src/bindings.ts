@@ -1578,6 +1578,22 @@ effectiveSample: number, weighted: WeightedView, p50: P50View,
 clamped: number, };
 
 /**
+ * What the screen is showing live, for the quote stream: an underlying
+ * and the OCC symbols of the legs on it.
+ */
+export type QuoteWatchRequest = { underlying: string, legs: Array<string>, };
+
+/**
+ * What the quote stream tells the screen.
+ */
+export type QuoteEvent = { "kind": "quotes", underlying: string, 
+/**
+ * RFC 3339, UTC: the latest moment any quote of the chain
+ * describes now.
+ */
+asOf: string, quotes: Array<QuoteCellView>, } | { "kind": "status", streaming: boolean, };
+
+/**
  * Why a command failed, for the UI to show or ignore.
  */
 export type IpcError = { "kind": "superseded" } | { "kind": "data", message: string, } | { "kind": "invalid", message: string, } | { "kind": "notFound", name: string, } | { "kind": "refused", code: string, message: string, };
@@ -1649,4 +1665,6 @@ export const COMMANDS = {
   chooseEnvironment: "choose_environment",
   saveFredKey: "save_fred_key",
   updateRates: "update_rates",
+  watchQuotes: "watch_quotes",
+  unwatchQuotes: "unwatch_quotes",
 } as const;

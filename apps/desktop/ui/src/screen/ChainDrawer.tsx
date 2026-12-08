@@ -1,5 +1,6 @@
 import { type FormEvent, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { ChainView, ExpiryView, IvStandingView, QuoteCellView, RightView, StrikeRowView } from "../bindings";
+import { type QuotesMoved, applyQuotes } from "../chain/quotes";
 import { type ChainRow, chainRows, visibleRange } from "../chain/rows";
 import { describeError, type Ipc } from "../ipc";
 import { shortDate } from "./stats";
@@ -64,6 +65,7 @@ export function ChainDrawer({
   onLeg,
   onClose,
   onLoaded,
+  streamed = null,
   initialSymbol = "UVXY",
 }: {
   ipc: Pick<Ipc, "loadChain">;
@@ -71,6 +73,9 @@ export function ChainDrawer({
   initialSymbol?: string;
   /** Told each chain as it arrives, so the screen can follow it. */
   onLoaded?: (chain: ChainView) => void;
+  /** The quotes the stream last said moved: they replace the ones shown,
+   * in place, when they are for the chain shown. */
+  streamed?: QuotesMoved | null;
   onLeg: (click: LegClick) => void;
   onClose: () => void;
 }) {
@@ -102,6 +107,15 @@ export function ChainDrawer({
     },
     [ipc, onLoaded],
   );
+
+  useEffect(() => {
+    if (!streamed) return;
+    setChain((held) => {
+      if (!held || held.underlying !== streamed.underlying) return held;
+      const expiries = applyQuotes(held.expiries, streamed.quotes);
+      return expiries === held.expiries ? held : { ...held, asOf: streamed.asOf, expiries };
+    });
+  }, [streamed]);
 
   // Load once on opening. Typing a symbol loads nothing until it is submitted.
   const opening = useRef({ symbol, includeAdjusted });

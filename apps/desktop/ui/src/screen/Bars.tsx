@@ -32,29 +32,39 @@ export function ageText(ms: number): string {
 }
 
 /**
- * How long ago the chain on screen was loaded, counted up each second.
- * It is the age of the load, not of the quotes: when the market is closed
- * the quotes are older, and the as-of beside it says how old.
+ * The age of the newest quote on screen, counted up each second: how long
+ * ago the chain was loaded or, once a streamed quote newer than that load
+ * has come, how long ago that quote was made. A load's age is the age of
+ * the load, not of its quotes: when the market is closed those are older,
+ * and the as-of beside it says how old.
  */
-function ChainAge({ loadedAt }: { loadedAt: number }) {
+function ChainAge({ loadedAt, quotedAt }: { loadedAt: number; quotedAt: number | null }) {
+  const quoted = quotedAt !== null && quotedAt > loadedAt;
+  const from = quoted ? quotedAt : loadedAt;
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
     const timer = setInterval(() => setNow(Date.now()), 1000);
     return () => clearInterval(timer);
-  }, [loadedAt]);
-  const age = now - loadedAt;
+  }, [from]);
+  const age = Math.max(0, now - from);
   const stale = age > CHAIN_STALE_MS;
+  const what = quoted ? "quoted" : "loaded";
   return (
     <span
       className={stale ? "chain-age stale" : "chain-age muted"}
       data-chain-age={stale ? "stale" : "fresh"}
-      title="How long ago this chain was loaded. It is loaded again every 30 seconds; past 60 the last reloads have failed."
+      title="The age of the newest quote on screen: of the last streamed quote, or of the last load of the chain. It is loaded again every 30 seconds; past 60 with nothing streamed the last reloads have failed."
     >
-      {stale ? `stale · loaded ${ageText(age)} ago` : `loaded ${ageText(age)} ago`}
+      {stale ? `stale · ${what} ${ageText(age)} ago` : `${what} ${ageText(age)} ago`}
     </span>
   );
 }
+
+/** What the symbol bar reads while quotes are not being streamed. */
+export const POLLING = "polling";
+/** And while they are. */
+export const STREAMING = "streaming";
 
 /** Why no symbol can be typed when the account has no keys. */
 export const NO_KEYS =
@@ -77,6 +87,8 @@ export function SymbolBar({
   fixture,
   live,
   loadedAt = null,
+  quotedAt = null,
+  streaming = null,
   noKeys = false,
   problem = null,
   loading = false,
@@ -87,6 +99,10 @@ export function SymbolBar({
 }: {
   /** When the live chain shown was last loaded, on this machine's clock. */
   loadedAt?: number | null;
+  /** The moment the newest streamed quote on screen describes. */
+  quotedAt?: number | null;
+  /** Whether quotes are being streamed; null where there is no stream. */
+  streaming?: boolean | null;
   fixture: FixtureView;
   /** The live chain on screen; null while a fixture is. */
   live: LiveSymbol | null;
@@ -169,7 +185,20 @@ export function SymbolBar({
       <span className="source">
         {live ? "Live chain" : "Offline · synthetic fixture"}
       </span>
-      {live && loadedAt !== null && <ChainAge loadedAt={loadedAt} />}
+      {live && loadedAt !== null && <ChainAge loadedAt={loadedAt} quotedAt={quotedAt} />}
+      {live && streaming !== null && (
+        <span
+          className={streaming ? "stream-state muted" : "stream-state polling"}
+          data-stream={streaming ? "streaming" : "polling"}
+          title={
+            streaming
+              ? "Quotes for the legs and the strikes nearest the money are streamed as they change."
+              : "The quote stream is not connected. The chain is still loaded again every 30 seconds, and streaming resumes by itself."
+          }
+        >
+          {streaming ? STREAMING : POLLING}
+        </span>
+      )}
       <button
         type="button"
         className="drawer-toggle"
