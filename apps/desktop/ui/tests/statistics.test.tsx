@@ -201,7 +201,9 @@ describe("path statistics in the stats column", () => {
         evaluateDays: 0,
         model: { dynamics: { kind: "stickyStrike" }, bandPoints: 15, distribution: "l0" },
       },
-      target: null,
+      // F1's default: half its $150 of max profit (M10-08).
+      target: 75,
+      limit: null,
     });
     // Moving the evaluation date re-runs the analysis, not the paths.
     const before = fake.calls.filter((c) => c === "analyze").length;
@@ -259,8 +261,9 @@ describe("path statistics in the stats column", () => {
     await waitFor(() => expect(fake.asked.at(-1)?.target).toBe(150));
     fireEvent.change(screen.getByLabelText("Template"), { target: { value: "iron_condor" } });
     await waitFor(() => expect(value("p50")).toBe("89.3%"));
-    expect(fake.asked.at(-1)?.target).toBeNull();
-    expect((screen.getByLabelText("Profit target") as HTMLInputElement).value).toBe("");
+    // It is back at F1's own default (M10-08), not the straddle's $150.
+    expect(fake.asked.at(-1)?.target).toBe(75);
+    expect((screen.getByLabelText("Profit target") as HTMLInputElement).value).toBe("75");
   });
 
   test("M10-01 6: choosing L1 asks for the paths reweighted, and a thin sample shows why in place of the figures", async () => {
@@ -364,9 +367,9 @@ describe("the paths' rows", () => {
     fireEvent.change(box, { target: { value: "$250" } });
     fireEvent.blur(box);
     expect(targets).toEqual([250]);
-    // A loss can be a target too: closing for no more than a loss of $100.
+    // A loss is no target: the field refuses it (M10-08).
     fireEvent.change(box, { target: { value: "-100" } });
     fireEvent.keyDown(box, { key: "Enter" });
-    expect(targets).toEqual([250, -100]);
+    expect(targets).toEqual([250]);
   });
 });

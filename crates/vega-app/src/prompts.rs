@@ -8,6 +8,7 @@
 //!   no-trade band (M5-03).
 //! - [`Prompt::TargetReached`]: P&L (M4-07) is at or above the profit
 //!   target.
+//! - [`Prompt::StopReached`]: P&L is at or beyond the loss limit.
 //! - [`Prompt::ExpiryRisk`]: the front expiry is within
 //!   [`EXPIRY_WARNING_DAYS`] days and a short leg expiring then has its
 //!   strike within one expected move of spot: gamma and assignment risk.
@@ -32,6 +33,7 @@ pub const EXPIRY_WARNING_DAYS: i64 = 5;
 pub enum Prompt {
     HedgeDelta,
     TargetReached,
+    StopReached,
     ExpiryRisk,
     AssignmentShortStock,
     VolOutsideBand,
@@ -66,6 +68,8 @@ pub struct Lifecycle {
     /// Profit and loss, and the target, in dollars; no target, no prompt.
     pub pnl: f64,
     pub profit_target: Option<f64>,
+    /// The loss limit as profit and loss, so negative; no limit, no prompt.
+    pub loss_limit: Option<f64>,
     pub spot: f64,
     /// One expected move to the front expiry, in dollars.
     pub expected_move: f64,
@@ -87,6 +91,9 @@ pub fn prompts(state: &Lifecycle) -> BTreeSet<Prompt> {
         .is_some_and(|target| state.pnl >= target)
     {
         out.insert(Prompt::TargetReached);
+    }
+    if state.loss_limit.is_some_and(|limit| state.pnl <= limit) {
+        out.insert(Prompt::StopReached);
     }
     if let Some((front, days)) = state.front_expiry
         && days <= EXPIRY_WARNING_DAYS

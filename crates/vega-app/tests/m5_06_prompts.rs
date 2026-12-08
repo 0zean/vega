@@ -24,6 +24,7 @@ fn quiet() -> Lifecycle {
         band_half_width: 5.69,
         pnl: 20.0,
         profit_target: Some(56.93),
+        loss_limit: None,
         spot: 23.41,
         expected_move: 3.99,
         front_expiry: Some((dec(), 21)),

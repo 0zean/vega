@@ -662,6 +662,8 @@ fn m10_04_a_version_6_journal_keeps_its_lots_and_takes_an_activity() {
          INSERT INTO journal_lots SELECT * FROM kept;
          DROP TABLE kept;
          CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
+         ALTER TABLE journal_strategies DROP COLUMN profit_target;
+         ALTER TABLE journal_strategies DROP COLUMN loss_limit;
          PRAGMA user_version = 6;",
     )
     .unwrap();
@@ -786,6 +788,7 @@ fn warnings(read: &str, now: &str, legs: &[(&str, i32)]) -> Vec<String> {
             risk_aversion: 0.001,
             spot_vol_per_dollar: 0.02,
             hard_to_borrow: false,
+            position: None,
         },
     )
     .unwrap_or_else(|e| panic!("the strip at {now}: {e:?}"));

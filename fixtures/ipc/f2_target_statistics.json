@@ -24,7 +24,8 @@
         "value": 0.12564999999999432,
         "error": 0.0023437371599646308
       }
-    }
+    },
+    "managed": null
   },
   "p50": {
     "kind": "unavailable",

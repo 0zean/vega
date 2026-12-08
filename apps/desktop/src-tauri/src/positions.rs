@@ -23,7 +23,7 @@ use vega_domain::{ChainSnapshot, Decimal, Instrument, Price, Stat, Strategy};
 use crate::commands::{STALE_AFTER, Shell};
 use crate::dto::{IpcError, LegView, LotView, PositionLegView, PositionView, PositionsView};
 use crate::journal::{
-    JournalError, JournalStrategy, Lot, LotId, Origin, StrategyId, broker_symbol,
+    ExitLevels, JournalError, JournalStrategy, Lot, LotId, Origin, StrategyId, broker_symbol,
 };
 
 /// Why a position's cost and P&L are not known: the price some leg of one
@@ -114,6 +114,8 @@ fn position_view(
         missing: Vec::new(),
         problem: None,
         marks_as_of,
+        target: strategy.exits.target,
+        limit: strategy.exits.limit,
     };
     let leg_view = |instrument: &Instrument, quantity: i64| {
         let marked = mark(chain, instrument);
@@ -205,6 +207,75 @@ pub fn positions<K: Clock, A>(shell: &Shell<K, A>) -> Result<PositionsView, IpcE
         positions,
         ungrouped,
         journal_problem: shell.trading().journal_problem(),
+    })
+}
+
+/// Keeps a profit target and a loss limit with position `id`, in place of
+/// whatever it had, and answers the positions as they then stand. Both are
+/// profit and loss in dollars: the target above zero, the limit below.
+pub fn set_exits<K: Clock, A>(
+    shell: &Shell<K, A>,
+    id: u32,
+    target: Option<f64>,
+    limit: Option<f64>,
+) -> Result<PositionsView, IpcError> {
+    if target.is_some_and(|t| !(t.is_finite() && t > 0.0)) {
+        return Err(IpcError::Invalid {
+            message: "The profit target must be an amount above zero.".into(),
+        });
+    }
+    if limit.is_some_and(|l| !(l.is_finite() && l < 0.0)) {
+        return Err(IpcError::Invalid {
+            message: "The loss limit must be an amount below zero: -150 for a $150 loss.".into(),
+        });
+    }
+    let journal = shell.journal().ok_or_else(|| IpcError::Data {
+        message: "No journal is open, so nothing can be kept with a position.".into(),
+    })?;
+    let kept = lock(journal).set_exits(StrategyId::from(id), ExitLevels { target, limit });
+    kept.map_err(|e| match e {
+        JournalError::UnknownStrategy(_) => IpcError::Invalid {
+            message: format!("The journal holds no position {id}."),
+        },
+        other => IpcError::Data {
+            message: shell.trading().note_journal_problem(format!(
+                "The journal could not keep the target and limit: {other}"
+            )),
+        },
+    })?;
+    positions(shell)
+}
+
+/// A held position against its own exits.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Standing {
+    /// Realised and unrealised together, at the marks of the chain loaded
+    /// now; `None` when a fill has no price or a leg has no mark, since
+    /// part of a P&L is not the position's.
+    pub pnl: Option<f64>,
+    pub exits: ExitLevels,
+}
+
+/// Where position `id` stands against its target and limit; `None` when
+/// the journal holds no such position.
+pub fn standing<K: Clock, A>(shell: &Shell<K, A>, id: u32) -> Option<Standing> {
+    let strategies = lock(shell.journal()?).strategies().ok()?;
+    let held = strategies
+        .into_iter()
+        .find(|s| s.id == StrategyId::from(id))?;
+    let chain = shell.live().latest(&held.underlying);
+    let pnl = ledger(&held.lots).and_then(|ledger| {
+        let marked = ledger.marked(|instrument| mark(chain.as_deref(), instrument));
+        marked
+            .unrealised
+            .missing
+            .is_empty()
+            .then(|| marked.realised.amount() + marked.unrealised.amount.amount())
+            .and_then(|total| total.to_string().parse::<f64>().ok())
+    });
+    Some(Standing {
+        pnl,
+        exits: held.exits,
     })
 }
 

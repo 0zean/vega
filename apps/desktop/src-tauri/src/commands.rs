@@ -937,7 +937,8 @@ pub fn statistics<K: Clock, A>(
     request: &StatisticsRequest,
 ) -> Result<StatisticsView, IpcError> {
     let resolved = resolve(shell, &request.analysis)?;
-    let asked = vega_app::statistics::StatisticsRequest::standard(resolved.request, request.target);
+    let asked = vega_app::statistics::StatisticsRequest::standard(resolved.request, request.target)
+        .with_limit(request.limit);
     let statistics = match (&resolved.live_chain, &request.analysis.source) {
         (Some(chain), _) => vega_app::statistics::path_statistics(&asked, chain),
         (None, AnalysisSource::Fixture { fixture, .. }) => {

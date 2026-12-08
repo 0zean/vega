@@ -18,7 +18,8 @@
       "error": 0.6227746459173029
     },
     "touches": [],
-    "target": null
+    "target": null,
+    "managed": null
   },
   "p50": {
     "kind": "unavailable",

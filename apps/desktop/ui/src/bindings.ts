@@ -904,7 +904,13 @@ problem: string | null,
  * When the marks' quotes were fetched, as `HH:MM:SS ET`; null when no
  * chain is loaded for the underlying.
  */
-marksAsOf: string | null, };
+marksAsOf: string | null, 
+/**
+ * The profit target and loss limit kept with the position, as profit
+ * and loss in dollars: the target above zero, the limit below. Null
+ * where none is set.
+ */
+target: number | null, limit: number | null, };
 
 /**
  * One leg's share of one fill that belongs to no strategy.
@@ -1020,7 +1026,13 @@ riskAversion: number,
  * Expected change in IV per $1 move at the 30-day tenor (M5-02): what
  * is used when no response has been fitted for the underlying.
  */
-spotVolPerDollar: number, hardToBorrow: boolean, };
+spotVolPerDollar: number, hardToBorrow: boolean, 
+/**
+ * The journal's position the strategy on screen was loaded from, when
+ * it was: its P&L against its own target and loss limit raises
+ * `targetReached` and `stopReached` (M10-08). Null for anything else.
+ */
+position: number | null, };
 
 /**
  * One adjustment, ranked.
@@ -1129,8 +1141,8 @@ halfWidth: number,
  */
 triggerBelow: number | null, triggerAbove: number | null, 
 /**
- * `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
- * or `volOutsideBand`; and on the afternoon a leg expires, from
+ * `hedgeDelta`, `targetReached`, `stopReached`, `expiryRisk`,
+ * `assignmentShortStock` or `volOutsideBand`; and on the afternoon a leg expires, from
  * 15:00, 15:15 and 15:30 New York, `expiryExerciseClosed`,
  * `expiryOpeningStopped` and `expiryLiquidation`.
  */
@@ -1380,9 +1392,16 @@ unpriced: number, };
  */
 export type StatisticsRequest = { analysis: AnalyzeRequest, 
 /**
- * A profit target in dollars, for P(target). Null for none.
+ * A profit target in dollars, above zero, for P(target). Null for
+ * none.
  */
-target: number | null, };
+target: number | null, 
+/**
+ * A loss limit as profit and loss in dollars, below zero: −150 closes
+ * at a $150 loss. With a target it gives the managed figures. Null
+ * for none.
+ */
+limit: number | null, };
 
 /**
  * A simulated figure and its Monte Carlo standard error.
@@ -1400,6 +1419,21 @@ export type TouchView = { strike: number, right: RightView, probability: Estimat
  * the horizon.
  */
 export type TargetView = { dollars: number, probability: EstimateView, };
+
+/**
+ * The chance a position managed to `target` and `limit` reaches the
+ * target first: before the limit, and before the horizon.
+ */
+export type ManagedView = { target: number, 
+/**
+ * As profit and loss: negative.
+ */
+limit: number, probability: EstimateView, 
+/**
+ * The median days to the target among paths that reached it. Null
+ * when none did.
+ */
+medianDays: number | null, };
 
 /**
  * The figures under the chosen distribution and vol dynamics, or why
@@ -1423,7 +1457,11 @@ touches: Array<TouchView>,
 /**
  * For the request's target, when it had one.
  */
-target: TargetView | null, } | { "kind": "unavailable", reason: string, };
+target: TargetView | null, 
+/**
+ * For the request's target and limit, when it had both.
+ */
+managed: ManagedView | null, } | { "kind": "unavailable", reason: string, };
 
 /**
  * P50 in comparable mode, or why there is none: `unbounded_profit` when
@@ -1480,6 +1518,7 @@ export const STAT_DEFINITIONS = {
   vega: "Vega: dollars gained per one-point rise in implied volatility.",
   p50: "P50: the chance that profit reaches half the max profit at some daily close before the horizon. Comparable mode, as other platforms are generally described: lognormal paths at the analysis vol, each leg kept at today's implied vol, no other exit, whatever distribution is selected. Beneath it, the median days to get there. Where the max profit is unlimited there is no half of it: set a target instead.",
   target: "P(target): the chance that profit reaches the target you set at some daily close before the horizon, under the selected distribution, with each leg at the vol the selected dynamics give it.",
+  managed: "Managed P50: the chance that profit reaches your target at a daily close before the loss reaches your limit, and before the horizon, under the selected distribution with each leg at the vol the selected dynamics give it. A path that touches the limit first is closed there and does not count.",
   expectedValue: "Expected value: mean profit and loss at the horizon over simulated paths weighted to the selected distribution, before costs. ± is the simulation's standard error.",
   cvar: "CVaR 95%: mean profit and loss in the worst 5% of outcomes at the horizon, under the selected distribution.",
   touch: "Probability of touch: for each short strike, the chance the underlying trades through it at any time before the horizon, under the selected distribution. Daily steps are corrected for crossings between closes.",
@@ -1519,6 +1558,7 @@ export const COMMANDS = {
   statistics: "statistics",
   positions: "positions",
   groupLots: "group_lots",
+  setPositionExits: "set_position_exits",
   settings: "settings",
   saveKeys: "save_keys",
   chooseEnvironment: "choose_environment",

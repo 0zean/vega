@@ -65,6 +65,10 @@ pub struct StatisticsRequest {
     pub analysis: AnalysisRequest,
     /// A profit target in dollars, for P(target).
     pub target: Option<f64>,
+    /// A loss limit as profit and loss in dollars: below zero, so −150
+    /// closes the position at a $150 loss. With a target it gives the
+    /// managed figures (M10-08); alone it gives nothing.
+    pub limit: Option<f64>,
     pub paths: usize,
     pub seed: u64,
 }
@@ -75,9 +79,15 @@ impl StatisticsRequest {
         Self {
             analysis,
             target,
+            limit: None,
             paths: PATHS,
             seed: SEED,
         }
+    }
+
+    /// The same request with a loss limit.
+    pub fn with_limit(self, limit: Option<f64>) -> Self {
+        Self { limit, ..self }
     }
 }
 
@@ -98,6 +108,19 @@ pub struct TargetChance {
     pub probability: Estimate,
 }
 
+/// The chance a position managed to a target and a loss limit reaches the
+/// target first: before the limit, and before the horizon.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Managed {
+    pub target: f64,
+    /// As profit and loss: negative.
+    pub limit: f64,
+    pub probability: Estimate,
+    /// The median of the days to target among paths that reached it;
+    /// `None` when none did.
+    pub median_days: Option<u32>,
+}
+
 /// The figures under the chosen distribution and vol dynamics.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Weighted {
@@ -111,6 +134,8 @@ pub struct Weighted {
     pub touches: Vec<Touch>,
     /// For the request's target, when it has one.
     pub target: Option<TargetChance>,
+    /// For the request's target and limit, when it has both.
+    pub managed: Option<Managed>,
 }
 
 /// Everything simulated for one analysis.
@@ -155,6 +180,11 @@ pub fn path_statistics(
     }
     if request.target.is_some_and(|t| !t.is_finite()) {
         return Err(invalid("the profit target must be a finite amount"));
+    }
+    if request.limit.is_some_and(|l| !(l.is_finite() && l < 0.0)) {
+        return Err(invalid(
+            "the loss limit must be an amount below zero: -150 for a $150 loss",
+        ));
     }
 
     // L0's own paths: their terminal prices are L0's, to the minute.
@@ -222,6 +252,7 @@ pub fn path_statistics(
         terminal: &terminal,
         weights: weights.as_ref(),
         target: request.target,
+        limit: request.limit,
     };
     let figures = match &analysis.market_model {
         None => {
@@ -273,6 +304,7 @@ struct Run<'a> {
     /// `None` when the effective sample is too small to use.
     weights: Option<&'a PathWeights>,
     target: Option<f64>,
+    limit: Option<f64>,
 }
 
 struct Figures {
@@ -375,6 +407,38 @@ impl Run<'_> {
             }
         };
 
+        // Managed to the target and the limit: whichever comes first ends
+        // the path, and the horizon ends the rest.
+        let managed = match (self.target, self.limit) {
+            (Some(dollars), Some(limit)) => {
+                let rules = ExitRules {
+                    target: Target::Dollars(dollars),
+                    stop_loss: Some(-limit),
+                    ..ExitRules::P50
+                };
+                let ended = exits(
+                    &position,
+                    paths,
+                    today,
+                    horizon,
+                    &chosen,
+                    &rules,
+                    &max_profit,
+                )
+                .map_err(invalid)?;
+                ended.value().map(|each| {
+                    clamped += each.clamped;
+                    Managed {
+                        target: dollars,
+                        limit,
+                        probability: weights.probability(&each.reached()),
+                        median_days: each.odds().median_days,
+                    }
+                })
+            }
+            _ => None,
+        };
+
         Ok(Figures {
             weighted: Stat::Value(Weighted {
                 pop: weights.probability(&profit),
@@ -382,6 +446,7 @@ impl Run<'_> {
                 cvar: weights.cvar(pnl, CVAR_LEVEL).map_err(invalid)?,
                 touches,
                 target,
+                managed,
             }),
             p50,
             clamped,

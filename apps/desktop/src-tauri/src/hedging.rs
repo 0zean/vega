@@ -9,9 +9,11 @@
 //! pre-fills a ticket with its trades, which review must still pass.
 //!
 //! The market is the source's own flat vol, rate and carry, with sticky
-//! strike, as the analysis's L0 uses. Entry vols and a profit target are
-//! not known here, so the vol-band and target prompts wait for the
-//! journal's entry record.
+//! strike, as the analysis's L0 uses. Entry vols are not known here, so
+//! the vol-band prompt waits for the journal's entry record. A position
+//! loaded from the journal brings its own profit target and loss limit
+//! (M10-08): its P&L at the loaded chain's marks against them raises the
+//! target and stop prompts. Anything else has neither.
 //!
 //! **The IV response** (M10-05). For a live underlying the adjusted delta
 //! uses the response fitted on its own history ([`fitted_response`]): the
@@ -101,6 +103,7 @@ fn prompt_name(prompt: Prompt) -> &'static str {
     match prompt {
         Prompt::HedgeDelta => "hedgeDelta",
         Prompt::TargetReached => "targetReached",
+        Prompt::StopReached => "stopReached",
         Prompt::ExpiryRisk => "expiryRisk",
         Prompt::AssignmentShortStock => "assignmentShortStock",
         Prompt::VolOutsideBand => "volOutsideBand",
@@ -426,11 +429,20 @@ fn strip<K: Clock, A, P: Pricer + Copy>(
     // lognormal one-sigma only when its quotes are missing.
     let expected = front_expected_move(chain, front, vol, years);
 
+    // A position loaded from the journal is watched against its own target
+    // and limit, at its own P&L; a P&L that is not known raises neither.
+    let standing = request
+        .position
+        .and_then(|id| crate::positions::standing(shell, id))
+        .and_then(|s| s.pnl.map(|pnl| (pnl, s.exits)));
+    let (pnl, exits) = standing.unwrap_or_default();
+
     let state = Lifecycle {
         adjusted_delta: deltas.adjusted,
         band_half_width: band,
-        pnl: 0.0,
-        profit_target: None,
+        pnl,
+        profit_target: exits.target,
+        loss_limit: exits.limit,
         spot,
         expected_move: expected,
         front_expiry: Some((front, front.days_from(today))),

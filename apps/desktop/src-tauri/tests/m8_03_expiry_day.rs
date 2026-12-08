@@ -200,6 +200,7 @@ fn m8_03_at_ten_on_expiry_day_the_strip_and_the_ticket_work() {
             risk_aversion: 0.001,
             spot_vol_per_dollar: 0.02,
             hard_to_borrow: false,
+            position: None,
         },
     )
     .expect("the strip works on expiry day");

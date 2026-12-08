@@ -218,6 +218,7 @@ fn m8_04_assignment_into_short_stock_can_fire_when_the_stock_is_hard_to_borrow()
         band_half_width: 5.0,
         pnl: 0.0,
         profit_target: None,
+        loss_limit: None,
         spot: 23.41,
         expected_move: 3.99,
         front_expiry: Some((dec_expiry(), EXPIRY_WARNING_DAYS)),

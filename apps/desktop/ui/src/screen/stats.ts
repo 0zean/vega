@@ -63,14 +63,21 @@ function touchText(view: StatisticsView): string | null {
  * distribution leaves too thin a sample, the weighted ones give the reason
  * in place of a figure.
  */
-export function pathRows(paths: PathFigures, target: number | null): StatRow[] {
+export function pathRows(
+  paths: PathFigures,
+  target: number | null,
+  limit: number | null = null,
+): StatRow[] {
   const view = paths.view;
+  // Managed P50 has a row only while there is both a target and a limit.
+  const both = target !== null && limit !== null;
   if (!view) {
     const blank = paths.error ? "Unavailable" : WAITING;
     const detail = paths.error ?? undefined;
     return [
       { key: "p50", label: "P50", value: blank, detail },
       { key: "target", label: "P(target)", value: target === null ? "—" : blank },
+      ...(both ? [{ key: "managed", label: "Managed P50", value: blank } as StatRow] : []),
       { key: "expectedValue", label: "Expected value", value: blank },
       { key: "cvar", label: "CVaR 95%", value: blank },
     ];
@@ -108,6 +115,9 @@ export function pathRows(paths: PathFigures, target: number | null): StatRow[] {
     return [
       p50,
       { key: "target", label: "P(target)", ...thin, detail: undefined, reason: weighted.reason },
+      ...(both
+        ? [{ key: "managed", label: "Managed P50", ...thin, detail: undefined, reason: weighted.reason } as StatRow]
+        : []),
       { key: "expectedValue", label: "Expected value", ...thin, reason: weighted.reason },
       { key: "cvar", label: "CVaR 95%", ...thin, detail: undefined, reason: weighted.reason },
     ];
@@ -115,6 +125,29 @@ export function pathRows(paths: PathFigures, target: number | null): StatRow[] {
   // The answer on screen may be for an earlier target while a new one is
   // on its way: show a chance only beside the target it is for.
   const answered = weighted.target !== null && weighted.target.dollars === target;
+  const managed =
+    weighted.managed && weighted.managed.target === target && weighted.managed.limit === limit
+      ? weighted.managed
+      : null;
+  const managedRow: StatRow[] = both
+    ? [
+        {
+          key: "managed",
+          label: "Managed P50",
+          value: managed ? formatPercent(managed.probability.value) : WAITING,
+          detail: managed
+            ? [
+                `reaching ${formatMoney(managed.target)} before ${formatMoney(managed.limit)} or the horizon`,
+                managed.medianDays === null
+                  ? null
+                  : `median ${managed.medianDays} ${managed.medianDays === 1 ? "day" : "days"}`,
+              ]
+                .filter((part) => part !== null)
+                .join(" · ")
+            : undefined,
+        },
+      ]
+    : [];
   const rows: StatRow[] = [
     p50,
     {
@@ -131,6 +164,7 @@ export function pathRows(paths: PathFigures, target: number | null): StatRow[] {
           ? `reaching ${formatMoney(weighted.target.dollars)} at a daily close`
           : undefined,
     },
+    ...managedRow,
     {
       key: "expectedValue",
       label: "Expected value",

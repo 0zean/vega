@@ -1141,7 +1141,8 @@ fn m7_02_a_version_2_journal_keeps_its_orders_fills_and_strategies() {
     )
     .unwrap();
     conn.execute_batch(
-        "INSERT INTO journal_strategies SELECT * FROM now.journal_strategies;
+        "INSERT INTO journal_strategies SELECT id, underlying, created_at_ns, origin
+            FROM now.journal_strategies;
          INSERT INTO journal_orders SELECT broker_id, client_order_id, underlying, quantity,
             limit_price, submitted_at_ns, replaces, strategy_id, analysis FROM now.journal_orders;
          INSERT INTO journal_order_legs SELECT o.broker_id, l.leg, l.instrument, l.side,

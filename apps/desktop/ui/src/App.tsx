@@ -3,6 +3,7 @@ import {
   type AnalysisSource,
   type ChainView,
   type EnvironmentView,
+  type ExtremeView,
   type FixtureView,
   type HedgeRequest,
   type HedgeView,
@@ -68,6 +69,20 @@ type ChainStamp = {
 /** What the chart says while a live symbol has no legs yet. */
 export const NO_LEGS = "No legs yet. Open Chain and add legs from it.";
 
+/** What makes the legs on screen the ones a position was loaded with. */
+function legsKey(legs: { symbol: string; leg: { quantity: number } }[]): string {
+  return JSON.stringify(legs.map((l) => [l.symbol, l.leg.quantity]));
+}
+
+/**
+ * The target a strategy starts with: half its maximum profit, to the cent,
+ * where that is one amount. An unlimited profit has no half.
+ */
+export function defaultTarget(view: { maxProfit: ExtremeView } | null): number | null {
+  if (!view || view.maxProfit.kind !== "bounded" || !(view.maxProfit.amount > 0)) return null;
+  return Math.round(view.maxProfit.amount * 50) / 100;
+}
+
 const HEDGE_COST = 0.002;
 const SPOT_VOL_PER_DOLLAR = 0;
 
@@ -95,8 +110,14 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     view: StatisticsView | null;
     error: string | null;
   } | null>(null);
-  // The profit target P(target) is asked for, in dollars.
-  const [target, setTarget] = useState<number | null>(null);
+  // The profit target, in dollars: undefined until one is set or cleared,
+  // and until then half the strategy's maximum profit where that is one
+  // amount. The loss limit, below zero, has no default.
+  const [targetSet, setTargetSet] = useState<number | null | undefined>(undefined);
+  const [limit, setLimit] = useState<number | null>(null);
+  // The journal position the legs on screen were loaded from, with those
+  // legs: it is that position only while they are still the legs.
+  const [held, setHeld] = useState<{ id: number; legs: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [account, setAccount] = useState<AccountState>({ status: "loading" });
   const [chainOpen, setChainOpen] = useState(false);
@@ -156,7 +177,9 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     setLiveTemplate(null);
     setEdited(false);
     setDays(0);
-    setTarget(null);
+    setTargetSet(undefined);
+    setLimit(null);
+    setHeld(null);
   }, []);
   // Another underlying starts again: no legs, no ticket, no explorer, today.
   const startAgain = useCallback(() => {
@@ -314,14 +337,17 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
       startAgain();
       setLiveSymbol(position.underlying);
       setDrawerKey((k) => k + 1);
-      setDraft({
-        underlying: position.underlying,
-        legs: position.legs.map((l) =>
-          l.entry === null
-            ? { symbol: l.symbol, leg: l.leg }
-            : { symbol: l.symbol, leg: l.leg, entry: l.entry },
-        ),
-      });
+      const legs = position.legs.map((l) =>
+        l.entry === null
+          ? { symbol: l.symbol, leg: l.leg }
+          : { symbol: l.symbol, leg: l.leg, entry: l.entry },
+      );
+      setDraft({ underlying: position.underlying, legs });
+      // Its own target and limit come with it; with no target kept, the
+      // default stands.
+      setHeld({ id: position.id, legs: legsKey(legs) });
+      setTargetSet(position.target ?? undefined);
+      setLimit(position.limit);
       setPositionsOpen(false);
     },
     [startAgain],
@@ -419,6 +445,35 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   // With nothing to analyse, nothing analysed earlier is shown: not even
   // for the one render before the answers held are cleared.
   const analysis = source ? analysisHeld : null;
+  // The target in force: the one set, or else the strategy's default.
+  const startingTarget = useMemo(() => defaultTarget(analysis?.view ?? null), [analysis]);
+  const target = targetSet === undefined ? startingTarget : targetSet;
+  const exits = useMemo(() => ({ target, limit }), [target, limit]);
+  const heldId =
+    held && liveSymbol !== null && legsKey(draft.legs) === held.legs ? held.id : null;
+  // A held position keeps its own: what is set here is saved with it.
+  const keepExits = useCallback(
+    (nextTarget: number | null, nextLimit: number | null) => {
+      const keep = ipc.trading?.setPositionExits;
+      if (heldId === null || !keep) return;
+      keep(heldId, nextTarget, nextLimit).catch((e: unknown) => setError(describe(e)));
+    },
+    [ipc, heldId],
+  );
+  const onTarget = useCallback(
+    (next: number | null) => {
+      setTargetSet(next);
+      keepExits(next, limit);
+    },
+    [keepExits, limit],
+  );
+  const onLimit = useCallback(
+    (next: number | null) => {
+      setLimit(next);
+      keepExits(target, next);
+    },
+    [keepExits, target],
+  );
   const hedge = source ? hedgeHeld : null;
 
   const request = useCallback(
@@ -539,23 +594,25 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const statsAsk = useMemo(() => {
     if (!ipc.statistics || !analysis || !source || !drawn) return null;
     if (!sameSource(drawn.source, source)) return null;
-    const base = JSON.stringify([drawn.source, drawn.model, target]);
+    const base = JSON.stringify([drawn.source, drawn.model, target, limit]);
     return { base, key: JSON.stringify([base, analysis.view.assumptions.asOf]) };
-  }, [ipc, analysis, source, drawn, target]);
+  }, [ipc, analysis, source, drawn, target, limit]);
   const statsKey = statsAsk?.key ?? null;
   const statsBase = statsAsk?.base ?? null;
   useEffect(() => {
     const ask = ipc.statistics;
     if (!ask || statsKey === null || statsBase === null) return;
-    const [asked, askedModel, askedTarget] = JSON.parse(statsBase) as [
+    const [asked, askedModel, askedTarget, askedLimit] = JSON.parse(statsBase) as [
       AnalysisSource,
       ModelRequest,
+      number | null,
       number | null,
     ];
     let current = true;
     ask({
       analysis: { source: asked, evaluateDays: 0, model: askedModel },
       target: askedTarget,
+      limit: askedLimit,
     }).then(
       (answer) => {
         if (current) setStats({ base: statsBase, key: statsKey, view: answer, error: null });
@@ -592,9 +649,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             riskAversion: riskAversionAt(tightness),
             spotVolPerDollar: SPOT_VOL_PER_DOLLAR,
             hardToBorrow: false,
+            position: heldId,
           }
         : null,
-    [analysis, source, tightness],
+    [analysis, source, tightness, heldId],
   );
   useEffect(() => {
     const ask = ipc.hedge;
@@ -808,6 +866,8 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             analysis={analysis}
             ghost={selection?.ghost ?? ghost}
             candidate={selection?.candidate}
+            exits={exits}
+            onExit={(line, level) => (line === "target" ? onTarget(level) : onLimit(level))}
           />
           <DateControl
             days={days}
@@ -828,7 +888,14 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             }}
           />
         </section>
-        <StatsColumn view={view} paths={paths} target={target} onTarget={setTarget} />
+        <StatsColumn
+          view={view}
+          paths={paths}
+          target={target}
+          onTarget={onTarget}
+          limit={limit}
+          onLimit={onLimit}
+        />
       </div>
       {chainOpen && <ChainDrawer
           key={drawerKey}

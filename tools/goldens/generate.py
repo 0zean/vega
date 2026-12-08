@@ -825,6 +825,58 @@ def p50_short_put_spread():
     }
 
 
+def managed_iron_condor():
+    """M10-08 check 4: F1, the iron condor entered at a 1.50 credit, managed
+    to a $75 target and a -$150 loss limit on TEST's market (spot 100,
+    r = 0, vol 0.20, 30 days).
+
+    An independent replay: GBM stepped once per calendar day on streams of
+    its own seed, each leg valued at every close by Black-Scholes itself,
+    not through the engine's price grids. A path ends at the first close
+    whose P&L is at or above the target (a hit) or at or below the limit (a
+    stop); the horizon ends the rest. The engine's figure is on other paths,
+    so the two agree within their standard errors, not to the digit."""
+    spot, vol, rate, days, seed, paths = TEST_SPOT, TEST_VOL, 0.0, 30, 20261208, 10_000
+    legs = [(+1, 90.0, False), (-1, 95.0, False), (-1, 105.0, True), (+1, 110.0, True)]
+    credit = 1.50 * MULTIPLIER
+    target, limit = 75.0, -150.0
+    dt = 1.0 / 365.0
+    hit_days, stopped = [], 0
+    for i in range(paths):
+        normals = Normals(seed, i)
+        x = spot
+        for day in range(1, days + 1):
+            x = x * math.exp((rate - 0.5 * vol * vol) * dt + vol * math.sqrt(dt) * normals.next())
+            left = (days - day) / 365.0
+            value = 0.0
+            for quantity, strike, call in legs:
+                if left > 0.0:
+                    price = bs_price(x, strike, rate, 0.0, vol, left, call)
+                else:
+                    price = max(x - strike, 0.0) if call else max(strike - x, 0.0)
+                value += quantity * MULTIPLIER * price
+            pnl = value + credit
+            if pnl >= target:
+                hit_days.append(day)
+                break
+            if pnl <= limit:
+                stopped += 1
+                break
+    hit_days.sort()
+    p = len(hit_days) / paths
+    return {
+        "seed": seed,
+        "paths": paths,
+        "target": target,
+        "limit": limit,
+        "hits": len(hit_days),
+        "stopped": stopped,
+        "probability": p,
+        "error": math.sqrt(p * (1.0 - p) / paths),
+        "median_days": hit_days[(len(hit_days) + 1) // 2 - 1],
+    }
+
+
 def scenario_grid_f4():
     """M5-01 check 2: F4 valued today across spot -20% to +20% in 5% steps
     and IV shocks of -15, 0 and +15 points at the 30-day tenor, each leg's
@@ -1160,6 +1212,7 @@ def anchors():
         "m5_04": adjustments_f4(),
         "m6_04": journal_calibration(),
         "m10_01": f1_path_statistics(),
+        "m10_08": managed_iron_condor(),
     }
 
 

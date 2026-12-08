@@ -1159,6 +1159,11 @@ pub struct PositionView {
     /// When the marks' quotes were fetched, as `HH:MM:SS ET`; null when no
     /// chain is loaded for the underlying.
     pub marks_as_of: Option<String>,
+    /// The profit target and loss limit kept with the position, as profit
+    /// and loss in dollars: the target above zero, the limit below. Null
+    /// where none is set.
+    pub target: Option<f64>,
+    pub limit: Option<f64>,
 }
 
 /// One leg's share of one fill that belongs to no strategy.
@@ -1207,6 +1212,11 @@ pub struct HedgeRequest {
     /// is used when no response has been fitted for the underlying.
     pub spot_vol_per_dollar: f64,
     pub hard_to_borrow: bool,
+    /// The journal's position the strategy on screen was loaded from, when
+    /// it was: its P&L against its own target and loss limit raises
+    /// `targetReached` and `stopReached` (M10-08). Null for anything else.
+    #[serde(default)]
+    pub position: Option<u32>,
 }
 
 /// One adjustment, ranked.
@@ -1316,8 +1326,8 @@ pub struct HedgeView {
     /// null when it does not within half to one and a half times spot.
     pub trigger_below: Option<f64>,
     pub trigger_above: Option<f64>,
-    /// `hedgeDelta`, `targetReached`, `expiryRisk`, `assignmentShortStock`
-    /// or `volOutsideBand`; and on the afternoon a leg expires, from
+    /// `hedgeDelta`, `targetReached`, `stopReached`, `expiryRisk`,
+    /// `assignmentShortStock` or `volOutsideBand`; and on the afternoon a leg expires, from
     /// 15:00, 15:15 and 15:30 New York, `expiryExerciseClosed`,
     /// `expiryOpeningStopped` and `expiryLiquidation`.
     pub prompts: Vec<String>,
@@ -1723,8 +1733,14 @@ impl NonstandardView {
 #[serde(rename_all = "camelCase")]
 pub struct StatisticsRequest {
     pub analysis: AnalyzeRequest,
-    /// A profit target in dollars, for P(target). Null for none.
+    /// A profit target in dollars, above zero, for P(target). Null for
+    /// none.
     pub target: Option<f64>,
+    /// A loss limit as profit and loss in dollars, below zero: −150 closes
+    /// at a $150 loss. With a target it gives the managed figures. Null
+    /// for none.
+    #[serde(default)]
+    pub limit: Option<f64>,
 }
 
 /// A simulated figure and its Monte Carlo standard error.
@@ -1763,6 +1779,20 @@ pub struct TargetView {
     pub probability: EstimateView,
 }
 
+/// The chance a position managed to `target` and `limit` reaches the
+/// target first: before the limit, and before the horizon.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, TS)]
+#[serde(rename_all = "camelCase")]
+pub struct ManagedView {
+    pub target: f64,
+    /// As profit and loss: negative.
+    pub limit: f64,
+    pub probability: EstimateView,
+    /// The median days to the target among paths that reached it. Null
+    /// when none did.
+    pub median_days: Option<u32>,
+}
+
 /// The figures under the chosen distribution and vol dynamics, or why
 /// there are none: `low_effective_sample` when the distribution puts the
 /// weight on under a tenth of the paths.
@@ -1784,6 +1814,8 @@ pub enum WeightedView {
         touches: Vec<TouchView>,
         /// For the request's target, when it had one.
         target: Option<TargetView>,
+        /// For the request's target and limit, when it had both.
+        managed: Option<ManagedView>,
     },
     Unavailable {
         reason: String,
@@ -1847,6 +1879,12 @@ impl StatisticsView {
                 target: w.target.map(|t| TargetView {
                     dollars: t.dollars,
                     probability: t.probability.into(),
+                }),
+                managed: w.managed.map(|m| ManagedView {
+                    target: m.target,
+                    limit: m.limit,
+                    probability: m.probability.into(),
+                    median_days: m.median_days,
                 }),
             },
             Stat::Unavailable(reason) => WeightedView::Unavailable {

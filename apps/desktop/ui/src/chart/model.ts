@@ -26,6 +26,17 @@ export interface ChartModel {
   candidate?: Ghost;
   /** Grid index the crosshair is on. */
   crosshair?: number;
+  /** The profit target and loss limit, as profit and loss in dollars. */
+  exits?: Exits;
+}
+
+/**
+ * When the position is to be closed: profit at or above `target`, or a
+ * loss at or beyond `limit`, which is below zero. Null where none is set.
+ */
+export interface Exits {
+  target: number | null;
+  limit: number | null;
 }
 
 /** A horizon curve kept to compare against. */
@@ -46,6 +57,7 @@ export function chartModel(
   crosshair?: number,
   ghost?: Ghost,
   candidate?: Ghost,
+  exits?: Exits,
 ): ChartModel {
   return {
     grid: curves.grid,
@@ -60,5 +72,6 @@ export function chartModel(
     ghost,
     candidate,
     crosshair,
+    exits,
   };
 }

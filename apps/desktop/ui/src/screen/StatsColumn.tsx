@@ -17,37 +17,53 @@ import {
   statGroups,
 } from "./stats";
 
+/** Why a profit target is refused. */
+export const TARGET_ABOVE_ZERO = "A profit target is an amount above zero.";
+/** Why a loss limit is refused. */
+export const LIMIT_BELOW_ZERO =
+  "A loss limit is an amount below zero: −150 closes at a $150 loss.";
+
+const EXIT_ENTRY = {
+  target: { label: "Target $", name: "Profit target", reason: TARGET_ABOVE_ZERO, ok: (n: number) => n > 0 },
+  limit: { label: "Limit $", name: "Loss limit", reason: LIMIT_BELOW_ZERO, ok: (n: number) => n < 0 },
+} as const;
+
 /**
- * Where a profit target is typed, in dollars. It is sent on Enter or when
- * the box is left; an empty box is no target, and anything that is not an
- * amount stays in the box, marked, and is not sent.
+ * Where a profit target or a loss limit is typed, in dollars of profit and
+ * loss. It is sent on Enter or when the box is left; an empty box is none.
+ * A target at or below zero, a limit at or above it, and anything that is
+ * not an amount stay in the box, marked, with the reason, and are not sent.
  */
-function TargetEntry({
-  target,
-  onTarget,
+function ExitEntry({
+  kind,
+  level,
+  onLevel,
 }: {
-  target: number | null;
-  onTarget: (target: number | null) => void;
+  kind: keyof typeof EXIT_ENTRY;
+  level: number | null;
+  onLevel: (level: number | null) => void;
 }) {
-  const [typed, setTyped] = useState(target === null ? "" : String(target));
-  // A target cleared from outside (another strategy) empties the box.
-  const [seen, setSeen] = useState(target);
-  if (seen !== target) {
-    setSeen(target);
-    setTyped(target === null ? "" : String(target));
+  const { label, name, reason, ok } = EXIT_ENTRY[kind];
+  const [typed, setTyped] = useState(level === null ? "" : String(level));
+  // A level set from outside (another strategy, a dragged line) is what
+  // the box then shows.
+  const [seen, setSeen] = useState(level);
+  if (seen !== level) {
+    setSeen(level);
+    setTyped(level === null ? "" : String(level));
   }
-  const text = typed.trim().replace(/^\$/, "");
+  const text = typed.trim().replace("−", "-").replace(/^(-?)\$/, "$1");
   const amount = text === "" ? null : Number(text);
-  const bad = amount !== null && !Number.isFinite(amount);
+  const bad = amount !== null && !(Number.isFinite(amount) && ok(amount));
   const send = () => {
-    if (!bad && amount !== target) onTarget(amount);
+    if (!bad && amount !== level) onLevel(amount);
   };
   return (
     <dd className="target-entry">
       <label>
-        Target $
+        {label}
         <input
-          aria-label="Profit target"
+          aria-label={name}
           inputMode="decimal"
           size={7}
           value={typed}
@@ -59,6 +75,11 @@ function TargetEntry({
           }}
         />
       </label>
+      {bad && (
+        <span className="problem" role="alert">
+          {reason}
+        </span>
+      )}
     </dd>
   );
 }
@@ -224,17 +245,22 @@ export function StatsColumn({
   paths = null,
   target = null,
   onTarget,
+  limit = null,
+  onLimit,
 }: {
   view: AnalysisView | null;
   paths?: PathFigures | null;
+  /** The profit target and the loss limit, as profit and loss in dollars. */
   target?: number | null;
   onTarget?: (target: number | null) => void;
+  limit?: number | null;
+  onLimit?: (limit: number | null) => void;
 }) {
   const [open, setOpen] = useState<StatKey | null>(null);
   if (!view) return <aside className="stats" aria-label="Statistics" />;
 
   const [probability, ...rest] = statGroups(view);
-  const simulated: StatGroup[] = paths ? [{ title: "Paths", rows: pathRows(paths, target) }] : [];
+  const simulated: StatGroup[] = paths ? [{ title: "Paths", rows: pathRows(paths, target, limit) }] : [];
   const groups = [...(probability ? [probability] : []), ...simulated, ...rest];
 
   return (
@@ -265,7 +291,10 @@ export function StatsColumn({
                 <dd>{row.value}</dd>
                 {row.detail && <dd className="detail">{row.detail}</dd>}
                 {row.key === "target" && onTarget && (
-                  <TargetEntry target={target} onTarget={onTarget} />
+                  <ExitEntry kind="target" level={target} onLevel={onTarget} />
+                )}
+                {row.key === "target" && onLimit && (
+                  <ExitEntry kind="limit" level={limit} onLevel={onLimit} />
                 )}
                 {open === row.key && (
                   <div

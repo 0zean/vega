@@ -242,6 +242,17 @@ fn group_lots(
     positions::group_lots(&shell, &lots)
 }
 
+/// Keeps a profit target and a loss limit with a journal position.
+#[tauri::command]
+fn set_position_exits(
+    shell: tauri::State<'_, AppShell>,
+    id: u32,
+    target: Option<f64>,
+    limit: Option<f64>,
+) -> Result<dto::PositionsView, IpcError> {
+    positions::set_exits(&shell, id, target, limit)
+}
+
 #[tauri::command]
 fn enable_live_trading(
     shell: tauri::State<'_, AppShell>,
@@ -593,6 +604,7 @@ pub fn run() {
             statistics,
             positions,
             group_lots,
+            set_position_exits,
             settings,
             save_keys,
             choose_environment,

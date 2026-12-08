@@ -176,6 +176,7 @@ fn m11_09_path_statistics_are_weighted_to_l3_and_to_l4() {
             &StatisticsRequest {
                 analysis: request(level, &held, fit.clone()),
                 target: None,
+                limit: None,
                 paths: 4_000,
                 seed: 9,
             },

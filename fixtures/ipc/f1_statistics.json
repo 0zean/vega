@@ -35,7 +35,8 @@
         }
       }
     ],
-    "target": null
+    "target": null,
+    "managed": null
   },
   "p50": {
     "kind": "value",

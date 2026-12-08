@@ -71,6 +71,8 @@ const F4: PositionView = {
   missing: [],
   problem: null,
   marksAsOf: "15:59:30 ET",
+  target: null,
+  limit: null,
 };
 
 /** F4 with the Jan 30 call quoted on one side only. */

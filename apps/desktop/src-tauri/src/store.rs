@@ -22,7 +22,7 @@ use vega_domain::{
 };
 
 /// The schema this build reads and writes.
-pub const SCHEMA_VERSION: i64 = 7;
+pub const SCHEMA_VERSION: i64 = 8;
 
 /// Migration `n` (from 1) takes a file from version `n − 1` to `n`.
 const MIGRATIONS: &[&str] = &[
@@ -279,6 +279,10 @@ const MIGRATIONS: &[&str] = &[
         id INTEGER PRIMARY KEY CHECK (id = 1),
         at_ns INTEGER NOT NULL
     );",
+    // 8: a strategy's own profit target and loss limit, as profit and loss
+    // in dollars (M10-08). Null where none is set.
+    "ALTER TABLE journal_strategies ADD COLUMN profit_target REAL;
+    ALTER TABLE journal_strategies ADD COLUMN loss_limit REAL;",
 ];
 
 /// Why the archive could not do what was asked.

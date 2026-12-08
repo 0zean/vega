@@ -255,12 +255,22 @@ pub struct ActivityLot {
     pub price: Decimal,
 }
 
+/// When a position is to be closed: its profit target and loss limit, as
+/// profit and loss in dollars (M10-08). The target is above zero and the
+/// limit below; either may be unset.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct ExitLevels {
+    pub target: Option<f64>,
+    pub limit: Option<f64>,
+}
+
 /// A strategy and the lots it holds.
 #[derive(Debug, Clone, PartialEq)]
 pub struct JournalStrategy {
     pub id: StrategyId,
     pub underlying: Symbol,
     pub origin: Origin,
+    pub exits: ExitLevels,
     pub lots: Vec<Lot>,
     /// The lots netted per instrument; `None` once every leg nets to zero.
     pub position: Option<Strategy>,
@@ -689,24 +699,41 @@ impl Journal {
 
     /// Every strategy, oldest first.
     pub fn strategies(&self) -> Result<Vec<JournalStrategy>, JournalError> {
-        let rows: Vec<(StrategyId, String, String)> = self
+        type Row = (StrategyId, String, String, Option<f64>, Option<f64>);
+        let rows: Vec<Row> = self
             .conn
-            .prepare("SELECT id, underlying, origin FROM journal_strategies ORDER BY id")?
-            .query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)))?
+            .prepare(
+                "SELECT id, underlying, origin, profit_target, loss_limit
+                 FROM journal_strategies ORDER BY id",
+            )?
+            .query_map([], |r| {
+                Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
+            })?
             .collect::<Result<_, _>>()?;
         rows.into_iter()
-            .map(|(id, underlying, origin)| {
+            .map(|(id, underlying, origin, target, limit)| {
                 let lots = self.lots_where(Some(id))?;
                 Ok(JournalStrategy {
                     id,
                     underlying: Symbol::parse(&underlying)
                         .map_err(|_| corrupt("underlying", &underlying))?,
                     origin: origin.parse()?,
+                    exits: ExitLevels { target, limit },
                     position: position(&lots)?,
                     lots,
                 })
             })
             .collect()
+    }
+
+    /// Keeps `exits` with strategy `id`, in place of whatever it had.
+    pub fn set_exits(&mut self, id: StrategyId, exits: ExitLevels) -> Result<(), JournalError> {
+        exists(&self.conn, id)?;
+        self.conn.execute(
+            "UPDATE journal_strategies SET profit_target = ?1, loss_limit = ?2 WHERE id = ?3",
+            params![exits.target, exits.limit, id],
+        )?;
+        Ok(())
     }
 
     /// Lots that belong to no strategy, oldest first.

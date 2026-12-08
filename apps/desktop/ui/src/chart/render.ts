@@ -4,7 +4,7 @@
 
 import { formatMoney, formatPrice, formatSigned, formatTick } from "../format";
 import type { ChartContext } from "./context";
-import type { ChartModel, Viewport } from "./model";
+import type { ChartModel, Exits, Viewport } from "./model";
 import { type LinearScale, linearScale } from "./scale";
 
 export const MARGIN = { left: 64, right: 16, top: 16, bottom: 32 } as const;
@@ -29,6 +29,8 @@ export const THEME = {
   candidate: "#16a34a",
   horizon: "#1b1f2a",
   evaluated: "#2563eb",
+  profit: "#15803d",
+  loss: "#dc2626",
   crosshair: "#475569",
   font: "11px system-ui, sans-serif",
 } as const;
@@ -306,6 +308,169 @@ function drawCurve(
   ctx.setLineDash([]);
 }
 
+/** Where a stretch of the today curve lies against the target and limit. */
+export type Zone = "profit" | "between" | "loss";
+
+/** A stretch of a curve inside one zone, as (price, profit and loss) points. */
+export interface Stretch {
+  zone: Zone;
+  points: [number, number][];
+}
+
+function zoneOf(value: number, exits: Exits): Zone {
+  if (exits.target !== null && value > exits.target) return "profit";
+  if (exits.limit !== null && value < exits.limit) return "loss";
+  return "between";
+}
+
+/**
+ * A curve cut where it crosses the target and the limit: beyond the target
+ * it is `profit`, beyond the limit `loss`. Each crossing is found by
+ * interpolating between the two grid points either side of it, and is the
+ * last point of one stretch and the first of the next, so the stretches
+ * join. A point that is not a number ends a stretch.
+ */
+export function stretches(grid: Float64Array, values: Float64Array, exits: Exits): Stretch[] {
+  const levels = [exits.target, exits.limit].filter((l): l is number => l !== null);
+  const out: Stretch[] = [];
+  let current: Stretch | null = null;
+  let before: [number, number] | null = null;
+  for (let i = 0; i < grid.length; i++) {
+    const g = grid[i];
+    const v = values[i];
+    if (g === undefined || v === undefined || !Number.isFinite(v)) {
+      current = null;
+      before = null;
+      continue;
+    }
+    if (before && current) {
+      const [g0, v0] = before;
+      // Where the segment from the last point meets each level, in order.
+      const cuts = levels
+        .filter((level) => (v0 - level) * (v - level) < 0)
+        .map((level) => (level - v0) / (v - v0))
+        .sort((a, b) => a - b);
+      for (let c = 0; c < cuts.length; c++) {
+        const t = cuts[c] ?? 0;
+        const next = cuts[c + 1] ?? 1;
+        const at: [number, number] = [g0 + t * (g - g0), v0 + t * (v - v0)];
+        current.points.push(at);
+        // The zone past this cut is the one halfway to the next.
+        const half = (t + next) / 2;
+        current = { zone: zoneOf(v0 + half * (v - v0), exits), points: [at] };
+        out.push(current);
+      }
+      const zone = zoneOf(v, exits);
+      if (zone !== current.zone) {
+        // Left a level it was exactly on: the point belongs to both.
+        const [last] = current.points.slice(-1);
+        current = { zone, points: last ? [last] : [] };
+        out.push(current);
+      }
+      current.points.push([g, v]);
+    } else {
+      current = { zone: zoneOf(v, exits), points: [[g, v]] };
+      out.push(current);
+    }
+    before = [g, v];
+  }
+  return out.filter((s) => s.points.length > 1);
+}
+
+const ZONE_COLOUR: Record<Zone, string> = {
+  profit: THEME.profit,
+  between: THEME.evaluated,
+  loss: THEME.loss,
+};
+
+/**
+ * The today curve. With a target or a limit set it takes the profit colour
+ * beyond the target and the loss colour beyond the limit, changing exactly
+ * where it crosses each.
+ */
+function drawEvaluated(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+  const exits = model.exits;
+  if (!exits || (exits.target === null && exits.limit === null)) {
+    drawCurve(ctx, frame, model, model.evaluated, THEME.evaluated, [6, 4]);
+    return;
+  }
+  ctx.lineWidth = 2;
+  ctx.setLineDash([6, 4]);
+  for (const stretch of stretches(model.grid, model.evaluated, exits)) {
+    ctx.strokeStyle = ZONE_COLOUR[stretch.zone];
+    ctx.beginPath();
+    stretch.points.forEach(([price, value], i) => {
+      if (i === 0) ctx.moveTo(frame.x(price), frame.y(value));
+      else ctx.lineTo(frame.x(price), frame.y(value));
+    });
+    ctx.stroke();
+  }
+  ctx.setLineDash([]);
+}
+
+/** Which exit line a level is. */
+export type ExitLine = "target" | "limit";
+
+/** The exit lines on the chart: each one's level and where it is drawn. */
+export function exitLines(model: ChartModel, frame: Frame): { line: ExitLine; level: number; y: number }[] {
+  const [low, high] = frame.y.domain;
+  return (["target", "limit"] as const).flatMap((line) => {
+    const level = model.exits?.[line] ?? null;
+    if (level === null || !Number.isFinite(level) || level < low || level > high) return [];
+    return [{ line, level, y: frame.y(level) }];
+  });
+}
+
+/** The target and the limit: a line each across the chart, named at its right end. */
+function drawExits(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+  const { plot } = frame;
+  for (const { line, level, y } of exitLines(model, frame)) {
+    const colour = line === "target" ? THEME.profit : THEME.loss;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = 1;
+    ctx.setLineDash([2, 3]);
+    ctx.beginPath();
+    ctx.moveTo(plot.left, y);
+    ctx.lineTo(plot.right, y);
+    ctx.stroke();
+    ctx.setLineDash([]);
+    ctx.fillStyle = colour;
+    ctx.font = THEME.font;
+    ctx.textAlign = "right";
+    ctx.textBaseline = "bottom";
+    const name = line === "target" ? "Target" : "Limit";
+    ctx.fillText(`${name} ${formatMoney(level, { cents: !Number.isInteger(level) })}`, plot.right - 4, y - 3);
+  }
+}
+
+/** How near a line, in pixels, a press must be to take hold of it. */
+export const EXIT_GRAB = 5;
+
+/** The exit line at a point of the chart, if the point is on one. */
+export function exitAt(model: ChartModel, viewport: Viewport, px: number, py: number): ExitLine | null {
+  const frame = layout(model, viewport);
+  if (px < frame.plot.left || px > frame.plot.right) return null;
+  let found: { line: ExitLine; gap: number } | null = null;
+  for (const { line, y } of exitLines(model, frame)) {
+    const gap = Math.abs(y - py);
+    if (gap <= EXIT_GRAB && (!found || gap < found.gap)) found = { line, gap };
+  }
+  return found?.line ?? null;
+}
+
+/**
+ * The level a line dragged to height `py` stands for: the dollar nearest
+ * it, kept on the chart and on its own side of zero.
+ */
+export function exitLevelAt(model: ChartModel, viewport: Viewport, line: ExitLine, py: number): number {
+  const { y } = layout(model, viewport);
+  const [low, high] = y.domain;
+  const dollars = Math.round(y.invert(py));
+  return line === "target"
+    ? Math.max(1, Math.min(dollars, Math.floor(high)))
+    : Math.min(-1, Math.max(dollars, Math.ceil(low)));
+}
+
 /** Where breakeven markers go: on the zero line, inside the chart. */
 export function breakevenMarkers(model: ChartModel, frame: Frame): { x: number; y: number }[] {
   return model.breakevens
@@ -386,8 +551,10 @@ export function renderChart(ctx: ChartContext, model: ChartModel, viewport: View
   drawCandidate(ctx, frame, model);
   drawBand(ctx, frame, model);
   drawCurve(ctx, frame, model, model.horizon, THEME.horizon, []);
-  drawCurve(ctx, frame, model, model.evaluated, THEME.evaluated, [6, 4]);
+  drawEvaluated(ctx, frame, model);
   ctx.restore();
+
+  drawExits(ctx, frame, model);
 
   drawBreakevens(ctx, frame, model);
   drawCrosshair(ctx, frame, model);

@@ -102,6 +102,8 @@ export interface TradingIpc {
   positions?(): Promise<PositionsView>;
   /** Groups ungrouped fills, by lot id, into one strategy. */
   groupLots?(lots: number[]): Promise<PositionsView>;
+  /** Keeps a profit target and a loss limit with a journal position. */
+  setPositionExits?(id: number, target: number | null, limit: number | null): Promise<PositionsView>;
 }
 
 /** True for the error a newer request causes; the UI ignores those. */
@@ -168,5 +170,7 @@ export const tauriIpc: Ipc = {
       invoke<void>(COMMANDS.enableLiveTrading, { confirmation }),
     positions: () => invoke<PositionsView>(COMMANDS.positions),
     groupLots: (lots) => invoke<PositionsView>(COMMANDS.groupLots, { lots }),
+    setPositionExits: (id, target, limit) =>
+      invoke<PositionsView>(COMMANDS.setPositionExits, { id, target, limit }),
   },
 };

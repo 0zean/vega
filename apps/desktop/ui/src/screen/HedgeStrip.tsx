@@ -7,6 +7,7 @@ import { formatMoney, formatSigned } from "../format";
 export const PROMPT_TEXT: Record<string, string> = {
   hedgeDelta: "Delta is outside the band",
   targetReached: "Profit target reached",
+  stopReached: "Loss limit reached",
   expiryRisk: "Short leg near the money into expiry",
   assignmentShortStock: "Assignment would leave you short hard-to-borrow stock",
   volOutsideBand: "Surviving-leg IV left its entry band",

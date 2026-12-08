@@ -389,11 +389,21 @@ pub fn fixture_request(fixture: &str, preset: &str) -> AnalyzeRequest {
 
 /// The path statistics of a preset on the `test` fixture, with `target`.
 pub fn statistics_of(preset: &str, target: Option<f64>) -> StatisticsView {
+    managed_statistics_of(preset, target, None)
+}
+
+/// [`statistics_of`], managed to a loss limit as well (M10-08).
+pub fn managed_statistics_of(
+    preset: &str,
+    target: Option<f64>,
+    limit: Option<f64>,
+) -> StatisticsView {
     commands::statistics(
         &fixture_shell(),
         &StatisticsRequest {
             analysis: request(preset),
             target,
+            limit,
         },
     )
     .unwrap_or_else(|e| panic!("the {preset} preset's paths simulate: {e}"))
@@ -445,6 +455,7 @@ pub fn f4_hedge_request() -> HedgeRequest {
         risk_aversion: 0.001,
         spot_vol_per_dollar: 0.02,
         hard_to_borrow: false,
+        position: None,
     }
 }
 
@@ -502,6 +513,7 @@ pub fn f4_held_hedge_request(shell: &Shell<StoppedClock, FixedBroker>) -> HedgeR
         risk_aversion: 0.001,
         spot_vol_per_dollar: 0.02,
         hard_to_borrow: false,
+        position: None,
     }
 }
 
@@ -593,6 +605,15 @@ pub fn outputs() -> Vec<(&'static str, Vec<u8>)> {
         (
             "fixtures/ipc/f2_target_statistics.json",
             statistics_json(statistics_of("straddle", Some(200.0))),
+        ),
+        // F1 managed to half its max profit and a $150 loss (M10-08).
+        (
+            "fixtures/ipc/f1_managed_statistics.json",
+            statistics_json(managed_statistics_of(
+                "iron_condor",
+                Some(75.0),
+                Some(-150.0),
+            )),
         ),
         ("fixtures/ipc/uvxy_fixture.json", uvxy_json.into_bytes()),
         ("fixtures/ipc/f1_curves.bin", curve_block),

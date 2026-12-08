@@ -833,6 +833,8 @@ fn m10_03_a_version_5_journal_gains_prices_for_its_single_leg_fills_only() {
          DROP TABLE kept;
          CREATE INDEX journal_lots_by_strategy ON journal_lots (strategy_id);
          ALTER TABLE journal_parked DROP COLUMN leg_prices;
+         ALTER TABLE journal_strategies DROP COLUMN profit_target;
+         ALTER TABLE journal_strategies DROP COLUMN loss_limit;
          PRAGMA user_version = 5;",
     )
     .unwrap();

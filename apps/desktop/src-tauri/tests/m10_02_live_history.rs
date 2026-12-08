@@ -133,6 +133,7 @@ async fn m10_02_a_live_analysis_with_a_history_lists_l2_with_a_value() {
         &StatisticsRequest {
             analysis: under(live_request(LIVE_LEGS), DistributionKey::L2),
             target: None,
+            limit: None,
         },
     )
     .unwrap();
@@ -175,6 +176,7 @@ async fn m10_02_a_second_analysis_the_same_day_fetches_nothing() {
         &StatisticsRequest {
             analysis: live_request(LIVE_LEGS),
             target: None,
+            limit: None,
         },
     )
     .unwrap();

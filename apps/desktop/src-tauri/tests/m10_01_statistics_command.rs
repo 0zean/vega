@@ -25,6 +25,7 @@ fn asked(analysis: vega_desktop::dto::AnalyzeRequest) -> StatisticsRequest {
     StatisticsRequest {
         analysis,
         target: None,
+        limit: None,
     }
 }
 
@@ -42,6 +43,7 @@ fn m10_01_f1s_statistics_cross_as_the_stats_column_reads_them() {
         cvar,
         touches,
         target,
+        ..
     } = &view.weighted
     else {
         panic!("F1 under L0 has its figures: {view:?}");

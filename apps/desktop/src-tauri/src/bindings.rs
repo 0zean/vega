@@ -17,7 +17,8 @@ use crate::dto::{
     TenorRateView, TicketLegView, TicketRequest, TicketView, TradeRequest,
 };
 use crate::dto::{
-    EstimateView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView, WeightedView,
+    EstimateView, ManagedView, P50View, StatisticsRequest, StatisticsView, TargetView, TouchView,
+    WeightedView,
 };
 use crate::payload;
 use crate::trading::LIVE_CONFIRMATION;
@@ -87,6 +88,10 @@ pub const STAT_DEFINITIONS: &[(&str, &str)] = &[
     (
         "target",
         "P(target): the chance that profit reaches the target you set at some daily close before the horizon, under the selected distribution, with each leg at the vol the selected dynamics give it.",
+    ),
+    (
+        "managed",
+        "Managed P50: the chance that profit reaches your target at a daily close before the loss reaches your limit, and before the horizon, under the selected distribution with each leg at the vol the selected dynamics give it. A path that touches the limit first is closed there and does not count.",
     ),
     (
         "expectedValue",
@@ -207,6 +212,7 @@ pub fn render() -> String {
     declare::<EstimateView>(&cfg, &mut out);
     declare::<TouchView>(&cfg, &mut out);
     declare::<TargetView>(&cfg, &mut out);
+    declare::<ManagedView>(&cfg, &mut out);
     declare::<WeightedView>(&cfg, &mut out);
     declare::<P50View>(&cfg, &mut out);
     declare::<StatisticsView>(&cfg, &mut out);
@@ -266,6 +272,7 @@ pub fn render() -> String {
     out.push_str("  statistics: \"statistics\",\n");
     out.push_str("  positions: \"positions\",\n");
     out.push_str("  groupLots: \"group_lots\",\n");
+    out.push_str("  setPositionExits: \"set_position_exits\",\n");
     out.push_str("  settings: \"settings\",\n");
     out.push_str("  saveKeys: \"save_keys\",\n");
     out.push_str("  chooseEnvironment: \"choose_environment\",\n");
