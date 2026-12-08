@@ -4,7 +4,7 @@
 
 import { formatMoney, formatPrice, formatSigned, formatTick } from "../format";
 import type { ChartContext } from "./context";
-import type { ChartModel, Exits, Viewport } from "./model";
+import type { ChartModel, Exits, PlanMarker, Viewport } from "./model";
 import { type LinearScale, linearScale } from "./scale";
 
 export const MARGIN = { left: 64, right: 16, top: 16, bottom: 32 } as const;
@@ -31,6 +31,8 @@ export const THEME = {
   evaluated: "#2563eb",
   profit: "#15803d",
   loss: "#dc2626",
+  plan: "#7c3aed",
+  planHighlight: "#4c1d95",
   crosshair: "#475569",
   font: "11px system-ui, sans-serif",
 } as const;
@@ -471,6 +473,55 @@ export function exitLevelAt(model: ChartModel, viewport: Viewport, line: ExitLin
     : Math.min(-1, Math.max(dollars, Math.ceil(low)));
 }
 
+/** The hedge plan's markers inside the chart's price range, with where each is drawn. */
+export function planMarkers(model: ChartModel, frame: Frame): (PlanMarker & { x: number })[] {
+  return (model.plan ?? [])
+    .filter((marker) => inside(frame, marker.price))
+    .map((marker) => ({ ...marker, x: frame.x(marker.price) }));
+}
+
+/** How near a plan marker, in pixels, the pointer must be to be on it. */
+export const PLAN_GRAB = 5;
+/** Rows the markers' labels are spread over, so neighbours do not overlap. */
+const PLAN_LABEL_ROWS = 3;
+
+/** The plan marker at a point of the chart, if the point is on one. */
+export function planMarkerAt(model: ChartModel, viewport: Viewport, px: number): string | null {
+  const frame = layout(model, viewport);
+  let found: { key: string; gap: number } | null = null;
+  for (const { key, x } of planMarkers(model, frame)) {
+    const gap = Math.abs(x - px);
+    if (gap <= PLAN_GRAB && (!found || gap < found.gap)) found = { key, gap };
+  }
+  return found?.key ?? null;
+}
+
+/**
+ * The hedge plan: a vertical line at each step's price, with its trade
+ * beside it. The step pointed at is drawn heavier.
+ */
+function drawPlan(ctx: ChartContext, frame: Frame, model: ChartModel): void {
+  const { plot } = frame;
+  planMarkers(model, frame).forEach((marker, index) => {
+    const colour = marker.highlighted ? THEME.planHighlight : THEME.plan;
+    ctx.strokeStyle = colour;
+    ctx.lineWidth = marker.highlighted ? 2 : 1;
+    ctx.setLineDash([4, 3]);
+    verticalLine(ctx, frame, marker.price);
+    ctx.setLineDash([]);
+    ctx.fillStyle = colour;
+    ctx.font = THEME.font;
+    ctx.textBaseline = "top";
+    const right = marker.x > (plot.left + plot.right) / 2;
+    ctx.textAlign = right ? "right" : "left";
+    ctx.fillText(
+      marker.label,
+      marker.x + (right ? -4 : 4),
+      plot.top + 20 + 14 * (index % PLAN_LABEL_ROWS),
+    );
+  });
+}
+
 /** Where breakeven markers go: on the zero line, inside the chart. */
 export function breakevenMarkers(model: ChartModel, frame: Frame): { x: number; y: number }[] {
   return model.breakevens
@@ -555,6 +606,7 @@ export function renderChart(ctx: ChartContext, model: ChartModel, viewport: View
   ctx.restore();
 
   drawExits(ctx, frame, model);
+  drawPlan(ctx, frame, model);
 
   drawBreakevens(ctx, frame, model);
   drawCrosshair(ctx, frame, model);

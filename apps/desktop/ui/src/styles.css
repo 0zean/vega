@@ -1333,3 +1333,52 @@ table.scoreboard .scored-from {
   padding: 2px 8px;
   border-radius: 4px;
 }
+
+/* The hedge plan under the statistics (M10-10). */
+.hedge-plan h3 {
+  margin: 8px 0 2px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.hedge-plan ol {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hedge-plan li {
+  display: flex;
+  gap: 6px;
+  align-items: baseline;
+  padding: 2px 4px;
+  border-left: 2px solid transparent;
+  font-size: 12px;
+}
+
+.hedge-plan li[data-highlighted="true"] {
+  border-left-color: #7c3aed;
+  background: #f5f3ff;
+}
+
+.hedge-plan li button {
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  text-align: left;
+  color: inherit;
+  cursor: pointer;
+}
+
+.hedge-plan li button:hover {
+  text-decoration: underline;
+}
+
+.hedge-plan .now {
+  padding: 0 4px;
+  border-radius: 3px;
+  background: #dc2626;
+  color: #fff;
+  font-size: 11px;
+}

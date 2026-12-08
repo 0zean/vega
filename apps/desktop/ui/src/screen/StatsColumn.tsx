@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { type ReactNode, useState } from "react";
 import { type AnalysisView, STAT_DEFINITIONS, type StatKey } from "../bindings";
 import { formatSigned } from "../format";
 import {
@@ -247,6 +247,7 @@ export function StatsColumn({
   onTarget,
   limit = null,
   onLimit,
+  children,
 }: {
   view: AnalysisView | null;
   paths?: PathFigures | null;
@@ -255,6 +256,8 @@ export function StatsColumn({
   onTarget?: (target: number | null) => void;
   limit?: number | null;
   onLimit?: (limit: number | null) => void;
+  /** Shown under the statistics: the hedge plan. */
+  children?: ReactNode;
 }) {
   const [open, setOpen] = useState<StatKey | null>(null);
   if (!view) return <aside className="stats" aria-label="Statistics" />;
@@ -311,6 +314,7 @@ export function StatsColumn({
           </dl>
         </section>
       ))}
+      {children}
       <GreeksByExpiry view={view} />
       <Scoreboard view={view} />
     </aside>

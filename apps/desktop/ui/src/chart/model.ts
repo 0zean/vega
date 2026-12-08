@@ -28,6 +28,19 @@ export interface ChartModel {
   crosshair?: number;
   /** The profit target and loss limit, as profit and loss in dollars. */
   exits?: Exits;
+  /** The hedge plan's steps: a vertical marker at each one's price. */
+  plan?: PlanMarker[];
+}
+
+/** One step of the hedge plan on the chart. */
+export interface PlanMarker {
+  /** Its side and its place on it: `below:0`. */
+  key: string;
+  price: number;
+  /** The trade, in a few words. */
+  label: string;
+  /** Pointed at, here or in the plan's table. */
+  highlighted?: boolean;
 }
 
 /**
@@ -58,6 +71,7 @@ export function chartModel(
   ghost?: Ghost,
   candidate?: Ghost,
   exits?: Exits,
+  plan?: PlanMarker[],
 ): ChartModel {
   return {
     grid: curves.grid,
@@ -73,5 +87,6 @@ export function chartModel(
     candidate,
     crosshair,
     exits,
+    plan,
   };
 }

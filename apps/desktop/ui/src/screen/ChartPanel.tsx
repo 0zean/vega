@@ -1,10 +1,17 @@
 import { useEffect, useMemo, useRef, useState } from "react";
-import { type Exits, type Ghost, type Viewport, chartModel } from "../chart/model";
+import {
+  type Exits,
+  type Ghost,
+  type PlanMarker,
+  type Viewport,
+  chartModel,
+} from "../chart/model";
 import {
   type ExitLine,
   exitAt,
   exitLevelAt,
   hitTest,
+  planMarkerAt,
   renderChart,
   sizeCanvas,
 } from "../chart/render";
@@ -23,6 +30,8 @@ export function ChartPanel({
   candidate,
   exits,
   onExit,
+  plan,
+  onPlanHover,
 }: {
   analysis: DecodedAnalysis | null;
   /** While a what-if is active: the position it is compared against. */
@@ -33,6 +42,10 @@ export function ChartPanel({
   exits?: Exits;
   /** A line was dragged to a new level, in whole dollars. */
   onExit?: (line: ExitLine, level: number) => void;
+  /** The hedge plan's steps, drawn as markers. */
+  plan?: PlanMarker[];
+  /** The pointer came onto a plan marker, or left it. */
+  onPlanHover?: (key: string | null) => void;
 }) {
   const wrapper = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -64,8 +77,8 @@ export function ChartPanel({
     [exits, drag],
   );
   const model = useMemo(
-    () => (analysis ? chartModel(analysis, crosshair, ghost, candidate, shown) : null),
-    [analysis, crosshair, ghost, candidate, shown],
+    () => (analysis ? chartModel(analysis, crosshair, ghost, candidate, shown, plan) : null),
+    [analysis, crosshair, ghost, candidate, shown, plan],
   );
 
   useEffect(() => {
@@ -104,6 +117,7 @@ export function ChartPanel({
           }
           setOver(onExit !== undefined && exitAt(model, viewport, px, py) !== null);
           setCrosshair(hitTest(model, viewport, px)?.index);
+          onPlanHover?.(planMarkerAt(model, viewport, px));
         }}
         onMouseUp={() => {
           if (!drag) return;
@@ -115,6 +129,7 @@ export function ChartPanel({
           setDrag(null);
           setOver(false);
           setCrosshair(undefined);
+          onPlanHover?.(null);
         }}
       />
     </div>

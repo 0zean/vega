@@ -12,6 +12,8 @@ import {
   type ChainView,
   COMMANDS,
   type FixtureView,
+  type HedgePlanRequest,
+  type HedgePlanView,
   type HedgeRequest,
   type HedgeView,
   type IpcError,
@@ -47,6 +49,10 @@ export interface Ipc {
    * earlier one still running, which then rejects. Absent where it is not
    * offered. */
   policy?(request: HedgeRequest): Promise<PolicyView>;
+  /** The hedge plan for the analysis on screen; a later one stops an
+   * earlier one still being drawn up, which then rejects. Absent where it
+   * is not offered. */
+  hedgePlan?(request: HedgePlanRequest): Promise<HedgePlanView>;
   /** Path statistics, asked for once the curves are drawn; absent where
    * they are not offered. */
   statistics?(request: StatisticsRequest): Promise<StatisticsView>;
@@ -140,6 +146,7 @@ export const tauriIpc: Ipc = {
   loadChain: (request) => invoke<ChainView>(COMMANDS.loadChain, { request }),
   hedge: (request) => invoke<HedgeView>(COMMANDS.hedge, { request }),
   policy: (request) => invoke<PolicyView>(COMMANDS.policy, { request }),
+  hedgePlan: (request) => invoke<HedgePlanView>(COMMANDS.hedgePlan, { request }),
   statistics: (request) => invoke<StatisticsView>(COMMANDS.statistics, { request }),
   history: {
     backtest: (request, onProgress) => {

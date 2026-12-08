@@ -5,8 +5,11 @@ import {
   type EnvironmentView,
   type ExtremeView,
   type FixtureView,
+  type HedgePlanRequest,
+  type HedgePlanView,
   type HedgeRequest,
   type HedgeView,
+  type PlanStepView,
   LIVE_CONFIRMATION,
   type ModelRequest,
   type PositionTicket,
@@ -32,6 +35,7 @@ import type { Ghost } from "./chart/model";
 import { DEFAULT_MODEL, DateControl, ModelControls, StrategyBar, SymbolBar } from "./screen/Bars";
 import { ChainDrawer, type LegClick } from "./screen/ChainDrawer";
 import { ChartPanel } from "./screen/ChartPanel";
+import { HedgePlan, planMarkers } from "./screen/HedgePlan";
 import {
   DEFAULT_TIGHTNESS,
   HedgeStrip,
@@ -143,6 +147,10 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
   const [policy, setPolicy] = useState<PolicyState>({ status: "idle" });
   // Counts band simulations asked for, so a late answer is dropped.
   const policyAsked = useRef(0);
+  // The hedge plan last answered, with the request it answers.
+  const [planHeld, setPlan] = useState<{ base: string; view: HedgePlanView } | null>(null);
+  // The plan step pointed at, in its table or on the chart.
+  const [planHover, setPlanHover] = useState<string | null>(null);
   const [explorerOpen, setExplorerOpen] = useState(false);
   // The adjustment selected, by its label: a refreshed strip may reorder.
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
@@ -674,6 +682,53 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
     };
   }, [ipc, hedgeRequest]);
 
+  // The hedge plan follows the analysis on screen: its strategy, its
+  // evaluation date and its vol dynamics, with the strip's band. It is
+  // asked for again when any of them changes or the chain behind it moves,
+  // and an answer to an earlier request is dropped. A plan for the same
+  // request on an earlier chain stays on screen until the newer one comes.
+  const analysed = analysis !== null;
+  const planBase = useMemo(() => {
+    if (!ipc.hedgePlan || !analysed || !source) return null;
+    const request: HedgePlanRequest = {
+      analysis: { source, evaluateDays: days, model },
+      cost: HEDGE_COST,
+      riskAversion: riskAversionAt(tightness),
+      spotVolPerDollar: SPOT_VOL_PER_DOLLAR,
+      hardToBorrow: false,
+    };
+    return JSON.stringify(request);
+  }, [ipc, analysed, source, days, model, tightness]);
+  const planAsOf = analysis?.view.assumptions.asOf ?? null;
+  useEffect(() => {
+    const ask = ipc.hedgePlan;
+    if (!ask || planBase === null) return;
+    let current = true;
+    ask(JSON.parse(planBase) as HedgePlanRequest).then(
+      (view) => {
+        if (current) setPlan({ base: planBase, view });
+      },
+      () => {
+        if (current) setPlan(null);
+      },
+    );
+    return () => {
+      current = false;
+    };
+  }, [ipc, planBase, planAsOf]);
+  const plan = planHeld && planHeld.base === planBase ? planHeld.view : null;
+  const markers = useMemo(() => planMarkers(plan, planHover), [plan, planHover]);
+  // A held position's step opens its trade as a ticket, in the draft
+  // state: review is still yours to do. A proposed position's opens nothing.
+  const onPlanStep = useMemo(() => {
+    if (heldId === null || !trading) return undefined;
+    return (step: PlanStepView) => {
+      setTicketTrades(step.trades);
+      setPositionTicket(null);
+      setTicketOpen(true);
+    };
+  }, [heldId, trading]);
+
   // A simulated table is of one request: a new strategy or a new band
   // clears it, and whatever is still running is no longer waited for.
   useEffect(() => {
@@ -868,6 +923,8 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
             candidate={selection?.candidate}
             exits={exits}
             onExit={(line, level) => (line === "target" ? onTarget(level) : onLimit(level))}
+            plan={markers}
+            onPlanHover={setPlanHover}
           />
           <DateControl
             days={days}
@@ -895,7 +952,17 @@ export function App({ ipc, fixtureId: initialFixture = "test" }: { ipc: Ipc; fix
           onTarget={onTarget}
           limit={limit}
           onLimit={onLimit}
-        />
+        >
+          {plan && view && (
+            <HedgePlan
+              plan={plan}
+              spot={view.spot}
+              hover={planHover}
+              onHover={setPlanHover}
+              onChoose={onPlanStep}
+            />
+          )}
+        </StatsColumn>
       </div>
       {chainOpen && <ChainDrawer
           key={drawerKey}
